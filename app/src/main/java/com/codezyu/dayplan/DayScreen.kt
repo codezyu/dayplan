@@ -1,0 +1,390 @@
+package com.codezyu.dayplan
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val shortDay = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.SIMPLIFIED_CHINESE)
+
+@Composable
+fun DayScreen(vm: Assistant, activity: MainActivity) {
+    val d = vm.data
+    val snacks = remember { SnackbarHostState() }
+    LaunchedEffect(vm.toast) {
+        val message = vm.toast ?: return@LaunchedEffect
+        snacks.showSnackbar(message)
+        vm.toast = null
+    }
+    BackHandler(vm.panel != null || vm.tab != 0) {
+        if (vm.panel != null) vm.show(null) else vm.tab = 0
+    }
+    Scaffold(
+        containerColor = palette.background,
+        snackbarHost = { SnackbarHost(snacks) },
+        bottomBar = {
+            if (d != null && vm.panel == null) {
+                NavigationBar(
+                    containerColor = palette.surface,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.navigationBarsPadding().height(68.dp),
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                ) {
+                    val tabs =
+                        listOf(
+                            "此刻" to DayIcons.WbTwilight,
+                            "日程" to DayIcons.ViewTimeline,
+                            "档案" to DayIcons.PersonOutline,
+                        )
+                    tabs.forEachIndexed { i, pair ->
+                        NavigationBarItem(
+                            selected = vm.tab == i,
+                            onClick = {
+                                vm.tab = i
+                                vm.preview = false
+                            },
+                            label = { Text(pair.first) },
+                            icon = { Icon(pair.second, null) },
+                            colors =
+                                NavigationBarItemDefaults.colors(
+                                    indicatorColor = palette.primaryContainer,
+                                    selectedIconColor = palette.primary,
+                                    unselectedIconColor = palette.onSurfaceVariant,
+                                    unselectedTextColor = palette.onSurfaceVariant,
+                                    selectedTextColor = palette.primary,
+                                ),
+                        )
+                    }
+                }
+            }
+        },
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 620.dp).fillMaxSize()) {
+                when {
+                    !vm.ready ->
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Logo() }
+                    d == null -> Setup(vm, activity, null)
+                    vm.panel != null -> key(vm.panel) { Panels(vm, activity, d) }
+                    vm.tab == 0 -> Home(vm, d)
+                    vm.tab == 1 -> Timeline(vm, d)
+                    else -> Archive(vm, d, activity)
+                }
+            }
+        }
+    }
+    vm.detail?.let { Detail(it, vm, activity) }
+}
+
+@Composable
+private fun NowPanel(vm: Assistant, d: Dashboard, block: Block, next: Block, minute: Int) {
+    val remaining = (block.end - minute).coerceAtLeast(1)
+    val fraction = ((minute - block.start).toFloat() / block.length).coerceIn(0f, 1f)
+    val hasAction = !block.fixed && block.kind != Kind.FREE
+    val shape = RoundedCornerShape(26.dp)
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(shape)
+            .background(palette.surface)
+            .border(1.dp, palette.outlineVariant.copy(.5f), shape)
+    ) {
+        Box(
+            Modifier.fillMaxWidth()
+                .clip(shape)
+                .background(Color(0xFF3442AF))
+                .clickable(onClickLabel = "查看安排依据") { vm.detail = block }
+                .testTag("current-card")
+        ) {
+            Sky(vm.now.hour, Modifier.matchParentSize())
+            Column(
+                Modifier.fillMaxWidth()
+                    .padding(start = 21.dp, end = 21.dp, top = 19.dp, bottom = 21.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.background(Color.White.copy(.15f), CircleShape)
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(6.dp).background(Color(0xFFFFD28C), CircleShape))
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            "现在  ${minute.clock()}",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Icon(
+                        Icons.Rounded.Info,
+                        "查看安排依据",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    block.title,
+                    Modifier.fillMaxWidth(.68f),
+                    color = Color.White,
+                    fontSize = 32.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val hint =
+                    when (block.kind) {
+                        Kind.WORK ->
+                            if (next.kind == Kind.PAUSE) "这段结束后，休息 ${next.length.duration()}。"
+                            else "按计划推进手头的工作。"
+                        Kind.FREE -> "留一段时间给自己。"
+                        Kind.SLEEP -> "休息时间，消息提醒已暂停。"
+                        else -> block.note
+                    }
+                Text(
+                    hint,
+                    Modifier.fillMaxWidth(.67f).padding(top = 5.dp),
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp,
+                    color = Color.White.copy(.94f),
+                )
+                Spacer(Modifier.height(32.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "还剩 ${remaining.duration()}",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("${block.end.clock()} 结束", fontSize = 13.sp, color = Color.White.copy(.9f))
+                }
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier.fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(.22f))
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth(fraction)
+                            .fillMaxHeight()
+                            .background(Color(0xFFFFD491), CircleShape)
+                    )
+                }
+            }
+        }
+        if (hasAction) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                fun act(response: Response) {
+                    vm.run { vm.app.engine.respond(d.today.plan.date, block.id, response) }
+                }
+                Button(
+                    { act(Response.DONE) },
+                    Modifier.weight(1f),
+                    enabled = !vm.busy,
+                    shape = RoundedCornerShape(13.dp),
+                    contentPadding = PaddingValues(9.dp),
+                ) {
+                    Text("完成")
+                }
+                FilledTonalButton(
+                    { act(Response.LATER) },
+                    Modifier.weight(1.45f),
+                    enabled = !vm.busy,
+                    shape = RoundedCornerShape(13.dp),
+                    contentPadding = PaddingValues(9.dp),
+                ) {
+                    Text("延后 10 分钟")
+                }
+                TextButton({ act(Response.SKIP) }, Modifier.weight(.85f), enabled = !vm.busy) {
+                    Text("跳过")
+                }
+            }
+        }
+        if (block.kind == Kind.INBOX)
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                WideButton("打开消息应用") { vm.show(Panel.OPEN) }
+            }
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable {
+                    vm.tab = 1
+                    vm.preview = next === d.calendarTomorrow.plan.blocks.first()
+                }
+                .padding(horizontal = 17.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KindGlyph(next.kind)
+            Column(Modifier.weight(1f)) {
+                Label("接下来")
+                Text(
+                    next.title,
+                    fontSize = 17.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(next.start.clock(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Label(next.length.duration())
+            }
+            Icon(
+                DayIcons.ChevronRight,
+                null,
+                tint = palette.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun Home(vm: Assistant, d: Dashboard) {
+    val plan = d.today.plan
+    val offset = vm.now.offsetFrom(plan.date)
+    val block = plan.current(offset) ?: plan.blocks.first()
+    val next = plan.next(offset) ?: d.tomorrow.plan.blocks.first()
+    val calendar = d.calendarToday
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(15.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 15.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Logo()
+            Spacer(Modifier.weight(1f))
+            Text(
+                vm.now.format(shortDay),
+                color = palette.onSurfaceVariant,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        NowPanel(vm, d, block, next, offset)
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(palette.primaryContainer)
+                .clickable { vm.show(Panel.ASK) }
+                .padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(DayIcons.EditCalendar, null, tint = palette.primary)
+            Text(
+                "临时调整",
+                color = palette.onPrimaryContainer,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+            )
+            Text(
+                "加班、会议、休假…",
+                color = palette.onSurfaceVariant,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                DayIcons.ChevronRight,
+                null,
+                tint = palette.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionTitle("今日状态") { Label(calendar.plan.pace.label + "节奏 · " + calendar.decision) }
+            Tile {
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Segments(Energy.entries.map { it.label }, calendar.changes.energy.ordinal) {
+                        val level = Energy.entries[it]
+                        vm.run {
+                            vm.app.engine.change(
+                                Edit(
+                                    calendar.plan.date,
+                                    calendar.changes.copy(energy = level),
+                                    "今日节奏已更新",
+                                )
+                            )
+                        }
+                    }
+                }
+                val day = d.insight.today
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { vm.show(Panel.BAND) }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    if (day == null) {
+                        Icon(DayIcons.Watch, null, Modifier.size(21.dp), tint = palette.primary)
+                        Text("连接 Band", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        Label("读取睡眠与步数")
+                    } else {
+                        Icon(DayIcons.Bedtime, null, Modifier.size(20.dp), tint = palette.primary)
+                        Text(
+                            day.sleepMinutes?.let { it.duration() } ?: "暂无时长",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1.2f),
+                        )
+                        Icon(
+                            DayIcons.DirectionsWalk,
+                            null,
+                            Modifier.size(20.dp),
+                            tint = palette.primary,
+                        )
+                        Text(
+                            day.steps?.let { "$it 步" } ?: "暂无步数",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Icon(
+                        DayIcons.ChevronRight,
+                        null,
+                        Modifier.size(17.dp),
+                        tint = palette.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        (plan.conflicts + plan.observations).forEach { Label(it) }
+        if (d.profile.privateApps.isNotEmpty()) {
+            Tile {
+                Item("管理私人应用", icon = DayIcons.DoNotDisturbOn, onClick = { vm.show(Panel.STOP) })
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+    }
+}

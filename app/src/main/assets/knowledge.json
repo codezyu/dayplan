@@ -1,0 +1,288 @@
+{
+  "version": "0.1",
+  "checked_on": "2026-12-26",
+  "status": "reference",
+  "scope": "日常生活建议，未经过临床审校。",
+  "matching": "when 中各字段均需显式相等。缺失不匹配，具体限制优先。",
+  "sources": {
+    "CN": {
+      "publisher": "国家卫生健康委",
+      "title": "中国公民健康素养——基本知识与技能释义（2024年版）",
+      "kind": "公共健康指导",
+      "url": "https://www.nhc.gov.cn/xcs/c100123/202404/c30d31cb877749ce94ce23d2c55ad973/files/1733220375762_77083.pdf"
+    },
+    "WHO": {
+      "publisher": "WHO",
+      "title": "WHO guidelines on physical activity and sedentary behaviour (2020)",
+      "kind": "指南",
+      "url": "https://www.who.int/publications/i/item/9789240015128",
+      "summary_url": "https://www.who.int/europe/news-room/fact-sheets/item/physical-activity/"
+    },
+    "CDC": {
+      "publisher": "CDC",
+      "title": "About Sleep (2024-05-15)",
+      "kind": "公共健康指导",
+      "url": "https://www.cdc.gov/sleep/about/index.html"
+    },
+    "NIH": {
+      "publisher": "NHLBI",
+      "title": "Healthy Sleep Habits (2022-03-24)",
+      "kind": "公共健康指导",
+      "url": "https://www.nhlbi.nih.gov/health/sleep-deprivation/healthy-sleep-habits"
+    },
+    "HSE": {
+      "publisher": "英国 Health and Safety Executive",
+      "title": "Working safely with display screen equipment · Work routine and breaks",
+      "kind": "职业健康指导",
+      "url": "https://www.hse.gov.uk/msd/dse/work-routine.htm",
+      "summary_url": "https://www.hse.gov.uk/contact/faqs/vdubreaks.htm"
+    }
+  },
+  "cards": [
+    {
+      "id": "S01",
+      "revision": 1,
+      "source": "CDC",
+      "section": "Getting enough sleep / Adult",
+      "when": {
+        "adult": true,
+        "age_band": "18-60"
+      },
+      "claim": "18至60岁成年人通常每天需要至少7小时睡眠。",
+      "source_values": {
+        "min_sleep_min": 420
+      },
+      "action": "从起床时间倒推可用睡眠窗口，时间不足时标出冲突。",
+      "limit": "实际睡眠与在床时间分别记录。不能把7小时当成所有人的最佳时长。"
+    },
+    {
+      "id": "S02",
+      "revision": 1,
+      "source": "CN",
+      "section": "第39条",
+      "when": {
+        "adult": true,
+        "day_schedule": true
+      },
+      "claim": "规律作息有助于安排充分的睡眠，睡眠需要有个体差异。",
+      "source_values": {},
+      "action": "优先沿用个人通常的就寝与起床时间。",
+      "limit": "只作作息参考，不据此判定失眠。"
+    },
+    {
+      "id": "S03",
+      "revision": 1,
+      "source": "CDC",
+      "section": "Better sleep habits",
+      "when": {
+        "adult": true,
+        "bedtime_known": true
+      },
+      "claim": "可在就寝至少半小时前关闭电子设备。",
+      "source_values": {
+        "screen_off_lead_min": 30
+      },
+      "action": "根据目标就寝时间安排一次收尾提醒。",
+      "limit": "与用户明确的晚间工作冲突时，先提供选择。"
+    },
+    {
+      "id": "S04",
+      "revision": 1,
+      "source": "NIH",
+      "section": "Healthy Sleep Habits / Napping",
+      "when": {
+        "adult": true,
+        "nap_preferred": true,
+        "day_schedule": true
+      },
+      "claim": "成年人如午睡，可将时长控制在20分钟以内。夜间入睡困难时可减少或提前午睡。",
+      "source_values": {
+        "nap_max_min": 20
+      },
+      "action": "仅在本人偏好且午休有空档时提供选项。",
+      "limit": "不因睡眠短自动要求午睡。"
+    },
+    {
+      "id": "S05",
+      "revision": 1,
+      "source": "CDC",
+      "section": "Better sleep habits",
+      "when": {
+        "adult": true,
+        "caffeine_used": true,
+        "day_schedule": true
+      },
+      "claim": "可避免在下午或晚间摄入咖啡因。",
+      "source_values": {},
+      "action": "在午餐建议中提供无咖啡因选项。",
+      "limit": "不设置统一的精确截止时刻，不单发通知。"
+    },
+    {
+      "id": "S06",
+      "revision": 1,
+      "source": "NIH",
+      "section": "Healthy Sleep Habits / Spend time outside",
+      "when": {
+        "adult": true,
+        "outdoor_ok": true
+      },
+      "claim": "条件允许时可每天安排户外活动。",
+      "source_values": {},
+      "action": "优先与步行或通勤合并。",
+      "limit": "不指定直晒时长或紫外线剂量。"
+    },
+    {
+      "id": "W01",
+      "revision": 1,
+      "source": "HSE",
+      "section": "Work routine and breaks / Planning work",
+      "when": {
+        "screen_work": true,
+        "break_allowed": true
+      },
+      "claim": "屏幕工作宜安排短而较频繁的休息或更换活动，具体节奏取决于工作性质。",
+      "source_values": {
+        "example_break_min": [
+          5,
+          10
+        ],
+        "example_period_min": 60
+      },
+      "action": "在允许的工作间隙建议短暂离屏，已有非屏幕活动时可合并。",
+      "limit": "每小时5至10分钟是原文示例。提醒时刻是可调整参数。"
+    },
+    {
+      "id": "W02",
+      "revision": 1,
+      "source": "HSE",
+      "section": "Should VDU users be given breaks? / visual demands",
+      "when": {
+        "screen_work": true,
+        "break_allowed": true
+      },
+      "claim": "视觉负担较大时可切换视觉任务，远眺、眨眼和改变姿势可作为休息选项。",
+      "source_values": {},
+      "action": "合并到离屏提醒。",
+      "limit": "不声称监测到眼疲劳，避免把固定节奏写成治疗方案。"
+    },
+    {
+      "id": "M01",
+      "revision": 1,
+      "source": "WHO",
+      "section": "Adults / sedentary behaviour",
+      "when": {
+        "adult": true,
+        "movement_allowed": true
+      },
+      "claim": "减少久坐，可用轻度在内的身体活动替代部分静坐。",
+      "source_values": {},
+      "action": "将可行的活动并入休息、午间或通勤。",
+      "limit": "不根据工作计划推断实际坐姿或连续久坐分钟数。"
+    },
+    {
+      "id": "M02",
+      "revision": 1,
+      "source": "WHO",
+      "section": "Adults 18–64 / aerobic activity",
+      "when": {
+        "age_18_64": true,
+        "exercise_allowed": true
+      },
+      "claim": "成人每周有氧活动可参考中等强度150至300分钟、高强度75至150分钟或等效组合。",
+      "source_values": {
+        "moderate_min_per_week": [
+          150,
+          300
+        ],
+        "vigorous_min_per_week": [
+          75,
+          150
+        ],
+        "combination": "alternatives_or_equivalent_mix"
+      },
+      "action": "按周汇总有强度依据的活动，给可行的时段推荐个人已接受的活动。",
+      "limit": "不把步数直接折算成中等强度分钟，不强制在周末补量。"
+    },
+    {
+      "id": "M03",
+      "revision": 1,
+      "source": "WHO",
+      "section": "Adults 18–64 / muscle-strengthening",
+      "when": {
+        "age_18_64": true,
+        "exercise_allowed": true,
+        "strength_preferred": true
+      },
+      "claim": "建议每周至少两天进行涉及主要肌群的中等或更高强度肌肉强化活动。",
+      "source_values": {
+        "min_days_per_week": 2
+      },
+      "action": "按不同日期安排已熟悉的训练时段。",
+      "limit": "不自动增加负重或按手环数据指定强度。"
+    },
+    {
+      "id": "M04",
+      "revision": 1,
+      "source": "WHO",
+      "section": "Adults / good practice statements",
+      "when": {
+        "adult": true,
+        "exercise_allowed": true,
+        "starting_activity": true
+      },
+      "claim": "活动较少的人可以从少量活动开始，逐步增加。",
+      "source_values": {},
+      "action": "优先提供本人可以接受的短时活动。",
+      "limit": "不以一次运动补齐整周目标。"
+    },
+    {
+      "id": "N01",
+      "revision": 1,
+      "source": "CN",
+      "section": "第26条",
+      "when": {
+        "adult": true,
+        "usual_meals_known": true
+      },
+      "claim": "三餐有规律，膳食注意多样搭配。",
+      "source_values": {},
+      "action": "在已知用餐窗口预留用餐时间。",
+      "limit": "不假定必须在统一钟点吃饭。"
+    },
+    {
+      "id": "N02",
+      "revision": 1,
+      "source": "CN",
+      "section": "第31条",
+      "when": {
+        "adult": true,
+        "fluid_restriction": false
+      },
+      "claim": "平时主动饮水，饮品可优先选白开水。",
+      "source_values": {},
+      "action": "与已有休息或用餐合并一次简短提示。",
+      "limit": "有限水要求或限制情况未知时不自动建议补水，不追补欠量。"
+    },
+    {
+      "id": "N03",
+      "revision": 1,
+      "source": "NIH",
+      "section": "Healthy Sleep Habits / meals",
+      "when": {
+        "adult": true,
+        "bedtime_known": true
+      },
+      "claim": "临睡前几小时可避免过于丰盛的餐食。",
+      "source_values": {},
+      "action": "较晚结束工作时，优先评估是否能较早用餐。",
+      "limit": "不以此建议跳过正餐。"
+    }
+  ],
+  "product_defaults": {
+    "status": "可调的产品试用参数，未引自指南",
+    "screen_block_min": 55,
+    "screen_break_min": 5,
+    "merge_window_min": 10,
+    "reminder_budget_workday": 4
+  }
+}

@@ -1,0 +1,160 @@
+package com.codezyu.dayplan
+
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalDateTime
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlannerTest {
+    private val date = LocalDate.of(2026, 12, 28)
+    private val p = Profile()
+    private val pause =
+        Block(
+            "break-am-0",
+            Kind.PAUSE,
+            595,
+            600,
+            note = "起身",
+            notify = true,
+            evidence = listOf("W01"),
+        )
+    private val work = Block("work-540", Kind.WORK, 540, 595, work = true, fixed = true)
+    private val next = Block("work-600", Kind.WORK, 600, 720, work = true, fixed = true)
+    private val plan = Plan(date, listOf(work, pause, next), Pace.USUAL)
+
+    private fun parse(s: String) = IntentParser.parse(s, date, p, Changes())
+
+    @Test
+    fun naturalInput() {
+        assertEquals(1290, parse("今晚加班到九点半")!!.changes.overtimeEnd)
+        assertEquals(1290, parse("今天加班到21:30")!!.changes.overtimeEnd)
+        assertEquals(60, parse("晚上工作 1 小时")!!.changes.extraWork)
+        assertEquals(90, parse("加班一个小时半")!!.changes.extraWork)
+        assertEquals(90, parse("今晚加班一个半小时")!!.changes.extraWork)
+        assertEquals(30, parse("额外工作半小时")!!.changes.extraWork)
+        assertEquals(80, parse("晚上工作一小时二十分钟")!!.changes.extraWork)
+        assertEquals(390, parse("工作6.5小时")!!.changes.netMinutes)
+        assertEquals(Energy.TIRED, parse("我今天有点累")!!.changes.energy)
+        assertTrue(parse("我不想运动了")!!.changes.noExercise)
+        assertEquals(false, parse("明天休假")!!.changes.workday)
+        assertEquals(date.plusDays(1), parse("明天休假")!!.date)
+        assertEquals(
+            Appointment(900, 960, "会议", true),
+            parse("下午三点到四点开会")!!.changes.events.single(),
+        )
+        assertEquals(
+            Appointment(900, 960, "预留时间", false),
+            parse("15:00-16:00 王先生有事")!!.changes.events.single(),
+        )
+        assertNull(parse("下午三点到两点开会"))
+        assertNull(parse("加班到25:10"))
+        assertNull(parse("暂时未知"))
+    }
+
+    @Test
+    fun storageRoundTrip() {
+        val profile =
+            p.copy(
+                workDays = setOf(1, 2, 5),
+                netMinutes = 375,
+                personalGoal = "练琴",
+                managed = setOf("game", "mail"),
+                officeApps = setOf("mail"),
+            )
+        assertEquals(profile.copy(managed = setOf("game")), profileFrom(profile.json()))
+        val c =
+            Changes(
+                Energy.GOOD,
+                false,
+                extraWork = 65,
+                events = listOf(Appointment(600, 610, "会议", true)),
+                skipped = setOf("wind"),
+                deferred = mapOf("move" to 1120),
+            )
+        assertEquals(c, changesFrom(c.json()))
+        assertEquals(plan, planFrom(JSONObject(plan.json().toString())))
+    }
+
+    @Test
+    fun privacyAndUnknowns() {
+        val data =
+            BandResult(
+                BandAccess.CONNECTED,
+                listOf(
+                    BandDay(date, 5, 6, null, 0, null, 123456789),
+                    BandDay(date.minusDays(1), sleepMinutes = 420),
+                    BandDay(date.minusDays(2), sleepMinutes = 430),
+                    BandDay(date.minusDays(3), sleepMinutes = 425),
+                ),
+            )
+        assertEquals(null, data.insight(date).delta)
+        assertEquals(0, data.insight(date).today!!.steps)
+        assertEquals(425, data.insight(date).baselineMinutes)
+        val sensitive =
+            plan.copy(
+                blocks =
+                    plan.blocks + Block("secret", Kind.GOAL, 760, 850, "个人隐私", note = "123456789")
+            )
+        val json =
+            GoDecision.request(
+                listOf(sensitive, plan.copy(pace = Pace.LONG)),
+                Changes(events = listOf(Appointment(720, 760, "医院", false))),
+                data.insight(date),
+                Knowledge(File("src/main/assets/knowledge.json").readText()),
+            )
+        val body = json.toString()
+        listOf("个人隐私", "123456789", "医院", date.toString(), "secret").forEach {
+            assertFalse(body.contains(it))
+        }
+        assertEquals(
+            2,
+            json
+                .getJSONObject("questions")
+                .getJSONObject("day_plan")
+                .getJSONObject("criteria")
+                .length(),
+        )
+        val answer = JSONObject("""{"answers":{"day_plan":{"choice":"USUAL","type":"choice"}}}""")
+        assertEquals(true, GoDecision.choice(answer, listOf(plan))?.ai)
+        assertNull(GoDecision.choice(answer, listOf(plan.copy(pace = Pace.LIGHT))))
+        assertNull(GoDecision.choice(answer, listOf(plan.copy(conflicts = listOf("不满足")))))
+    }
+
+    @Test
+    fun dayAndMidnight() {
+        val at = LocalDateTime.of(2026, 12, 29, 1, 0)
+        assertEquals(date, planDate(at, p))
+        assertEquals(1500, at.offsetFrom(date))
+        assertEquals(at, date.atMinute(1500))
+        assertEquals(1500, p.copy(bed = 60).night)
+        assertNotNull(p.copy(bed = 420).issue())
+        assertNull(p.issue())
+    }
+
+    @Test
+    fun notificationRules() {
+        assertNull(plan.due(p, emptyMap(), 601, pause.id))
+        assertNotNull(plan.due(p, emptyMap(), 595, pause.id))
+        assertNull(plan.due(p, mapOf(pause.id to Response.DONE), 595, pause.id))
+        assertFalse(
+            plan.cues(p.copy(managed = setOf("mail"), officeApps = setOf("mail")), emptyMap()).any {
+                it.apps == "stop"
+            }
+        )
+        assertEquals(535, plan.cues(p.copy(managed = setOf("personal")), emptyMap()).first().at)
+    }
+
+    @Test
+    fun changedPlanRetainsHistory() {
+        val revised = plan.copy(blocks = listOf(work.copy(end = 720))).preserveElapsed(plan, 640)
+        assertEquals(5, revised.restMinutes)
+        assertEquals(work, revised.blocks.first())
+        assertEquals(175, revised.workMinutes)
+        assertEquals(5, plan.restMinutes)
+        val finished = plan.finished(pause, 597)
+        assertEquals(2, finished.restMinutes)
+        assertEquals(178, finished.workMinutes)
+    }
+}

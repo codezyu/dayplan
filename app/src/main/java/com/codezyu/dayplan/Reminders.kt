@@ -1,0 +1,179 @@
+package com.codezyu.dayplan
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlinx.coroutines.launch
+
+private const val CHANNEL = "schedule"
+private const val REMIND = "com.codezyu.dayplan.REMIND"
+private const val FEEDBACK = "com.codezyu.dayplan.FEEDBACK"
+private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+class Reminders(private val context: Context) {
+    private val alarms = context.getSystemService(AlarmManager::class.java)
+    private val notifications = context.getSystemService(NotificationManager::class.java)
+
+    fun precise() = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+
+    private fun pending(date: String = "", id: String = "") =
+        PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, PlannerReceiver::class.java)
+                .setAction(REMIND)
+                .putExtra("date", date)
+                .putExtra("id", id),
+            FLAGS,
+        )
+
+    fun schedule(
+        profile: Profile,
+        plan: Plan,
+        responses: Map<String, Response>,
+        now: LocalDateTime,
+    ) {
+        if (!profile.reminders) return cancel()
+        val cue = plan.cues(profile, responses).firstOrNull { plan.date.atMinute(it.at) > now }
+        val target = plan.date.atMinute(cue?.at ?: (profile.wake + DAY))
+        val time = target.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val intent = pending(plan.date.toString(), cue?.id ?: "morning")
+        if (precise()) {
+            try {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
+                return
+            } catch (_: SecurityException) {
+                /* Permission changed during scheduling. */
+            }
+        }
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
+    }
+
+    fun dismiss() = notifications.cancel(1)
+
+    fun cancel() {
+        alarms.cancel(pending())
+        dismiss()
+    }
+
+    fun post(date: LocalDate, cue: Cue) {
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+        )
+            return
+        if (!notifications.areNotificationsEnabled()) return
+        notifications.createNotificationChannel(
+            NotificationChannel(CHANNEL, "日程提醒", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        val entry =
+            PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra("apps", cue.apps),
+                FLAGS,
+            )
+        val builder =
+            Notification.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notice)
+                .setContentTitle(cue.at.clock() + "  " + cue.title)
+                .setContentText(cue.body)
+                .setStyle(Notification.BigTextStyle().bigText(cue.body))
+                .setContentIntent(entry)
+                .setAutoCancel(true)
+                .setTimeoutAfter(600_000)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+        if (cue.item?.fixed == false) {
+            fun button(response: Response, text: String) {
+                val cmd =
+                    Intent(context, PlannerReceiver::class.java)
+                        .setAction(FEEDBACK)
+                        .putExtra("date", date.toString())
+                        .putExtra("id", cue.id)
+                        .putExtra("response", response.name)
+                builder.addAction(
+                    Notification.Action.Builder(
+                            null,
+                            text,
+                            PendingIntent.getBroadcast(context, 10 + response.ordinal, cmd, FLAGS),
+                        )
+                        .build()
+                )
+            }
+            button(Response.DONE, "完成")
+            button(Response.LATER, "延后 10 分钟")
+            button(Response.SKIP, "跳过")
+        }
+        notifications.notify(1, builder.build())
+    }
+}
+
+class PlannerReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext as DayApp
+        val result = goAsync()
+        app.scope.launch {
+            try {
+                val now = LocalDateTime.now()
+                val p = app.store.profile() ?: return@launch
+                val day = planDate(now, p)
+                val slot = intent.getStringExtra("id").orEmpty()
+                val date = intent.getStringExtra("date")
+                when (intent.action) {
+                    FEEDBACK -> {
+                        val action =
+                            intent.getStringExtra("response")?.let { Response.valueOf(it) }
+                                ?: return@launch
+                        val outcome = app.engine.respond(LocalDate.parse(date), slot, action, now)
+                        if (outcome.error != null)
+                            app.alarms.post(
+                                day,
+                                Cue(now.offsetFrom(day), "issue", "日程未改动", outcome.error),
+                            )
+                    }
+                    REMIND -> {
+                        if (!p.reminders) return@launch
+                        if (date == day.toString() && slot != "morning") {
+                            val record = app.store.read(day)
+                            val responses = app.store.responses(day)
+                            if (record != null) {
+                                record.plan.due(p, responses, now.offsetFrom(day), slot)?.let {
+                                    app.alarms.post(day, it)
+                                }
+                                app.alarms.schedule(p, record.plan, responses, now)
+                                if (slot == "lunch" || slot == "work-${p.office}")
+                                    app.engine.refresh(now)
+                                return@launch
+                            }
+                        }
+                        app.engine.refresh(now)
+                        if (slot == "morning" && now.offsetFrom(day) in p.wake until p.wake + 10) {
+                            val today = app.store.read(day)?.plan ?: return@launch
+                            val next = today.next(p.wake)
+                            val text =
+                                next?.let { "起床洗漱，${it.start.clock()} ${it.title}。" } ?: "起床洗漱。"
+                            app.alarms.post(day, Cue(p.wake, "start", "今天的安排", text))
+                        }
+                    }
+                    else -> app.engine.refresh(now)
+                }
+            } finally {
+                result.finish()
+            }
+        }
+    }
+}

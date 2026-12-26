@@ -1,0 +1,263 @@
+package com.codezyu.dayplan
+
+import android.app.TimePickerDialog
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.unit.*
+import java.time.*
+
+@Composable
+private fun TimeBox(name: String, value: Int, modifier: Modifier, select: (Int) -> Unit) {
+    val context = LocalContext.current
+    Row(
+        modifier
+            .clip(RoundedCornerShape(13.dp))
+            .background(palette.surfaceVariant)
+            .clickable {
+                TimePickerDialog(
+                        context,
+                        { _, h, m -> select(h * 60 + m) },
+                        value / 60,
+                        value % 60,
+                        true,
+                    )
+                    .show()
+            }
+            .padding(horizontal = 10.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            name,
+            modifier = Modifier.weight(1f),
+            fontSize = 13.sp,
+            color = palette.onSurfaceVariant,
+        )
+        Text(
+            value.clock(),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.primary,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+fun NumberChoice(name: String, value: Int, options: List<Int>, change: (Int) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    fun label(n: Int) = if (n == 0) "不安排" else n.duration()
+    Box {
+        Item(name, end = label(value), onClick = { expanded = true })
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { n ->
+                DropdownMenuItem(
+                    text = { Text(label(n)) },
+                    onClick = {
+                        change(n)
+                        expanded = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun Setup(vm: Assistant, activity: MainActivity, original: Profile?) {
+    var p by remember { mutableStateOf(original ?: Profile()) }
+    val first = original == null
+    val save: @Composable () -> Unit = {
+        WideButton(if (first) "生成我的日程" else "保存作息", !vm.busy) {
+            vm.run(onSaved = { if (first && p.reminders) activity.askNotices(true) }) {
+                vm.app.engine.setProfile(p)
+            }
+        }
+    }
+    val fields: @Composable ColumnScope.() -> Unit = {
+        if (first) {
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Logo()
+            }
+            Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(21.dp)).background(palette.primary)
+            ) {
+                Sky(9, Modifier.matchParentSize())
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "你的日常节奏",
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                    Text(
+                        "确认示例时间，以后只需\n告诉我临时变化。",
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
+                        color = Color.White.copy(.93f),
+                    )
+                }
+            }
+        }
+        SectionTitle("工作日")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            "一二三四五六日"
+                .forEachIndexed { i, text ->
+                    val day = i + 1
+                    val selected = day in p.workDays
+                    Box(
+                        Modifier.weight(1f)
+                            .heightIn(min = 42.dp, max = 48.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) palette.primary else palette.surface)
+                            .clickable {
+                                p =
+                                    p.copy(
+                                        workDays =
+                                            if (selected) p.workDays - day else p.workDays + day
+                                    )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text.toString(),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (selected) palette.onPrimary else palette.onSurfaceVariant,
+                        )
+                    }
+                }
+        }
+        SectionTitle("固定时间") { Label("点时间修改") }
+        Tile {
+            Column(
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TimeBox("起床", p.wake, Modifier.weight(1f)) { p = p.copy(wake = it) }
+                    TimeBox("就寝", p.bed, Modifier.weight(1f)) { p = p.copy(bed = it) }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TimeBox("上班", p.office, Modifier.weight(1f)) { p = p.copy(office = it) }
+                    TimeBox("午休", p.lunch, Modifier.weight(1f)) { p = p.copy(lunch = it) }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TimeBox("复工", p.resume, Modifier.weight(1f)) { p = p.copy(resume = it) }
+                    TimeBox("下班", p.leave, Modifier.weight(1f)) { p = p.copy(leave = it) }
+                }
+            }
+        }
+        Tile {
+            NumberChoice("单程通勤", p.commute, (0..120 step 5).toList()) { p = p.copy(commute = it) }
+            RowSwitch("允许安排短休", p.shortBreaks, "在工作时段安排离屏和活动") { p = p.copy(shortBreaks = it) }
+            RowSwitch("指定净工作时长", p.netMinutes != null, "默认工时包含短休") {
+                p = p.copy(netMinutes = if (it) (p.totalWindow - 30).coerceAtLeast(15) else null)
+            }
+            if (p.netMinutes != null) {
+                NumberChoice("每天至少", p.netMinutes!!, (15..p.totalWindow step 15).toList()) {
+                    p = p.copy(netMinutes = it)
+                }
+            }
+        }
+        if (first) {
+            Label("无需填写工作内容。Band 和 AI 可稍后在档案里连接。")
+        }
+        p.issue()?.let { Label(it, color = palette.error) }
+    }
+    if (first) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(11.dp),
+                content = fields,
+            )
+            vm.error?.let { Label(it, Modifier.padding(vertical = 6.dp), color = palette.error) }
+            Box(Modifier.padding(vertical = 12.dp)) { save() }
+        }
+    } else PanelPage("固定作息", vm, save, fields)
+}
+
+@Composable
+fun Preferences(vm: Assistant, d: Dashboard) {
+    var p by remember { mutableStateOf(d.profile) }
+    PanelPage(
+        "生活偏好",
+        vm,
+        { WideButton("保存偏好", !vm.busy) { vm.run { vm.app.engine.setProfile(p) } } },
+    ) {
+        Label("只选择与你有关的项目。未知的信息保留为空，具体安排可随时调整。")
+        SectionTitle("健康建议")
+        Tile {
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                Item("年龄范围", end = p.age.label, onClick = { menu = true })
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    Age.entries.forEach { age ->
+                        DropdownMenuItem(
+                            text = { Text(age.label) },
+                            onClick = {
+                                p = p.copy(age = age)
+                                menu = false
+                            },
+                        )
+                    }
+                }
+            }
+            RowSwitch("饮水提醒", p.waterAllowed, "确认没有限水要求后开启") { p = p.copy(waterAllowed = it) }
+            RowSwitch("午睡", p.nap, "午休有空时留出最多 20 分钟") { p = p.copy(nap = it) }
+            RowSwitch("留意咖啡因", p.caffeine, "并入午餐提示") { p = p.copy(caffeine = it) }
+        }
+        if (p.age == Age.UNKNOWN) Label("设置适用的年龄范围后，才会匹配成人饮水、午睡和咖啡因建议。")
+        SectionTitle("身体活动")
+        Tile {
+            RowSwitch("可以起身活动", p.movement) { p = p.copy(movement = it) }
+            if (p.movement) {
+                RowSwitch("优先户外散步", p.outdoor) { p = p.copy(outdoor = it) }
+                NumberChoice("活动时间", p.activityMinutes, (0..60 step 5).toList()) {
+                    p = p.copy(activityMinutes = it)
+                }
+            }
+        }
+        SectionTitle("个人计划")
+        Tile {
+            NumberChoice(
+                "每天预留",
+                p.personalMinutes,
+                listOf(0, 10, 15, 20, 25, 30, 45, 60, 90, 120, 150, 180),
+            ) {
+                p = p.copy(personalMinutes = it)
+            }
+            if (p.personalMinutes > 0) {
+                OutlinedTextField(
+                    p.personalGoal,
+                    { p = p.copy(personalGoal = it) },
+                    label = { Text("名称，仅保存在本机") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    shape = RoundedCornerShape(14.dp),
+                )
+            }
+        }
+    }
+}

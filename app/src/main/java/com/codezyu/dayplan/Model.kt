@@ -1,0 +1,202 @@
+package com.codezyu.dayplan
+
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+
+const val DAY = 1440
+private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
+
+fun Int.clock(): String =
+    LocalTime.ofSecondOfDay(Math.floorMod(this, DAY) * 60L).format(clockFormat)
+
+fun Int.duration(): String =
+    when {
+        this < 60 -> "$this 分钟"
+        this % 60 == 0 -> "${this / 60} 小时"
+        else -> "${this / 60} 小时 ${this % 60} 分钟"
+    }
+
+fun LocalTime.minuteOfDay() = hour * 60 + minute
+
+fun LocalDate.atMinute(minute: Int): LocalDateTime = atStartOfDay().plusMinutes(minute.toLong())
+
+enum class Pace(val label: String) {
+    USUAL("常规"),
+    LIGHT("舒缓"),
+    LONG("长段专注"),
+}
+
+enum class Energy(val label: String) {
+    AUTO("自动"),
+    TIRED("有点累"),
+    NORMAL("正常"),
+    GOOD("精力好"),
+}
+
+enum class Age(val label: String) {
+    UNKNOWN("未设置"),
+    ADULT("18–60 岁"),
+    MATURE("61–64 岁"),
+    SENIOR("65 岁以上"),
+}
+
+data class Profile(
+    val wake: Int = 420,
+    val office: Int = 540,
+    val lunch: Int = 720,
+    val resume: Int = 840,
+    val leave: Int = 1080,
+    val bed: Int = 1380,
+    val workDays: Set<Int> = (1..5).toSet(),
+    val commute: Int = 30,
+    val shortBreaks: Boolean = true,
+    val netMinutes: Int? = null,
+    val age: Age = Age.UNKNOWN,
+    val waterAllowed: Boolean = false,
+    val movement: Boolean = true,
+    val nap: Boolean = false,
+    val outdoor: Boolean = true,
+    val caffeine: Boolean = false,
+    val activityMinutes: Int = 25,
+    val personalMinutes: Int = 0,
+    val personalGoal: String = "个人计划",
+    val managed: Set<String> = emptySet(),
+    val officeApps: Set<String> = emptySet(),
+    val reminders: Boolean = true,
+) {
+    val night
+        get() = if (bed <= wake) bed + DAY else bed
+
+    val privateApps
+        get() = managed - officeApps
+
+    val totalWindow
+        get() = lunch - office + leave - resume
+
+    fun issue(): String? =
+        when {
+            listOf(wake, office, lunch, resume, leave, bed).any { it !in 0 until DAY } ->
+                "请使用 24 小时制"
+            wake == bed -> "起床和就寝时间需要分开"
+            !(wake <= office - commute &&
+                office < lunch &&
+                lunch < resume &&
+                resume < leave &&
+                leave + commute <= night) -> "请按起床、通勤、上班、午休、下班和就寝的顺序设置"
+            netMinutes != null && netMinutes !in 1..totalWindow ->
+                "净工时必须在 ${totalWindow.duration()} 的在岗时间内"
+            personalMinutes > 0 && personalGoal.isBlank() -> "请为个人计划填写名称"
+            else -> null
+        }
+}
+
+data class BandDay(
+    val date: LocalDate,
+    val sleepStart: Long? = null,
+    val sleepEnd: Long? = null,
+    val sleepMinutes: Int? = null,
+    val steps: Int? = null,
+    val activeMinutes: Int? = null,
+    val lastSync: Long? = null,
+)
+
+data class Insight(
+    val today: BandDay? = null,
+    val baselineMinutes: Int? = null,
+    val baselineCount: Int = 0,
+    val laterBreaks: Int = 0,
+    val completedBreaks: Int = 0,
+) {
+    val delta: Int?
+        get() = today?.sleepMinutes?.let { slept -> baselineMinutes?.let { slept - it } }
+}
+
+data class Appointment(
+    val start: Int,
+    val end: Int,
+    val name: String,
+    val working: Boolean = false,
+)
+
+data class Changes(
+    val energy: Energy = Energy.AUTO,
+    val workday: Boolean? = null,
+    val overtimeEnd: Int? = null,
+    val extraWork: Int = 0,
+    val netMinutes: Int? = null,
+    val noExercise: Boolean = false,
+    val events: List<Appointment> = emptyList(),
+    val skipped: Set<String> = emptySet(),
+    val deferred: Map<String, Int> = emptyMap(),
+)
+
+enum class Kind(val label: String) {
+    START("起床洗漱"),
+    BREAKFAST("早餐"),
+    GO("上班路上"),
+    WORK("专注工作"),
+    PAUSE("离屏休息"),
+    LUNCH("午餐"),
+    INBOX("集中看消息"),
+    NAP("午睡"),
+    HOME("下班路上"),
+    DINNER("晚餐"),
+    MOVE("轻松活动"),
+    GOAL("个人计划"),
+    FREE("自由时间"),
+    WIND("睡前收尾"),
+    SLEEP("睡觉"),
+    EVENT("临时安排"),
+    EXTRA("加班"),
+    QUIET("放松一下"),
+}
+
+data class Block(
+    val id: String,
+    val kind: Kind,
+    val start: Int,
+    val end: Int,
+    val title: String = kind.label,
+    val note: String = "",
+    val why: String = "",
+    val evidence: List<String> = emptyList(),
+    val fixed: Boolean = false,
+    val work: Boolean = false,
+    val notify: Boolean = false,
+) {
+    val length
+        get() = end - start
+
+    val range
+        get() = "${start.clock()} – ${end.clock()}"
+
+    fun covers(minute: Int) = minute in start until end
+}
+
+data class Plan(
+    val date: LocalDate,
+    val blocks: List<Block>,
+    val pace: Pace,
+    val conflicts: List<String> = emptyList(),
+    val observations: List<String> = emptyList(),
+    val ai: Boolean = false,
+) {
+    val workMinutes
+        get() = blocks.filter { it.work }.sumOf { it.length }
+
+    val restMinutes
+        get() = blocks.filter { it.kind == Kind.PAUSE }.sumOf { it.length }
+
+    fun current(minute: Int) = blocks.firstOrNull { it.covers(minute) }
+
+    fun next(minute: Int) = blocks.firstOrNull { it.start > minute }
+}
+
+fun planDate(now: LocalDateTime, profile: Profile): LocalDate =
+    if (now.toLocalTime().minuteOfDay() < profile.wake) now.toLocalDate().minusDays(1)
+    else now.toLocalDate()
+
+fun LocalDateTime.offsetFrom(date: LocalDate): Int =
+    ((toLocalDate().toEpochDay() - date.toEpochDay()) * DAY + toLocalTime().minuteOfDay()).toInt()

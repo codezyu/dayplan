@@ -1,0 +1,199 @@
+package com.codezyu.dayplan
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewModelScope
+import java.time.LocalDateTime
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
+
+class MainActivity : ComponentActivity() {
+    private val vm by viewModels<Assistant>()
+    private val grant =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK && vm.app.band.accept(result.data?.data)) {
+                vm.load()
+                vm.say("已获得 Band 每日摘要读取权限")
+            } else
+                vm.say(if (result.resultCode == Activity.RESULT_CANCELED) "已取消授权" else "未能保留读取权限")
+        }
+    private val permission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+            vm.notifications = allowed
+            if (!allowed) vm.say("通知未开启，仍可在应用内查看日程")
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (savedInstanceState == null) enter(intent)
+        setContent { DayTheme { DayScreen(vm, this@MainActivity) } }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                vm.load()
+                while (isActive) {
+                    vm.tick()
+                    delay(60_000L - System.currentTimeMillis() % 60_000L + 50)
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.notifications =
+            getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+        vm.precise = vm.app.alarms.precise()
+        vm.tick()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        enter(intent)
+    }
+
+    private fun enter(intent: Intent) {
+        intent.getStringExtra("apps")?.let {
+            vm.tab = 0
+            vm.panel =
+                when (it) {
+                    "stop" -> Panel.STOP
+                    "open" -> Panel.OPEN
+                    else -> null
+                }
+        }
+    }
+
+    fun askBand() {
+        runCatching { grant.launch(BandReader.request()) }.onFailure { vm.say("请先安装带有授权功能的 Band") }
+    }
+
+    fun askNotices(initial: Boolean = false) {
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED &&
+                (initial ||
+                    shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
+        ) {
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else if (!initial) {
+            open(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            )
+        }
+    }
+
+    fun open(i: Intent) = runCatching { startActivity(i) }.onFailure { vm.say("无法打开，请检查应用是否可用") }
+
+    fun openApp(pkg: String, stop: Boolean) {
+        if (pkg !in (vm.data?.profile?.privateApps ?: emptySet())) return
+        if (stop)
+            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
+        else packageManager.getLaunchIntentForPackage(pkg)?.let { open(it) } ?: vm.say("未找到应用")
+    }
+}
+
+enum class Panel {
+    PROFILE,
+    RULES,
+    APPS,
+    STOP,
+    OPEN,
+    BAND,
+    ASK,
+    AI,
+    CLEAR,
+    HISTORY,
+}
+
+class Assistant(application: Application) : AndroidViewModel(application) {
+    val app = application as DayApp
+    var data by mutableStateOf<Dashboard?>(null)
+    var ready by mutableStateOf(false)
+    var tab by mutableIntStateOf(0)
+    var panel by mutableStateOf<Panel?>(null)
+    var detail by mutableStateOf<Block?>(null)
+    var preview by mutableStateOf(false)
+    var now by mutableStateOf(LocalDateTime.now())
+    var notifications by mutableStateOf(false)
+    var precise by mutableStateOf(false)
+    var busy by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var toast by mutableStateOf<String?>(null)
+
+    init {
+        viewModelScope.launch {
+            app.engine.versions.collectLatest {
+                val view = withContext(Dispatchers.IO) { app.engine.snapshot() }
+                data = view
+                if (view != null) ready = true
+            }
+        }
+    }
+
+    fun tick() {
+        now = LocalDateTime.now()
+        val saved = data ?: return
+        if (planDate(now, saved.profile) != saved.today.plan.date) load()
+    }
+
+    fun load() {
+        viewModelScope.launch {
+            data =
+                withContext(Dispatchers.IO) {
+                    app.engine.refresh()
+                    app.engine.snapshot()
+                }
+            ready = true
+        }
+    }
+
+    fun say(message: String) {
+        toast = message
+    }
+
+    fun show(target: Panel?) {
+        error = null
+        panel = target
+    }
+
+    fun run(close: Boolean = true, onSaved: () -> Unit = {}, work: () -> Outcome) {
+        if (busy) return
+        error = null
+        busy = true
+        viewModelScope.launch {
+            val result =
+                withContext(Dispatchers.IO) {
+                    runCatching { work() }.getOrElse { Outcome("这次调整未能保存，请重试。") }
+                }
+            data = withContext(Dispatchers.IO) { app.engine.snapshot() }
+            busy = false
+            if (result.error != null) {
+                if (panel == null && data != null) say(result.error) else error = result.error
+            } else {
+                if (close) show(null)
+                onSaved()
+                result.summary?.let { say(it) }
+            }
+        }
+    }
+}

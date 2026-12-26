@@ -1,0 +1,177 @@
+package com.codezyu.dayplan
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import java.time.LocalDate
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONObject
+
+data class DayRecord(
+    val changes: Changes,
+    val plan: Plan,
+    val signature: String,
+    val decision: String,
+)
+
+enum class Response {
+    DONE,
+    SKIP,
+    LATER,
+}
+
+class Store(ctx: Context) : SQLiteOpenHelper(ctx, "dayplan.db", null, 1) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE option (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.execSQL(
+            "CREATE TABLE days (day TEXT PRIMARY KEY, changes TEXT NOT NULL, plan TEXT NOT NULL, signature TEXT NOT NULL, decision TEXT NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE reactions (day TEXT, item TEXT, action TEXT, PRIMARY KEY (day, item))"
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = Unit
+
+    private fun get(name: String) =
+        readableDatabase.rawQuery("SELECT value FROM option WHERE name=?", arrayOf(name)).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+
+    private fun put(name: String, value: String) {
+        writableDatabase.execSQL("INSERT OR REPLACE INTO option VALUES (?,?)", arrayOf(name, value))
+    }
+
+    fun profile() = get("profile")?.let { profileFrom(JSONObject(it)) }
+
+    fun save(profile: Profile) = put("profile", profile.json().toString())
+
+    fun hasKey() = !get("api_key").isNullOrEmpty()
+
+    fun key() = get("api_key")?.takeIf { it.isNotBlank() }?.let { Keeper.open(it) }
+
+    fun saveKey(value: String) =
+        put("api_key", if (value.isBlank()) "" else Keeper.seal(value.trim()))
+
+    fun read(day: LocalDate): DayRecord? =
+        readableDatabase
+            .rawQuery(
+                "SELECT changes,plan,signature,decision FROM days WHERE day=?",
+                arrayOf(day.toString()),
+            )
+            .use {
+                if (!it.moveToFirst()) null
+                else
+                    DayRecord(
+                        changesFrom(JSONObject(it.getString(0))),
+                        planFrom(JSONObject(it.getString(1))),
+                        it.getString(2),
+                        it.getString(3),
+                    )
+            }
+
+    fun write(day: DayRecord) {
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO days VALUES (?,?,?,?,?)",
+            arrayOf(
+                day.plan.date.toString(),
+                day.changes.json().toString(),
+                day.plan.json().toString(),
+                day.signature,
+                day.decision,
+            ),
+        )
+    }
+
+    fun react(date: LocalDate, id: String, response: Response) {
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO reactions VALUES (?,?,?)",
+            arrayOf(date.toString(), id, response.name),
+        )
+    }
+
+    fun responses(date: LocalDate) =
+        readableDatabase
+            .rawQuery("SELECT item,action FROM reactions WHERE day=?", arrayOf(date.toString()))
+            .use { rows ->
+                buildMap {
+                    while (rows.moveToNext()) put(
+                        rows.getString(0),
+                        Response.valueOf(rows.getString(1)),
+                    )
+                }
+            }
+
+    fun history(date: LocalDate): Pair<Int, Int> =
+        readableDatabase
+            .rawQuery(
+                "SELECT action,COUNT(*) FROM reactions WHERE day>=? AND day<? AND item LIKE 'break-%' GROUP BY action",
+                arrayOf(date.minusDays(14).toString(), date.toString()),
+            )
+            .use {
+                var later = 0
+                var done = 0
+                while (it.moveToNext()) when (it.getString(0)) {
+                    Response.LATER.name -> later = it.getInt(1)
+                    Response.DONE.name -> done = it.getInt(1)
+                }
+                later to done
+            }
+
+    fun clear() {
+        writableDatabase.apply {
+            beginTransaction()
+            try {
+                execSQL("DELETE FROM reactions")
+                execSQL("DELETE FROM days")
+                execSQL("DELETE FROM option")
+                setTransactionSuccessful()
+            } finally {
+                endTransaction()
+            }
+        }
+    }
+}
+
+/** Android Keystore key is local to this installation. */
+private object Keeper {
+    private const val ALIAS = "dayplan.go"
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return store.getKey(ALIAS, null) as? SecretKey
+            ?: KeyGenerator.getInstance("AES", "AndroidKeyStore")
+                .apply {
+                    init(
+                        KeyGenParameterSpec.Builder(
+                                ALIAS,
+                                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                            )
+                            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                            .build()
+                    )
+                }
+                .generateKey()
+    }
+
+    fun seal(value: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key())
+        return Base64.encodeToString(c.iv + c.doFinal(value.toByteArray()), Base64.NO_WRAP)
+    }
+
+    fun open(value: String): String {
+        val raw = Base64.decode(value, Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12))
+        return String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
+    }
+}

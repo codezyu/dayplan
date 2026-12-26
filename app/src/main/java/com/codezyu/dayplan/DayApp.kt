@@ -1,0 +1,347 @@
+package com.codezyu.dayplan
+
+import android.app.Application
+import java.time.LocalDate
+import java.time.LocalDateTime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class DayApp : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val knowledge by lazy {
+        Knowledge(assets.open("knowledge.json").bufferedReader().use { it.readText() })
+    }
+    val planner by lazy { Planner() }
+    val store by lazy { Store(this) }
+    val band by lazy { BandReader(this) }
+    val alarms by lazy { Reminders(this) }
+    val engine by lazy { Engine(this) }
+}
+
+data class Dashboard(
+    val profile: Profile,
+    val today: DayRecord,
+    val tomorrow: DayRecord,
+    val band: BandResult,
+    val insight: Insight,
+    val hasKey: Boolean,
+    val responses: Map<String, Response>,
+    val prompt: String?,
+    val following: DayRecord? = null,
+) {
+    // During the tail of last night's sleep, "today" in a command still means the calendar date.
+    val calendarToday
+        get() = if (following == null) today else tomorrow
+
+    val calendarTomorrow
+        get() = following ?: tomorrow
+}
+
+data class Outcome(val error: String? = null, val summary: String? = null)
+
+private data class Draft(
+    val record: DayRecord,
+    val choices: List<Plan>,
+    val invalid: String? = null,
+)
+
+class Engine(private val app: DayApp) {
+    val versions = MutableStateFlow(0)
+    private val db = app.store
+    private var readings = BandResult(BandAccess.MISSING)
+    private var generation = 0L
+
+    private fun insight(day: LocalDate): Insight {
+        val (later, done) = db.history(day)
+        return readings.insight(day, later, done)
+    }
+
+    private fun proposed(
+        day: LocalDate,
+        p: Profile,
+        c: Changes,
+        now: LocalDateTime,
+        old: DayRecord?,
+        info: Insight,
+        reset: Boolean = false,
+    ): Draft {
+        val signature =
+            listOf(
+                    p.json(),
+                    c.json(),
+                    info.delta,
+                    info.laterBreaks,
+                    info.completedBreaks,
+                    app.knowledge.version,
+                )
+                .joinToString("|")
+        val offset = now.offsetFrom(day)
+        val initial = app.planner.build(day, p, c, info)
+        val preferred = initial.pace
+        val choices =
+            (listOf(preferred) + Pace.entries).distinct().map { pace ->
+                val proposed =
+                    if (pace == preferred) initial else app.planner.build(day, p, c, info, pace)
+                val plan = proposed.preserveElapsed(if (reset) null else old?.plan, offset)
+                val target = c.netMinutes ?: p.netMinutes
+                val diff = (target ?: 0) - plan.workMinutes
+                val working = c.workday ?: (day.dayOfWeek.value in p.workDays)
+                if (working && diff > 0 && plan.conflicts.none { it.startsWith("净工作") })
+                    plan.copy(conflicts = plan.conflicts + "净工作还差 ${diff.duration()}。")
+                else plan
+            }
+        val feasible = choices.filter { it.conflicts.isEmpty() }.distinctBy { it.pacingKey() }
+        val pick = feasible.firstOrNull() ?: choices.first()
+        val note =
+            when {
+                !db.hasKey() -> "本地排程"
+                feasible.size <= 1 -> "本地排程"
+                else -> "等待 AI 选择"
+            }
+        return Draft(DayRecord(c, pick, signature, note), feasible, pick.conflicts.firstOrNull())
+    }
+
+    private fun decide(draft: Draft, info: Insight, token: Long) {
+        if (draft.record.decision != "等待 AI 选择") return
+        val source = draft.record
+        val day = source.plan.date
+        val body = GoDecision.request(draft.choices, source.changes, info, app.knowledge)
+        app.scope.launch {
+            val chosen =
+                runCatching { db.key()?.let { GoDecision.send(it, body, draft.choices) } }
+                    .getOrNull()
+            synchronized(this@Engine) {
+                val latest = db.read(day)
+                if (token != generation || latest != source || db.profile() == null)
+                    return@synchronized
+                val now = LocalDateTime.now()
+                if (planDate(now, db.profile()!!) != day) return@synchronized
+                val next = chosen?.preserveElapsed(latest.plan, now.offsetFrom(day))
+                db.write(
+                    latest.copy(
+                        plan = next ?: latest.plan,
+                        decision = if (next != null) "OpenCode Go" else "AI 未响应，已用本地计划",
+                    )
+                )
+                reschedule(now)
+                versions.update { it + 1 }
+            }
+        }
+    }
+
+    private fun reschedule(now: LocalDateTime) {
+        val profile = db.profile() ?: return app.alarms.cancel()
+        val day = planDate(now, profile)
+        val record = db.read(day) ?: return
+        app.alarms.schedule(profile, record.plan, db.responses(day), now)
+    }
+
+    @Synchronized
+    fun refresh(
+        now: LocalDateTime = LocalDateTime.now(),
+        readBand: Boolean = true,
+        forceAI: Boolean = false,
+    ) {
+        val p = db.profile() ?: return
+        val day = planDate(now, p)
+        if (readBand) readings = app.band.read(day)
+        val info = insight(day)
+        val old = db.read(day)
+        val current = proposed(day, p, old?.changes ?: Changes(), now, old, info)
+        if (
+            old == null ||
+                old.signature != current.record.signature ||
+                forceAI ||
+                old.decision == "预排" ||
+                (old.decision == "等待 AI 选择" && generation == 0L)
+        ) {
+            if (old == null || current.invalid == null) {
+                db.write(current.record)
+                decide(current, info, ++generation)
+            }
+        }
+        val tomorrow = day.plusDays(1)
+        val future = db.read(tomorrow)
+        val next = proposed(tomorrow, p, future?.changes ?: Changes(), now, future, Insight())
+        if (future == null || future.signature != next.record.signature) {
+            db.write(next.record.copy(decision = "预排"))
+        }
+        reschedule(now)
+        versions.update { it + 1 }
+    }
+
+    @Synchronized
+    fun snapshot(now: LocalDateTime = LocalDateTime.now()): Dashboard? {
+        val p = db.profile() ?: return null
+        val day = planDate(now, p)
+        val record = db.read(day) ?: return null
+        val next = db.read(day.plusDays(1)) ?: return null
+        val info = insight(day)
+        val options = proposed(day, p, record.changes, now, record, info).choices
+        val request =
+            if (options.size < 2) null
+            else GoDecision.request(options, record.changes, info, app.knowledge).toString(2)
+        val following =
+            if (day < now.toLocalDate()) {
+                val date = now.toLocalDate().plusDays(1)
+                val saved = db.read(date)
+                proposed(date, p, saved?.changes ?: Changes(), now, saved, Insight())
+                    .record
+                    .copy(decision = "预排")
+            } else null
+        return Dashboard(
+            p,
+            record,
+            next,
+            readings,
+            info,
+            db.hasKey(),
+            db.responses(day),
+            request,
+            following,
+        )
+    }
+
+    @Synchronized
+    fun setProfile(p: Profile, now: LocalDateTime = LocalDateTime.now()): Outcome {
+        p.issue()?.let {
+            return Outcome(it)
+        }
+        val day = planDate(now, p)
+        val previous = db.profile()
+        val old = db.read(day)
+        val next = db.read(day.plusDays(1))
+        val candidate =
+            proposed(
+                day,
+                p,
+                old?.changes ?: Changes(),
+                now,
+                old,
+                insight(day),
+                reset = previous?.wake != p.wake,
+            )
+        if (candidate.invalid != null) return Outcome(candidate.invalid)
+        val tomorrow =
+            proposed(
+                day.plusDays(1),
+                p,
+                next?.changes ?: Changes(),
+                now,
+                next,
+                Insight(),
+                reset = true,
+            )
+        if (tomorrow.invalid != null) return Outcome("明天的安排有冲突。${tomorrow.invalid}")
+        db.save(p)
+        if (previous?.wake != p.wake && old != null)
+            db.write(candidate.record.copy(decision = "预排"))
+        refresh(now)
+        return Outcome()
+    }
+
+    @Synchronized
+    fun change(edit: Edit, now: LocalDateTime = LocalDateTime.now()): Outcome {
+        val p = db.profile() ?: return Outcome("请先设置作息")
+        val old = db.read(edit.date)
+        val active = edit.date == planDate(now, p)
+        val info = if (active) insight(edit.date) else Insight()
+        val requested = edit.changes
+        val offset = now.offsetFrom(edit.date)
+        val prior = old?.changes ?: Changes()
+        if (active && (requested.events - prior.events.toSet()).any { it.end <= offset }) {
+            return Outcome("这个时段已经过去，请换一个时间。")
+        }
+        if (
+            active &&
+                requested.overtimeEnd != null &&
+                prior.overtimeEnd != requested.overtimeEnd &&
+                requested.overtimeEnd <= offset
+        )
+            return Outcome("加班结束时间已经过去。")
+        // A new duration cannot be satisfied with an hour that has already elapsed.
+        val accepted =
+            if (active && requested.extraWork > 0 && requested.extraWork != prior.extraWork) {
+                requested.copy(deferred = requested.deferred + ("extra" to offset))
+            } else requested
+        val draft = proposed(edit.date, p, accepted, now, old, info)
+        draft.invalid?.let {
+            return Outcome(it)
+        }
+        db.write(if (active) draft.record else draft.record.copy(decision = "预排"))
+        if (active) decide(draft, info, ++generation)
+        reschedule(now)
+        versions.update { it + 1 }
+        return Outcome(summary = edit.summary)
+    }
+
+    @Synchronized
+    fun respond(
+        date: LocalDate,
+        id: String,
+        response: Response,
+        now: LocalDateTime = LocalDateTime.now(),
+    ): Outcome {
+        val p = db.profile() ?: return Outcome("尚未设置作息")
+        if (planDate(now, p) != date) return Outcome("这条提醒已过期")
+        val saved = db.read(date) ?: return Outcome("日程已更新")
+        val offset = now.offsetFrom(date)
+        val item = saved.plan.blocks.firstOrNull { it.id == id } ?: return Outcome("日程已更新")
+        if (item.fixed || item.end <= offset) return Outcome("当前时段不能改动")
+        val changes = saved.plan.responseChange(item, saved.changes, response, offset)
+        val modified =
+            if (response == Response.DONE) saved.plan.finished(item, offset)
+            else {
+                val next = app.planner.build(date, p, changes, insight(date), saved.plan.pace)
+                if (
+                    response == Response.LATER &&
+                        next.blocks.none { it.id == id && it.start >= offset + 10 }
+                )
+                    return Outcome("后面没有足够的空档，原安排已保留")
+                val before =
+                    saved.plan.copy(
+                        blocks =
+                            saved.plan.blocks.map {
+                                if (it.id == id) it.copy(id = "past-$id-$offset") else it
+                            }
+                    )
+                next.preserveElapsed(before, offset).copy(ai = saved.plan.ai)
+            }
+        val draft = proposed(date, p, changes, now, saved, insight(date))
+        db.write(
+            saved.copy(
+                plan = modified,
+                changes = changes,
+                signature = draft.record.signature,
+                decision = if (saved.plan.ai) "OpenCode Go · 已调整" else "本地排程",
+            )
+        )
+        db.react(date, id, response)
+        ++generation
+        app.alarms.dismiss()
+        reschedule(now)
+        versions.update { it + 1 }
+        return Outcome(
+            summary =
+                when (response) {
+                    Response.LATER -> "已延后提醒"
+                    Response.SKIP -> "本次已跳过"
+                    Response.DONE -> "已记录完成"
+                }
+        )
+    }
+
+    @Synchronized
+    fun clear() {
+        ++generation
+        app.alarms.cancel()
+        app.band.disconnect()
+        db.clear()
+        readings = BandResult(BandAccess.MISSING)
+        versions.update { it + 1 }
+    }
+}
