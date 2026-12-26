@@ -258,16 +258,17 @@ fun GoScreen(vm: Assistant, d: Dashboard) {
 @Composable
 fun History(vm: Assistant, d: Dashboard) {
     val date = d.today.plan.date
-    val history by
-        produceState<List<Pair<LocalDate, Map<String, Response>>>>(emptyList(), date) {
-            value =
-                withContext(Dispatchers.IO) {
-                    (0L..14L)
-                        .map { date.minusDays(it) }
-                        .map { it to vm.app.store.responses(it) }
-                        .filter { it.second.isNotEmpty() }
-                }
+    var history by remember(date) {
+        mutableStateOf(emptyList<Pair<LocalDate, Map<String, Response>>>())
+    }
+    LaunchedEffect(date, d.responses) {
+        history = withContext(Dispatchers.IO) {
+            (0L..14L)
+                .map { date.minusDays(it) }
+                .map { it to vm.app.store.responses(it) }
+                .filter { it.second.isNotEmpty() }
         }
+    }
     PanelPage("近期记录", vm) {
         SectionTitle("过去 14 天的短休习惯")
         Tile {
