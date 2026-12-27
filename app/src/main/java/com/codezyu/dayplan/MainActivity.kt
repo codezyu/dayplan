@@ -123,10 +123,12 @@ enum class Panel {
     AI,
     CLEAR,
     HISTORY,
+    UPDATE,
 }
 
 class Assistant(application: Application) : AndroidViewModel(application) {
     val app = application as DayApp
+    val updates = Updates(app, viewModelScope)
     var data by mutableStateOf<Dashboard?>(null)
     var ready by mutableStateOf(false)
     var tab by mutableIntStateOf(0)

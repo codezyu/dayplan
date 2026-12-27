@@ -29,7 +29,24 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("档案", fontWeight = FontWeight.Bold, fontSize = 26.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("档案", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 26.sp)
+            FilledTonalButton(
+                onClick = {
+                    vm.show(Panel.UPDATE)
+                    vm.updates.check()
+                },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Icon(
+                    androidx.compose.material.icons.Icons.Rounded.Refresh,
+                    null,
+                    Modifier.size(19.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("检查更新")
+            }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             QuickStat(Modifier.weight(1f), Kind.START, "起床", p.wake.clock()) {
                 vm.show(Panel.PROFILE)
@@ -111,6 +128,7 @@ fun Panels(vm: Assistant, activity: MainActivity, d: Dashboard) {
         Panel.BAND -> BandScreen(vm, d, activity)
         Panel.AI -> GoScreen(vm, d)
         Panel.HISTORY -> History(vm, d)
+        Panel.UPDATE -> UpdateScreen(vm, activity)
         Panel.CLEAR ->
             PanelPage("清除本机数据", vm) {
                 Text("会删除本机作息、偏好、日程、反馈及已保存的密钥，并解除 Band 授权。Band 中的原始记录不受影响。")
@@ -258,16 +276,16 @@ fun GoScreen(vm: Assistant, d: Dashboard) {
 @Composable
 fun History(vm: Assistant, d: Dashboard) {
     val date = d.today.plan.date
-    var history by remember(date) {
-        mutableStateOf(emptyList<Pair<LocalDate, Map<String, Response>>>())
-    }
+    var history by
+        remember(date) { mutableStateOf(emptyList<Pair<LocalDate, Map<String, Response>>>()) }
     LaunchedEffect(date, d.responses) {
-        history = withContext(Dispatchers.IO) {
-            (0L..14L)
-                .map { date.minusDays(it) }
-                .map { it to vm.app.store.responses(it) }
-                .filter { it.second.isNotEmpty() }
-        }
+        history =
+            withContext(Dispatchers.IO) {
+                (0L..14L)
+                    .map { date.minusDays(it) }
+                    .map { it to vm.app.store.responses(it) }
+                    .filter { it.second.isNotEmpty() }
+            }
     }
     PanelPage("近期记录", vm) {
         SectionTitle("过去 14 天的短休习惯")
