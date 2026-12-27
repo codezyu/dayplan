@@ -89,7 +89,7 @@ class MusicListener : NotificationListenerService() {
         object : MediaController.Callback() {
             override fun onPlaybackStateChanged(state: PlaybackState?) = update()
 
-            override fun onAudioInfoChanged(info: MediaController.PlaybackInfo?) = update()
+            override fun onAudioInfoChanged(info: MediaController.PlaybackInfo) = update()
 
             override fun onSessionDestroyed() = reload()
         }
