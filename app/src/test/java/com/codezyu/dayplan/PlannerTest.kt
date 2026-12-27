@@ -1,6 +1,5 @@
 package com.codezyu.dayplan
 
-import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import org.json.JSONObject
@@ -96,7 +95,7 @@ class PlannerTest {
     }
 
     @Test
-    fun privacyAndUnknowns() {
+    fun insufficientHistoryStaysUnknown() {
         val data =
             BandResult(
                 BandAccess.CONNECTED,
@@ -143,42 +142,6 @@ class PlannerTest {
             Insight(laterBreaks = 2),
             estimator.estimate(BandResult(BandAccess.READY), date, later = 2),
         )
-        val sensitive =
-            plan.copy(
-                blocks =
-                    plan.blocks + Block("secret", Kind.GOAL, 760, 850, "个人隐私", note = "123456789")
-            )
-        val json =
-            GoDecision.request(
-                listOf(sensitive, plan.copy(pace = Pace.LONG)),
-                Changes(events = listOf(Appointment(720, 760, "医院", false))),
-                info,
-                Knowledge(File("src/main/assets/knowledge.json").readText()),
-            )
-        val body = json.toString()
-        listOf(
-                "个人隐私",
-                "123456789",
-                "医院",
-                date.toString(),
-                "secret",
-                "restingHr",
-                "energyKcal",
-                "12345",
-            )
-            .forEach { assertFalse(body.contains(it)) }
-        assertEquals(
-            2,
-            json
-                .getJSONObject("questions")
-                .getJSONObject("day_plan")
-                .getJSONObject("criteria")
-                .length(),
-        )
-        val answer = JSONObject("""{"answers":{"day_plan":{"choice":"USUAL","type":"choice"}}}""")
-        assertEquals(true, GoDecision.choice(answer, listOf(plan))?.ai)
-        assertNull(GoDecision.choice(answer, listOf(plan.copy(pace = Pace.LIGHT))))
-        assertNull(GoDecision.choice(answer, listOf(plan.copy(conflicts = listOf("不满足")))))
     }
 
     @Test

@@ -138,6 +138,7 @@ enum class Panel {
     BAND,
     ASK,
     AI,
+    CHECKIN,
     CLEAR,
     HISTORY,
     UPDATE,
@@ -159,6 +160,7 @@ class Assistant(application: Application) : AndroidViewModel(application) {
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var toast by mutableStateOf<String?>(null)
+    internal var ai by mutableStateOf(app.engine.analysis.state.value)
     internal var board by mutableStateOf<DailyBoard?>(null)
     internal var sourceRevision by mutableIntStateOf(0)
         private set
@@ -214,19 +216,47 @@ class Assistant(application: Application) : AndroidViewModel(application) {
 
     internal fun log(kind: IntakeKind, amount: Int) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { app.store.logIntake(kind, amount) }
+            withContext(Dispatchers.IO) { app.engine.changeFacts { logIntake(kind, amount) } }
             refreshSources()
         }
     }
 
     internal fun undoLog(id: Long) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { app.store.removeIntake(id) }
+            withContext(Dispatchers.IO) { app.engine.changeFacts { removeIntake(id) } }
             refreshSources()
         }
     }
 
+    internal fun saveReport(data: CheckIn, closePanel: Boolean = true) {
+        run(
+            close = closePanel,
+            onSaved = {
+                refreshSources()
+                if (closePanel) tab = 2
+            },
+        ) {
+            app.engine.changeFacts { recordCheckIn(data) }
+            Outcome(summary = if (data.replacesMeal == null) "已记下" else "已更正这一餐")
+        }
+    }
+
+    internal fun undoReport(id: Long) {
+        run(close = false, onSaved = { refreshSources() }) {
+            app.engine.changeFacts { removeCheckIn(id) }
+            Outcome(summary = "已撤销本次记录")
+        }
+    }
+
+    internal fun rateAnalysis(review: Review, effect: ActionEffect) {
+        run(close = false, onSaved = { refreshSources() }) {
+            app.engine.changeFacts { rate(review.id, effect) }
+            Outcome(summary = "已记录效果")
+        }
+    }
+
     init {
+        viewModelScope.launch { app.engine.analysis.state.collectLatest { ai = it } }
         viewModelScope.launch {
             app.engine.versions.collectLatest {
                 val view = withContext(Dispatchers.IO) { app.engine.snapshot() }

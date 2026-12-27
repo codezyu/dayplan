@@ -166,11 +166,13 @@ private fun NowPanel(vm: Assistant, d: Dashboard, block: Block, next: Block, min
                         else -> block.note
                     }
                 Text(
-                    vm.board
-                        ?.takeIf { it.plan == d.today.plan }
-                        ?.actions(block)
-                        ?.joinToString("，") { it.title }
-                        ?.takeIf { it.isNotBlank() } ?: hint,
+                    vm.ai.review?.takeIf { it.day == d.today.plan.date }?.result?.action?.label
+                        ?: vm.board
+                            ?.takeIf { it.plan == d.today.plan }
+                            ?.actions(block)
+                            ?.joinToString("，") { it.title }
+                            ?.takeIf { it.isNotBlank() }
+                        ?: hint,
                     Modifier.fillMaxWidth(.67f).padding(top = 5.dp),
                     fontSize = 14.sp,
                     lineHeight = 22.sp,
@@ -299,7 +301,7 @@ fun Home(vm: Assistant, d: Dashboard) {
         }
         NowPanel(vm, d, block, next, offset)
         vm.board
-            ?.takeIf { it.plan == plan }
+            ?.takeIf { it.plan == plan && vm.ai.review == null && !vm.ai.pending }
             ?.advice
             ?.firstOrNull()
             ?.takeIf { it.id != block.id && it.at >= offset }
@@ -329,37 +331,29 @@ fun Home(vm: Assistant, d: Dashboard) {
                     )
                 }
             }
-        Row(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(palette.primaryContainer)
-                .clickable { vm.show(Panel.ASK) }
-                .padding(horizontal = 16.dp, vertical = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(DayIcons.EditCalendar, null, tint = palette.primary)
-            Text(
-                "临时调整",
-                color = palette.onPrimaryContainer,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-            )
-            Text(
-                "加班、会议、休假…",
-                color = palette.onSurfaceVariant,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                DayIcons.ChevronRight,
-                null,
-                tint = palette.primary,
-                modifier = Modifier.size(18.dp),
-            )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = { vm.show(Panel.CHECKIN) },
+                modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+                shape = RoundedCornerShape(17.dp),
+            ) {
+                Icon(DayIcons.Vitality, null, Modifier.size(19.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("记一下", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+            FilledTonalButton(
+                onClick = { vm.show(Panel.ASK) },
+                modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+                shape = RoundedCornerShape(17.dp),
+            ) {
+                Icon(DayIcons.EditCalendar, null, Modifier.size(19.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("临时调整", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
+        if (vm.board?.journal?.urgent == true) UrgentHint()
+        if (vm.ai.pending) LinearProgressIndicator(Modifier.fillMaxWidth())
+        vm.ai.message?.let { Label(it) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionTitle("今日状态") { Label(calendar.plan.pace.label + "节奏 · " + calendar.decision) }
             Tile {
@@ -436,15 +430,21 @@ private fun StateSummary(vm: Assistant, d: Dashboard) {
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                if (auto && priority != null) "${priority.name} · ${priority.state}"
+                if (vm.board?.journal?.urgent == true) "请优先留意当前不适"
+                else if (vm.ai.review != null)
+                    "AI · ${vm.ai.review!!.result.findings.first().label}"
+                else if (vm.board?.journal?.holdActivity == true) "已暂缓可选活动"
+                else if (auto && priority != null) "${priority.name} · ${priority.state}"
                 else if (auto) "自动 · ${estimate.status.title}" else "今日修正 · ${energy.label}",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.primary,
             )
             Label(
-                if (auto) priority?.basis ?: estimate.description
-                else "仅今天有效。自动估计为“${estimate.status.title}”。"
+                vm.ai.review?.result?.applied
+                    ?: if (vm.board?.journal?.holdActivity == true) "根据本人报告调整，点「状态」更新感受。"
+                    else if (auto) priority?.basis ?: estimate.description
+                    else "仅今天有效。自动估计为“${estimate.status.title}”。"
             )
         }
         TextButton(onClick = { adjusting = !adjusting }) { Text(if (adjusting) "收起" else "修正") }

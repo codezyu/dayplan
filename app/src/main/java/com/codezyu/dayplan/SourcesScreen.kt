@@ -18,7 +18,7 @@ fun SourcesScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
     val board = vm.board
     val api = Build.VERSION.SDK_INT
     PanelPage("状态数据来源", vm) {
-        Label("按需开启。原始读数和使用时长只在本机处理，未授权的项目不会按零处理。")
+        Label("按需开启。未授权的项目保留未知。发给模型的摘要范围在「档案 → OpenCode Go」管理。")
         SectionTitle("手环与健康记录")
         Tile {
             Item(
@@ -63,7 +63,7 @@ fun SourcesScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
                     }
             }
         }
-        Label("授权后，日序在前台读取饮水、食物能量、步数、心率、运动时段及热量消耗。平台需要有其他应用写入的记录。不会把原始记录发给 AI。")
+        Label("授权后，日序在前台读取饮水、食物能量、步数、心率、运动时段及热量消耗。平台需要有其他应用写入的记录。开启 AI 后仅分享获准的摘要。")
         SectionTitle("用屏与音乐")
         Tile {
             Item(

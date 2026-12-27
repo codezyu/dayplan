@@ -7,15 +7,23 @@ import java.time.ZoneId
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Scheduling consumes only this policy. The underlying measurements never go to GoDecision. */
+/** The scheduler receives time constraints and activity preferences, never user text. */
 data class BodyPolicy(val encoded: String) {
     private val values = JSONObject(encoded)
+    val holdActivity = values.optBoolean("holdActivity")
     val light = values.getBoolean("light")
     val pauseBy = if (values.isNull("pauseBy")) null else values.getInt("pauseBy")
     val recoverUntil = if (values.isNull("recoverUntil")) null else values.getInt("recoverUntil")
     // Avoid invalidating an entire workday for an updated display value.
     val scheduleKey =
-        listOf(light, pauseBy, recoverUntil, values.getBoolean("offscreen")).joinToString("/")
+        listOf(
+                light,
+                pauseBy,
+                recoverUntil,
+                values.getBoolean("offscreen"),
+                values.optBoolean("holdActivity"),
+            )
+            .joinToString("/")
 }
 
 internal enum class Priority(val label: String) {
@@ -172,6 +180,7 @@ internal data class BodySources(
     val platform: PlatformTotals,
     val screen: ScreenUse,
     val music: MusicTime,
+    val checkIns: List<CheckInEvent> = emptyList(),
 )
 
 /** Event-driven reads. Existing reminders can assess local signals without waking a sensor. */
@@ -184,16 +193,23 @@ internal class BodyMonitor(private val app: DayApp) {
         val instant = now.atZone(zone).toInstant()
         val screen = ScreenReader.read(app, day, instant, zone)
         val music = app.music.read(day, instant, zone, MusicListener.authorized(app))
-        val local =
-            app.store.intake(
-                day.minusDays(7).atStartOfDay(zone).toInstant().toEpochMilli(),
-                instant.toEpochMilli(),
-            )
-        return BodySources(now, zone, local, health, screen, music)
+        val since = day.minusDays(7).atStartOfDay(zone).toInstant().toEpochMilli()
+        val local = app.store.intake(since, instant.toEpochMilli())
+        return BodySources(
+            now,
+            zone,
+            local,
+            health,
+            screen,
+            music,
+            app.store.checkIns(since, instant.toEpochMilli()),
+        )
     }
 
     fun assess(frame: BodyFrame, sources: BodySources) =
-        with(sources) { calculator.compute(frame, now, zone, local, platform, screen, music) }
+        with(sources) {
+            calculator.compute(frame, now, zone, local, platform, screen, music, checkIns)
+        }
 
     fun keep(board: DailyBoard, stamp: LocalDateTime, reminders: Boolean): DailyBoard {
         val point = BodyPoint.from(stamp, board)
@@ -206,7 +222,10 @@ internal class BodyMonitor(private val app: DayApp) {
                 point.minute - last.minute >= 15 ||
                 point.minute < last.minute
         if (changed) app.store.recordBody(point)
-        if (reminders) app.store.saveAdvice(board)
+        if (reminders)
+            app.store.saveAdvice(
+                if (app.store.aiSettings().enabled) board.copy(advice = emptyList()) else board
+            )
         return board.copy(
             history =
                 if (changed)

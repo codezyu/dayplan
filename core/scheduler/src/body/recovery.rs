@@ -2,9 +2,16 @@
 use super::{domain, Domain, Priority::*};
 use super::{Amount, Input, Regulation};
 fn reference(value: &Amount, unit: &str) -> String {
-    let logged = value.recorded.map_or("今天还没有可核对的记录".into(), |n| {
-        format!("今天已记 {n} {unit}")
-    });
+    let mut logged = match (value.estimate_low, value.estimate_high, value.recorded) {
+        (Some(l), Some(h), _) if l == h => format!("含餐食估算，今天约 {l} {unit}"),
+        (Some(l), Some(h), _) => format!("含餐食估算，今天约 {l}–{h} {unit}"),
+        (_, _, Some(n)) => format!("今天已记 {n} {unit}"),
+        _ if value.unquantified => "已记录食物，份量或热量待补充".into(),
+        _ => "今天还没有可核对的记录".into(),
+    };
+    if value.unquantified && (value.recorded.is_some() || value.estimate_high.is_some()) {
+        logged.push_str("，另有未估算食物")
+    }
     match value.typical {
         Some(m) => format!(
             "{logged}，此前 {} 天同一时刻中位数为 {m} {unit}。",
@@ -94,13 +101,17 @@ pub(super) fn evaluate(
         "能量补给",
         if food.below_usual {
             Watch
-        } else if food.recorded.is_some() {
+        } else if food.recorded.is_some() || food.estimate_high.is_some() || food.unquantified {
             Recorded
         } else {
             Unknown
         },
         if food.below_usual {
             "记录少于平常"
+        } else if food.unquantified {
+            "热量待补充"
+        } else if food.estimate_high.is_some() {
+            "含餐食估算"
         } else if food.recorded.is_some() {
             "已有进食记录"
         } else {

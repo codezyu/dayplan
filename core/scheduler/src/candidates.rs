@@ -71,8 +71,10 @@ pub fn candidates(req: &Request, knowledge: &Knowledge) -> Options {
     }
     // If recovery calls for a lighter day and that option is feasible, a remote
     // choice cannot replace it with longer focus periods.
-    if req.changes.energy == "AUTO"
-        && req.regulation.as_ref().is_some_and(|b| b.light)
+    if req
+        .regulation
+        .as_ref()
+        .is_some_and(|b| b.hold_activity || b.light && req.changes.energy == "AUTO")
         && choices.iter().any(|p| p.pace == Pace::Light)
     {
         choices.retain(|p| p.pace == Pace::Light);

@@ -56,6 +56,7 @@ pub struct Regulation {
     pub water: bool,
     pub food: bool,
     pub protect_sleep: bool,
+    pub hold_activity: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
@@ -127,6 +128,11 @@ pub fn assess(input: &Input, x: &Exposure, water: &Amount, food: &Amount) -> Ass
     let attention = attention::evaluate(input, x, recovery_low, &mut regulation);
     let activity = activity::evaluate(input, x, recovery_low, cardiac_change, &mut regulation);
     let recovery = recovery::evaluate(input, water, food, sleep_short, &mut regulation);
+    if input.hold_activity {
+        regulation.hold_activity = true;
+        regulation.light = true;
+        regulation.move_break = false;
+    }
     let mut domains = vec![heart];
     domains.extend(attention);
     domains.extend(activity.domains);

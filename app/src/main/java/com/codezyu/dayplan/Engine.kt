@@ -4,7 +4,6 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 
 data class Dashboard(
     val profile: Profile,
@@ -14,7 +13,6 @@ data class Dashboard(
     val insight: Insight,
     val hasKey: Boolean,
     val responses: Map<String, Response>,
-    val prompt: String?,
     val following: DayRecord? = null,
 ) {
     // During the tail of last night's sleep, "today" in a command still means the calendar date.
@@ -27,17 +25,18 @@ data class Dashboard(
 
 data class Outcome(val error: String? = null, val summary: String? = null)
 
-private data class Draft(
-    val record: DayRecord,
-    val choices: List<Plan>,
-    val invalid: String? = null,
-)
+private data class Draft(val record: DayRecord, val invalid: String? = null)
 
-class Engine(private val app: DayApp) {
+class Engine
+internal constructor(
+    private val app: DayApp,
+    client: GoClient = GoClient(),
+    clock: () -> LocalDateTime = { LocalDateTime.now() },
+) {
+    internal val analysis = DailyAnalysis(app, this, client, clock)
     val versions = MutableStateFlow(0)
     private val db = app.store
     private var readings = BandResult(BandAccess.MISSING)
-    private var generation = 0L
     private var activePolicy: Pair<LocalDate, BodyPolicy>? = null
 
     private fun insight(day: LocalDate): Insight {
@@ -57,7 +56,8 @@ class Engine(private val app: DayApp) {
                 info.delta,
                 info.laterBreaks,
                 info.completedBreaks,
-                info.regulation?.scheduleKey,
+                if (db.aiSettings().enabled) listOf("AI", info.regulation?.holdActivity)
+                else info.regulation?.scheduleKey,
                 app.knowledge.version,
             )
             .joinToString("|")
@@ -72,50 +72,34 @@ class Engine(private val app: DayApp) {
         reset: Boolean = false,
     ): Draft {
         val signature = signature(p, c, info)
-        val (pick, feasible) =
-            app.planner.candidates(
-                day,
-                p,
-                c,
-                info,
-                if (reset) null else old?.plan,
-                now.offsetFrom(day),
-            )
-        val note =
-            when {
-                !db.hasKey() -> "本地排程"
-                feasible.size <= 1 -> "本地排程"
-                else -> "等待 AI 选择"
-            }
-        return Draft(DayRecord(c, pick, signature, note), feasible, pick.conflicts.firstOrNull())
+        val pick =
+            app.planner
+                .candidates(day, p, c, info, if (reset) null else old?.plan, now.offsetFrom(day))
+                .local
+        return Draft(DayRecord(c, pick, signature, "本地排程"), pick.conflicts.firstOrNull())
     }
 
-    private fun decide(draft: Draft, info: Insight, token: Long) {
-        if (draft.record.decision != "等待 AI 选择") return
-        val source = draft.record
-        val day = source.plan.date
-        val body = GoDecision.request(draft.choices, source.changes, info, app.knowledge)
-        app.scope.launch {
-            val chosen =
-                runCatching { db.key()?.let { GoDecision.send(it, body, draft.choices) } }
-                    .getOrNull()
-            synchronized(this@Engine) {
-                val latest = db.read(day)
-                if (token != generation || latest != source || db.profile() == null)
-                    return@synchronized
-                val now = LocalDateTime.now()
-                if (planDate(now, db.profile()!!) != day) return@synchronized
-                val next = chosen?.let { app.planner.merge(it, latest.plan, now.offsetFrom(day)) }
-                db.write(
-                    latest.copy(
-                        plan = next ?: latest.plan,
-                        decision = if (next != null) "OpenCode Go" else "AI 未响应，已用本地计划",
-                    )
-                )
-                reschedule(now)
-                versions.update { it + 1 }
-            }
+    internal fun analysisApplied(now: LocalDateTime) {
+        reschedule(now)
+        versions.update { it + 1 }
+    }
+
+    @Synchronized
+    internal fun configure(settings: AiSettings, key: String? = null): Outcome {
+        if (key != null) db.saveKey(key)
+        db.saveAiSettings(settings)
+        analysis.invalidate()
+        versions.update { it + 1 }
+        return Outcome(summary = "AI 设置已保存")
+    }
+
+    @Synchronized
+    internal fun changeFacts(write: Store.() -> Unit) {
+        db.updateRange {
+            write(db)
+            Outcome()
         }
+        analysis.invalidate()
     }
 
     private fun reschedule(now: LocalDateTime) {
@@ -158,17 +142,10 @@ class Engine(private val app: DayApp) {
             if (day == today) baseline.copy(regulation = before.body.policy) else insight(day)
         val current = proposed(day, p, old?.changes ?: Changes(), now, old, info)
         var changed = false
-        if (
-            old == null ||
-                old.signature != current.record.signature ||
-                forceAI ||
-                old.decision == "预排" ||
-                (old.decision == "等待 AI 选择" && generation == 0L)
-        ) {
+        if (old == null || old.signature != current.record.signature || old.decision == "预排") {
             if (old == null || current.invalid == null) {
                 db.write(current.record)
                 changed = true
-                decide(current, info, ++generation)
             }
         }
         val tomorrow = day.plusDays(1)
@@ -194,7 +171,9 @@ class Engine(private val app: DayApp) {
         val board =
             if (before.plan == selected.plan) before
             else app.body.assess(frame.copy(record = selected), data)
-        return app.body.keep(board, now, p.reminders)
+        val live = app.body.keep(board, now, p.reminders)
+        analysis.update(AnalysisFrame(frame.copy(record = selected), data, live), forceAI)
+        return live
     }
 
     @Synchronized
@@ -204,12 +183,6 @@ class Engine(private val app: DayApp) {
         val record = db.read(day) ?: return null
         val next = db.read(day.plusDays(1)) ?: return null
         val info = insight(now.toLocalDate())
-        val chosenDay = if (day == now.toLocalDate()) record else next
-        val options =
-            proposed(chosenDay.plan.date, p, chosenDay.changes, now, chosenDay, info).choices
-        val request =
-            if (options.size < 2) null
-            else GoDecision.request(options, chosenDay.changes, info, app.knowledge).toString(2)
         val following =
             if (day < now.toLocalDate()) {
                 val date = now.toLocalDate().plusDays(1)
@@ -218,17 +191,7 @@ class Engine(private val app: DayApp) {
                     .record
                     .copy(decision = "预排")
             } else null
-        return Dashboard(
-            p,
-            record,
-            next,
-            readings,
-            info,
-            db.hasKey(),
-            db.responses(day),
-            request,
-            following,
-        )
+        return Dashboard(p, record, next, readings, info, db.hasKey(), db.responses(day), following)
     }
 
     @Synchronized
@@ -330,7 +293,7 @@ class Engine(private val app: DayApp) {
             return Outcome(it)
         }
         db.write(if (active) draft.record else draft.record.copy(decision = "预排"))
-        if (active) decide(draft, info, ++generation)
+        if (active) analysis.invalidate()
         reschedule(now)
         versions.update { it + 1 }
         return Outcome(summary = edit.summary)
@@ -361,7 +324,7 @@ class Engine(private val app: DayApp) {
             )
         )
         db.react(date, id, response)
-        ++generation
+        analysis.invalidate()
         app.alarms.dismiss()
         reschedule(now)
         versions.update { it + 1 }
@@ -377,11 +340,11 @@ class Engine(private val app: DayApp) {
 
     @Synchronized
     fun clear() {
-        ++generation
         app.alarms.cancel()
         app.band.disconnect()
         app.music.reset()
         db.clear()
+        analysis.invalidate()
         readings = BandResult(BandAccess.MISSING)
         activePolicy = null
         versions.update { it + 1 }

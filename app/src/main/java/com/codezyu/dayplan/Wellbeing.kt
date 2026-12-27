@@ -12,12 +12,20 @@ internal data class Amount(
     val samples: Int,
     val below: Boolean,
     val source: String,
+    val estimates: IntRange? = null,
+    val unquantified: Boolean = false,
 ) {
     val value: Int?
-        get() = recorded ?: typical
+        get() = recorded ?: typical?.takeUnless { unquantified }
 
     val estimated: Boolean
-        get() = recorded == null && typical != null
+        get() = recorded == null && typical != null && !unquantified && estimates == null
+
+    val display: String?
+        get() =
+            estimates?.let {
+                if (it.first == it.last) "约 ${it.first}" else "${it.first}–${it.last}"
+            } ?: value?.let { (if (estimated) "约 " else "") + it }
 }
 
 internal data class Advice(
@@ -49,7 +57,9 @@ internal data class DailyBoard(
     val music: MusicTime,
     val platform: PlatformTotals,
     val body: BodyAssessment,
+    val journal: Journal,
     val history: List<BodyPoint> = emptyList(),
+    val knowledgeIds: List<String> = emptyList(),
 ) {
     fun actions(block: Block) =
         advice.filter { it.id == block.id && it.at in block.start until block.end }
@@ -87,7 +97,9 @@ internal class DailyIntake(logs: List<IntakeLog>, now: LocalDateTime, zone: Zone
                                     .minuteOfDay(),
                             )
                             .put("amount", entry.amount)
-                            .put("manual", entry.id != null)
+                            .put("manual", entry.id != null || entry.fromJournal)
+                            .put("estimateHigh", entry.estimatedHigh)
+                            .put("unquantified", entry.unquantified)
                     )
                 }
             days.put(entries)
@@ -137,11 +149,13 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         platform: PlatformTotals,
         screen: ScreenUse,
         music: MusicTime,
+        checkIns: List<CheckInEvent> = emptyList(),
     ): DailyBoard {
         val date = now.toLocalDate()
         val day = d.record
         val today = d.insight.today
-        val intake = DailyIntake(local + platform.entries, now, zone)
+        val journal = Journal(checkIns, date, zone)
+        val intake = DailyIntake(local + platform.entries + journal.intake, now, zone)
         val water = intake.series(IntakeKind.WATER)
         val food = intake.series(IntakeKind.FOOD)
         val offset = now.toLocalTime().minuteOfDay()
@@ -155,6 +169,7 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         val request =
             JSONObject().apply {
                 put("op", "wellbeing")
+                put("holdActivity", journal.holdActivity)
                 put("nowSeconds", now.toLocalTime().toSecondOfDay())
                 put("plan", day.plan.json())
                 d.previous?.let { put("previous", it.json()) }
@@ -179,11 +194,13 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         val use = result.getJSONObject("exposure")
         fun amount(key: String, kind: IntakeKind): Amount {
             val entries = intake.today.filter { it.kind == kind }
-            val local = entries.any { it.id != null }
-            val synced = entries.any { it.id == null }
+            val local = entries.any { it.id != null || it.fromJournal }
+            val synced = entries.any { it.id == null && !it.fromJournal }
             val item = result.getJSONObject(key)
             val source =
                 when {
+                    item.optBoolean("unquantified") -> "含未估算食物"
+                    !item.isNull("estimateHigh") -> "含餐食估算"
                     synced && local -> "两处记录已合并"
                     synced -> "健康平台"
                     local -> "本机记录"
@@ -196,6 +213,8 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
                 item.getInt("samples"),
                 item.getBoolean("belowUsual"),
                 source,
+                item.numberOrNull("estimateHigh")?.let { item.getInt("estimateLow")..it },
+                item.optBoolean("unquantified"),
             )
         }
         val actions = result.getJSONArray("advice")
@@ -230,6 +249,8 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
             music,
             platform,
             BodyAssessment.from(result.getJSONObject("body")),
+            journal,
+            knowledgeIds = result.optJSONArray("knowledgeIds").strings(),
         )
     }
 }

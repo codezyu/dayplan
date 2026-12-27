@@ -26,11 +26,16 @@ impl Slots<'_> {
         let (focus, rest) = self.plan.pace.rhythm();
         let mut scheduled = 0;
         let mut actions = vec![];
-        if self.eligible.contains("M01") {
+        let hold = self
+            .req
+            .regulation
+            .as_ref()
+            .is_some_and(|r| r.hold_activity);
+        if !hold && !self.req.changes.no_exercise && self.eligible.contains("M01") {
             actions.push("起身走动")
         }
         actions.push("看看远处");
-        if self.eligible.contains("N02") {
+        if !hold && self.eligible.contains("N02") {
             actions.push("喝点水")
         }
         // Anchor each break to its shift. A meeting or a snooze must not ripple

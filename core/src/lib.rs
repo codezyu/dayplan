@@ -32,6 +32,13 @@ pub fn plan(input: &str) -> Result<String, serde_json::Error> {
             &serde_json::from_value(body)?,
             knowledge(),
         )),
+        Some("relocate") => {
+            let original: Plan = serde_json::from_value(body["plan"].take())?;
+            let now = serde_json::from_value(body["offset"].take())?;
+            let at = serde_json::from_value(body["at"].take())?;
+            let item = body["itemId"].as_str().unwrap_or_default();
+            serde_json::to_string(&engine::relocate(original, item, now, at))
+        }
         Some("merge") => {
             let new: Plan = serde_json::from_value(body["plan"].take())?;
             let old: Plan = serde_json::from_value(body["previous"].take())?;

@@ -59,6 +59,23 @@ pub(super) fn assign(
     };
     let need = &body.regulation;
     let current = available.iter().copied().find(|b| b.start <= now);
+    if need.hold_activity {
+        if let Some(slot) = available.iter().copied().find(|b| {
+            matches!(
+                b.kind,
+                Kind::Pause | Kind::Free | Kind::Move | Kind::Work | Kind::Wind
+            )
+        }) {
+            add(
+                &mut next,
+                slot,
+                "先放缓节奏，留点时间休息",
+                "根据你刚才记录的感受，暂不增加可选活动。".into(),
+                "",
+            );
+        }
+        return next;
+    }
     let quiet_now =
         current.filter(|b| matches!(b.kind, Kind::Work | Kind::Free | Kind::Pause | Kind::Move));
     if need.recover_until.is_some_and(|end| end > now) {

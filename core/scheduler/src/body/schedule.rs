@@ -35,7 +35,7 @@ pub(crate) fn regulate(req: &Request, plan: &mut Plan, knowledge: &Knowledge) {
     if at >= work.end {
         return;
     }
-    let mut why = "把连续用屏和精神负荷合并考虑，提前留出一段不看屏幕的时间。".to_string();
+    let mut why = "结合当前状态，提前留出一段不看屏幕的时间。".to_string();
     if let Some(rest) = plan.items.get(i + 1).filter(|b| b.kind == Kind::Pause) {
         if req.changes.deferred.contains_key(&rest.id)
             || plan.items.get(i + 2).is_none_or(|b| b.kind != Kind::Work)

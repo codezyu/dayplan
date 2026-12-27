@@ -1,0 +1,197 @@
+package com.codezyu.dayplan
+
+import java.io.File
+import java.time.LocalDateTime
+import java.time.ZoneId
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class GoAnalysisTest {
+    private val knowledge = Knowledge(File("src/main/assets/knowledge.json").readText())
+    private val date = LocalDateTime.of(2026, 12, 27, 18, 10)
+    private val zone = ZoneId.of("Asia/Shanghai")
+    private val screen = ScreenUse(true, listOf(200 to 600))
+    private val music = MusicTime(true, true, 1200, 60)
+    private val local = PlatformTotals()
+    private val event =
+        CheckInEvent(
+            27,
+            date.atZone(zone).toInstant().toEpochMilli(),
+            CheckInParser.parse("有点饿，能等到晚饭，眼睛也有点酸"),
+        )
+    private val options = AiSettings(enabled = true)
+
+    private fun turn(settings: AiSettings = options, minutes: Long = 0): AnalysisContext {
+        val today = date.toLocalDate()
+        val now = date.plusMinutes(minutes)
+        val band =
+            BandDay(
+                today,
+                sleepMinutes = 407,
+                steps = 12345,
+                stress = 12,
+                latestHr = 88,
+                latestHrMs = event.ms - 2400000,
+            )
+        val history =
+            List(5) { BandDay(today.minusDays((it + 1).toLong()), sleepMinutes = 420 + it) }
+        val p =
+            Profile(
+                personalGoal = "某健康目标",
+                managed = setOf("private.chat"),
+                officeApps = setOf("office.chat"),
+            )
+        val record =
+            DayRecord(
+                Changes(events = listOf(Appointment(1200, 1230, "保密会议"))),
+                Plan(
+                    today,
+                    listOf(
+                        Block("privateId", Kind.FREE, 1080, 1110),
+                        Block("dinner", Kind.DINNER, 1110, 1140),
+                        Block("meeting", Kind.EVENT, 1200, 1230, title = "保密会议", fixed = true),
+                    ),
+                    Pace.USUAL,
+                ),
+                "",
+                "",
+            )
+        val frame =
+            BodyFrame(
+                p,
+                record,
+                null,
+                Insight(band),
+                BandResult(BandAccess.CONNECTED, listOf(band) + history),
+                emptyMap(),
+            )
+        val src = BodySources(now, zone, emptyList(), local, screen, music, listOf(event))
+        val amount = Amount(null, null, 0, false, "未知")
+        val board =
+            DailyBoard(
+                record.plan,
+                amount,
+                amount,
+                0,
+                0,
+                null,
+                null,
+                12345,
+                15,
+                45,
+                50,
+                50,
+                20,
+                1,
+                emptyList(),
+                emptyList(),
+                screen,
+                music,
+                local,
+                BodyAssessment(
+                    emptyList(),
+                    BodyPolicy("""{"light":false,"offscreen":false}"""),
+                    null,
+                    "测量时活动未知",
+                ),
+                Journal(src.checkIns, today, zone),
+                knowledgeIds = listOf("W01", "N01"),
+            )
+        return AnalysisInput.build(settings, frame, src, board, knowledge, listOf("离屏 · 有帮助"))
+    }
+
+    private fun answer() =
+        JSONObject(
+            """{"assessments":[{"state":"轻微饥饿","basis":["R0"],"unknown":"上一餐摄入未知"}],"action":{"text":"先离屏","kind":"SCREEN","basis":["EYES","W01","T0"]},"hold":[{"what":"无需额外提醒","basis":["WISH","T1"],"release":"感受变化"}],"plan":{"move":{"target":"T1","startInMinutes":0},"basis":["WISH","T1"]},"delivery":"in_app","reviewOn":["晚餐变化"]}"""
+        )
+
+    @Test
+    fun personalFactsAndOnlyTheSelectedScopesLeaveTheDevice() {
+        val all = turn().payload.toString()
+        listOf("407", "12345", "422", "饥饿", "有帮助", "EYES", "MEDIA", "未知").forEach {
+            assertTrue(it, all.contains(it))
+        }
+        listOf(
+                "保密会议",
+                "某健康目标",
+                "private.chat",
+                "office.chat",
+                "privateId",
+                "2026-12-27",
+                "18:10",
+                "latestHrMs",
+                event.ms.toString(),
+            )
+            .forEach { assertFalse(it, all.contains(it)) }
+        val limited =
+            turn(options.copy(health = false, exposure = false, journal = false)).payload.toString()
+        for (k in listOf("407", "12345", "饥饿", "媒体", "EYES", "MEDIA", "有帮助", "THIRST")) assertFalse(
+            k,
+            limited.contains(k),
+        )
+        assertTrue(limited.contains("晚餐"))
+        assertEquals(turn().token, turn(minutes = 1).token)
+        assertNotEquals(turn().token, turn(options.copy(health = false)).token)
+    }
+
+    @Test
+    fun customPromptsSurviveReloadAndAreIndependent() {
+        val modified =
+            options
+                .withPrompt(PromptTask.UNDERSTAND, "  分清意愿与已吃  ")
+                .withPrompt(PromptTask.ANALYSE, "每次只建议一件事")
+        val saved = AiSettings.decode(modified.encode())
+        assertEquals(modified, saved)
+        val transport = GoClient()
+        for (task in PromptTask.entries) {
+            val body = transport.request(saved, task, JSONObject())
+            val roles = body.getJSONArray("messages")
+            assertEquals("system", roles.getJSONObject(0).getString("role"))
+            assertEquals(modified.prompt(task), roles.getJSONObject(0).getString("content"))
+            assertTrue(roles.getJSONObject(1).getString("content").contains("format"))
+        }
+        val reset = saved.withPrompt(PromptTask.UNDERSTAND, PromptTask.UNDERSTAND.defaults)
+        assertEquals(options.understand, reset.understand)
+        assertEquals(saved.analyse, reset.analyse)
+        assertFalse(reset.encode().contains("UNDERSTAND"))
+        assertFalse(AiSettings.decode(null).enabled)
+    }
+
+    @Test
+    fun httpShapeAndCitationValidation() {
+        val ctx = turn()
+        val model = GoClient { key, body ->
+            assertEquals("dummy", key)
+            assertTrue(body.has("messages"))
+            JSONObject()
+                .put(
+                    "choices",
+                    JSONArray()
+                        .put(
+                            JSONObject()
+                                .put("finish_reason", "stop")
+                                .put("message", JSONObject().put("content", answer().toString()))
+                        ),
+                )
+        }
+        val result =
+            model.complete("dummy", model.request(options, PromptTask.ANALYSE, ctx.payload))
+        val review = AnalysisResult.parse(result!!, ctx)!!
+        assertEquals(ActionKind.SCREEN, review.kind)
+        assertEquals("dinner", review.intent.moveId)
+        assertEquals("先离屏", AnalysisResult.decode(review.encode()).action.label)
+        assertFalse(AnalysisResult.decode(review.encode()).intent.adjusts)
+        for (id in listOf("W01", "MISSING", "T2")) {
+            val bad = answer()
+            bad.getJSONObject("action").put("basis", JSONArray().put(id))
+            assertNull(AnalysisResult.parse(bad, ctx))
+        }
+        val move = answer()
+        move.getJSONObject("plan").getJSONObject("move").put("target", "T2")
+        assertNull(AnalysisResult.parse(move, ctx))
+        assertNull(AnalysisResult.parse(JSONObject(), ctx))
+        assertNull(GoClient { _, _ -> JSONObject() }.complete("dummy", JSONObject()))
+    }
+}

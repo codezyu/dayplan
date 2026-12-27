@@ -18,6 +18,13 @@ impl Pace {
 
 impl Request {
     pub(crate) fn recommended(&self) -> Pace {
+        if self
+            .regulation
+            .as_ref()
+            .is_some_and(|body| body.hold_activity)
+        {
+            return Pace::Light;
+        }
         match self.changes.energy.as_str() {
             "TIRED" => Pace::Light,
             "GOOD" => Pace::Long,

@@ -1,10 +1,16 @@
 {
-  "version": "0.3",
+  "version": "0.4",
   "checked_on": "2026-12-27",
   "status": "reference",
   "scope": "日常生活建议，未经过临床审校。",
   "matching": "when 中各字段均需显式相等。缺失不匹配，具体限制优先。",
   "sources": {
+    "HUNGER": {
+      "publisher": "HealthLink BC",
+      "title": "Hunger, Fullness, and Appetite Signals",
+      "kind": "健康教育",
+      "url": "https://www.healthlinkbc.ca/healthwise/hunger-fullness-and-appetite-signals"
+    },
     "MICROBREAKS": {
       "publisher": "PLOS ONE · Albulescu 等",
       "title": "Give me a break! A systematic review and meta-analysis on the efficacy of micro-breaks",
@@ -316,6 +322,17 @@
       "source_values": {},
       "action": "较晚结束工作时，优先评估是否能较早用餐。",
       "limit": "不以此建议跳过正餐。"
+    },
+    {
+      "id": "N04",
+      "revision": 1,
+      "source": "HUNGER",
+      "section": "Hunger, fullness and appetite",
+      "when": {"usual_meals_known": true},
+      "claim": "饥饿感、饱腹感和食欲可以分开描述，吃饱后也可能还有食欲。",
+      "source_values": {},
+      "action": "结合本人当下意愿和用餐条件安排，不因缺记录就催吃。",
+      "limit": "无法从时刻或热量推断本人是否饥饿。"
     },
     {
       "id": "A01",

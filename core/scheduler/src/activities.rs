@@ -83,7 +83,11 @@ pub(super) fn movement(day: &mut Slots, working: bool, evening: Minute) {
     let wind = p.night() - 30;
     let c = &day.req.changes;
     let pace = day.plan.pace;
-    if p.movement && !c.no_exercise && p.minutes > 0 {
+    if p.movement
+        && !c.no_exercise
+        && p.minutes > 0
+        && !day.req.regulation.as_ref().is_some_and(|b| b.hold_activity)
+    {
         let length = if pace == Pace::Light {
             10.min(p.minutes)
         } else {

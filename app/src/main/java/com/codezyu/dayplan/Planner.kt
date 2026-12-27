@@ -90,6 +90,20 @@ class Planner(private val run: (String) -> String = NativePlan::generate) {
         )
     }
 
+    internal fun relocate(plan: Plan, id: String, now: Int, at: Int): Plan? {
+        val response =
+            run(
+                JSONObject()
+                    .put("op", "relocate")
+                    .put("plan", plan.json())
+                    .put("itemId", id)
+                    .put("offset", now)
+                    .put("at", at)
+                    .toString()
+            )
+        return if (response == "null") null else planFrom(JSONObject(response))
+    }
+
     fun merge(plan: Plan, previous: Plan, now: Int): Plan =
         planFrom(
             evaluate(

@@ -17,6 +17,8 @@ use suggestions::Advice;
 #[serde(rename_all = "camelCase")]
 pub struct Input {
     #[serde(default)]
+    pub hold_activity: bool,
+    #[serde(default)]
     pub physiology: crate::body::Observations,
     pub now_seconds: i32,
     pub plan: Plan,
@@ -42,6 +44,7 @@ pub struct Input {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Board {
+    pub knowledge_ids: Vec<String>,
     pub body: crate::body::Assessment,
     pub exposure: Exposure,
     pub water: Amount,
@@ -60,9 +63,12 @@ impl Input {
         let water = self.water.compare();
         let energy = self.energy.compare();
         let mut body = crate::body::assess(self, &exposure, &water, &energy);
-        let eligible = knowledge.eligible(&self.profile);
+        let mut eligible = knowledge.eligible(&self.profile);
+        if self.no_exercise || self.hold_activity {
+            eligible.retain(|id| !id.starts_with('M'));
+        }
         for item in &mut body.domains {
-            if !eligible.contains(item.evidence) || self.no_exercise && item.evidence == "M01" {
+            if !eligible.contains(item.evidence) {
                 item.evidence = ""
             }
         }
@@ -73,7 +79,10 @@ impl Input {
             .filter(|b| suggestions::is_meal(b.kind) && b.start <= at)
             .collect();
         let advice = suggestions::assign(self, &exposure, &water, &energy, &eligible, &body);
+        let mut knowledge_ids: Vec<String> = eligible.into_iter().collect();
+        knowledge_ids.sort();
         Board {
+            knowledge_ids,
             body,
             exposure,
             water,

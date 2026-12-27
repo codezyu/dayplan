@@ -28,7 +28,7 @@ enum class Response {
 }
 
 class Store(ctx: Context, databaseName: String = "dayplan.db") :
-    SQLiteOpenHelper(ctx, databaseName, null, 3) {
+    SQLiteOpenHelper(ctx, databaseName, null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE option (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execSQL(
@@ -39,6 +39,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         )
         createIntake(db)
         createBodyHistory(db)
+        createCheckIns(db)
     }
 
     private fun createIntake(db: SQLiteDatabase) {
@@ -50,7 +51,128 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
     override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {
         if (from < 2) createIntake(db)
         if (from < 3) createBodyHistory(db)
+        if (from < 4) createCheckIns(db)
     }
+
+    private fun createCheckIns(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE check_ins(id INTEGER PRIMARY KEY AUTOINCREMENT, at_ms INTEGER NOT NULL, data TEXT NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE ai_reviews(id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, minute INTEGER NOT NULL, token TEXT NOT NULL, result TEXT NOT NULL, effect TEXT)"
+        )
+    }
+
+    internal fun recordCheckIn(data: CheckIn, ms: Long = System.currentTimeMillis()) {
+        writableDatabase.execSQL(
+            "INSERT INTO check_ins(at_ms,data) VALUES (?,?)",
+            arrayOf<Any>(ms, data.encode()),
+        )
+    }
+
+    internal fun removeCheckIn(id: Long) {
+        // A meal correction is kept in its own event. Removing the meal must not
+        // leave an unattached duplicate, or erase another event's water/feelings.
+        for (event in checkIns(0, Long.MAX_VALUE).filter { it.data.replacesMeal == id }) {
+            val other =
+                event.data.copy(foods = emptyList(), energy = null, meal = "", replacesMeal = null)
+            if (other.empty)
+                writableDatabase.delete("check_ins", "id=?", arrayOf(event.id.toString()))
+            else
+                writableDatabase.execSQL(
+                    "UPDATE check_ins SET data=? WHERE id=?",
+                    arrayOf<Any>(other.encode(), event.id),
+                )
+        }
+        writableDatabase.delete("check_ins", "id=?", arrayOf(id.toString()))
+    }
+
+    internal fun checkIns(from: Long, until: Long): List<CheckInEvent> =
+        readableDatabase
+            .rawQuery(
+                "SELECT id,at_ms,data FROM check_ins WHERE at_ms>=? AND at_ms<=? ORDER BY at_ms DESC,id DESC",
+                arrayOf(from.toString(), until.toString()),
+            )
+            .use { rows ->
+                buildList {
+                    while (rows.moveToNext()) add(
+                        CheckInEvent(
+                            rows.getLong(0),
+                            rows.getLong(1),
+                            CheckIn.decode(rows.getString(2)),
+                        )
+                    )
+                }
+            }
+
+    internal fun aiSettings() = AiSettings.decode(get("ai_settings"))
+
+    internal fun saveAiSettings(settings: AiSettings) = put("ai_settings", settings.encode())
+
+    internal fun saveReview(
+        day: LocalDate,
+        minute: Int,
+        token: String,
+        result: AnalysisResult,
+    ): Review {
+        val id =
+            writableDatabase.insertOrThrow(
+                "ai_reviews",
+                null,
+                android.content.ContentValues().apply {
+                    put("day", day.toString())
+                    put("minute", minute)
+                    put("token", token)
+                    put("result", result.encode())
+                },
+            )
+        return Review(id, day, minute, token, result)
+    }
+
+    internal fun reviews(day: LocalDate, limit: Int = 40): List<Review> =
+        readableDatabase
+            .rawQuery(
+                "SELECT id,day,minute,token,result,effect FROM ai_reviews WHERE day BETWEEN ? AND ? ORDER BY id DESC LIMIT ?",
+                arrayOf(day.minusDays(6).toString(), day.toString(), limit.toString()),
+            )
+            .use { rows ->
+                buildList {
+                    while (rows.moveToNext()) add(
+                        Review(
+                            rows.getLong(0),
+                            LocalDate.parse(rows.getString(1)),
+                            rows.getInt(2),
+                            rows.getString(3),
+                            AnalysisResult.decode(rows.getString(4)),
+                            rows.getString(5)?.let { ActionEffect.valueOf(it) },
+                        )
+                    )
+                }
+            }
+
+    internal fun rate(id: Long, effect: ActionEffect) {
+        writableDatabase.execSQL(
+            "UPDATE ai_reviews SET effect=? WHERE id=?",
+            arrayOf<Any>(effect.name, id),
+        )
+    }
+
+    internal fun experience(day: LocalDate): List<String> =
+        readableDatabase
+            .rawQuery(
+                "SELECT result,effect FROM ai_reviews WHERE day BETWEEN ? AND ? AND effect IS NOT NULL ORDER BY id DESC LIMIT 12",
+                arrayOf(day.minusDays(6).toString(), day.toString()),
+            )
+            .use { rows ->
+                buildList {
+                    while (rows.moveToNext()) {
+                        add(
+                            ActionKind.valueOf(JSONObject(rows.getString(0)).getString("kind"))
+                                .title + " · " + ActionEffect.valueOf(rows.getString(1)).label
+                        )
+                    }
+                }
+            }
 
     private fun createBodyHistory(db: SQLiteDatabase) {
         db.execSQL(
@@ -79,14 +201,14 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
     internal fun recordBody(point: BodyPoint) {
         writableDatabase.execSQL(
             "INSERT OR REPLACE INTO body_history(day,minute,state) VALUES (?,?,?)",
-            arrayOf(point.date.toString(), point.minute, point.state),
+            arrayOf<Any>(point.date.toString(), point.minute, point.state),
         )
     }
 
     internal fun logIntake(kind: IntakeKind, amount: Int, time: Long = System.currentTimeMillis()) {
         writableDatabase.execSQL(
             "INSERT INTO intake (at_ms,kind,amount) VALUES (?,?,?)",
-            arrayOf(time, kind.name, amount),
+            arrayOf<Any>(time, kind.name, amount),
         )
     }
 
@@ -268,6 +390,8 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
                 execSQL("DELETE FROM reactions")
                 execSQL("DELETE FROM intake")
                 execSQL("DELETE FROM body_history")
+                execSQL("DELETE FROM check_ins")
+                execSQL("DELETE FROM ai_reviews")
                 execSQL("DELETE FROM days")
                 execSQL("DELETE FROM option")
                 setTransactionSuccessful()

@@ -9,6 +9,7 @@ mod knowledge;
 mod midday;
 pub mod model;
 mod pace;
+mod relocate;
 mod replan;
 mod routine;
 mod slots;
@@ -20,6 +21,7 @@ pub use calendar::upcoming;
 pub use candidates::{candidates, Options};
 pub use feedback::{respond, Feedback, Response};
 pub use knowledge::Knowledge;
+pub use relocate::relocate;
 pub use replan::preserve_elapsed;
 
 use model::*;
@@ -47,6 +49,9 @@ fn build(req: &Request, knowledge: &Knowledge, pace: Pace) -> Plan {
         req,
         eligible: knowledge.eligible(&req.profile),
     };
+    if req.changes.no_exercise || req.regulation.as_ref().is_some_and(|p| p.hold_activity) {
+        day.eligible.retain(|id| !id.starts_with('M'));
+    }
     let working = req.office_day();
     let evening = work::schedule(&mut day, working);
     activities::extra_work(&mut day, evening);

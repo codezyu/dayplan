@@ -1,0 +1,119 @@
+package com.codezyu.dayplan
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun AnalysisStatus(vm: Assistant, board: DailyBoard) {
+    val value = vm.ai
+    val review = value.review
+    when {
+        board.journal.urgent -> UrgentHint()
+        value.pending -> {
+            Tile {
+                Item("正在分析", "结合最近记录和可用时间", DayIcons.AutoAwesome) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+            }
+        }
+        value.message != null ->
+            Tile {
+                Item(
+                    value.message,
+                    "前往 OpenCode Go 重新分析",
+                    DayIcons.AutoAwesome,
+                    onClick = { vm.show(Panel.AI) },
+                )
+            }
+        review != null && review.day == board.plan.date -> ResultCard(vm, review)
+    }
+}
+
+@Composable
+private fun FindingRow(item: Finding, result: AnalysisResult) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(item.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        if (item.detail.isNotBlank()) Label(item.detail)
+        for (id in item.ids) result.evidence[id]?.let { Label("· $it") }
+    }
+}
+
+@Composable
+private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) {
+    val r = review.result
+    var expanded by remember(review.id) { mutableStateOf(false) }
+    Tile {
+        Column(
+            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Glyph(DayIcons.AutoAwesome, 30)
+                Text(
+                    if (history) "${review.day} · ${review.minute.clock()}"
+                    else "AI 综合分析 · ${review.minute.clock()}",
+                    modifier = Modifier.weight(1f),
+                    color = palette.primary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                TextButton({ expanded = !expanded }) { Text(if (expanded) "收起" else "依据") }
+            }
+            Text(r.action.label, fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 27.sp)
+            Label(r.applied, color = palette.primary)
+            for (f in r.findings) Text(f.label, fontSize = 15.sp, lineHeight = 22.sp)
+            for (h in r.hold) Label(
+                listOf(h.label, h.detail).filter { it.isNotEmpty() }.joinToString(" · ")
+            )
+            r.question?.let {
+                if (history) Label(it)
+                else TextButton(onClick = { vm.show(Panel.CHECKIN) }) { Text("$it  补充") }
+            }
+            if (expanded) {
+                HorizontalDivider(color = palette.outlineVariant)
+                FindingRow(r.action, r)
+                for (f in r.findings + r.hold) FindingRow(f, r)
+                if (r.reviewOn.isNotEmpty()) Label("下次留意 · " + r.reviewOn.joinToString("、"))
+            }
+            if (review.effect != null) Label("已反馈 · ${review.effect.label}")
+            else if (!history) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionEffect.entries.forEach { effect ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { vm.rateAnalysis(review, effect) },
+                            enabled = !vm.busy,
+                            label = { Text(effect.label) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReviewHistory(vm: Assistant, date: LocalDate) {
+    var recent by remember { mutableStateOf(emptyList<Review>()) }
+    LaunchedEffect(date, vm.ai.review?.id, vm.sourceRevision) {
+        recent = withContext(Dispatchers.IO) { vm.app.store.reviews(date) }
+    }
+    if (recent.isNotEmpty()) {
+        SectionTitle("近期 AI 分析")
+        var open by remember { mutableStateOf(false) }
+        TextButton(onClick = { open = !open }) { Text(if (open) "收起分析记录" else "查看最近 7 天的分析和反馈") }
+        if (open) recent.forEach { ResultCard(vm, it, true) }
+    }
+}

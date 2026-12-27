@@ -13,6 +13,7 @@
 | [slots](src/slots.rs) 和 [work](src/work.rs) | 占用与空档、固定事件、通勤、工作窗口、净工时和短休 |
 | [routine](src/routine.rs)、[midday](src/midday.rs)、[activities](src/activities.rs) | 起居、午餐与午休、个人计划、消息和活动 |
 | [candidates](src/candidates.rs) | 过滤冲突、合并实际安排相同的候选，返回本地选择 |
+| [relocate](src/relocate.rs) | 检查可移动项的起止时间，只使用空档和原时段，保留原时长及其余固定项 |
 | [replan](src/replan.rs) 和 [feedback](src/feedback.rs) | 保留已过去的区间，处理完成、跳过与延后 |
 
 ## 对比方法

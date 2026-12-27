@@ -7,7 +7,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -81,7 +80,7 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
             Item("Band", d.band.access.label, DayIcons.Watch, onClick = { vm.show(Panel.BAND) })
             Item(
                 "OpenCode Go",
-                if (d.hasKey) "已配置 · " + d.today.decision else "未配置，使用本地排程",
+                if (vm.ai.settings.enabled && d.hasKey) "综合分析 · 系统提示词" else "系统提示词、密钥与分析范围",
                 DayIcons.AutoAwesome,
                 onClick = { vm.show(Panel.AI) },
             )
@@ -133,13 +132,16 @@ fun Panels(vm: Assistant, activity: MainActivity, d: Dashboard) {
         Panel.OPEN -> Apps(vm, activity, d)
         Panel.BAND -> BandScreen(vm, d, activity)
         Panel.AI -> GoScreen(vm, d)
+        Panel.CHECKIN -> CheckInScreen(vm, d)
         Panel.HISTORY -> History(vm, d)
         Panel.UPDATE -> UpdateScreen(vm, activity)
         Panel.CALENDAR -> CalendarScreen(vm, d)
         Panel.SOURCES -> SourcesScreen(vm, d, activity)
         Panel.CLEAR ->
             PanelPage("清除本机数据", vm) {
-                Text("会删除本机作息、偏好、日程、反馈、饮食记录、音乐时长及已保存的密钥，并解除 Band 授权。Band 和系统健康平台的原始记录不受影响。")
+                Text(
+                    "会删除本机作息、偏好、日程、反馈、体感、饮食记录、分析、音乐时长、提示词及已保存的密钥，并解除 Band 授权。Band 和系统健康平台的原始记录不受影响。"
+                )
                 WideButton("保留数据") { vm.show(null) }
                 TextButton(
                     onClick = {
@@ -263,54 +265,6 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
 }
 
 @Composable
-fun GoScreen(vm: Assistant, d: Dashboard) {
-    var key by remember { mutableStateOf("") }
-    var preview by remember { mutableStateOf(false) }
-    fun update(value: String) {
-        vm.run(onSaved = { key = "" }) {
-            vm.app.store.saveKey(value)
-            vm.app.engine.refresh(forceAI = true)
-            Outcome(summary = if (value.isEmpty()) "已切回本地排程" else "已保存，正在选择计划")
-        }
-    }
-    PanelPage("OpenCode Go", vm) {
-        Tile { Item(d.today.decision, "Decision · ${GoDecision.MODEL}", DayIcons.AutoAwesome) }
-        Text("开启后，日序会在可行计划中请 AI 选择节奏。固定时间和明确要求仍由本机保留。", lineHeight = 24.sp)
-        Label("仅发送候选时间、状态标签、睡眠相对变化、反馈次数和相关知识。原话、应用名单和原始健康记录留在本机。模型服务的留存规则由服务商决定。")
-        OutlinedTextField(
-            value = key,
-            onValueChange = { key = it },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            label = { Text(if (d.hasKey) "更换 API Key" else "OpenCode Go API Key") },
-        )
-        WideButton("保存并启用", enabled = key.isNotBlank() && !vm.busy) { update(key) }
-        if (d.hasKey) {
-            OutlinedButton(
-                onClick = {
-                    vm.run(close = false) {
-                        vm.app.engine.refresh(forceAI = true)
-                        Outcome()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("重新选择今天的节奏")
-            }
-        }
-        Tile {
-            Item("查看当前请求预览", end = if (preview) "收起" else "展开", onClick = { preview = !preview })
-        }
-        if (preview) Label(d.prompt ?: "当前没有多套不同方案，不会发起请求。")
-        if (d.hasKey)
-            TextButton(onClick = { update("") }) { Text("删除密钥，改用本地排程", color = palette.error) }
-    }
-}
-
-@Composable
 fun History(vm: Assistant, d: Dashboard) {
     val date = d.today.plan.date
     var history by
@@ -325,6 +279,7 @@ fun History(vm: Assistant, d: Dashboard) {
             }
     }
     PanelPage("近期记录", vm) {
+        ReviewHistory(vm, vm.now.toLocalDate())
         SectionTitle("过去 14 天的短休习惯")
         Tile {
             Item("主动延后", end = "${d.insight.laterBreaks} 次")

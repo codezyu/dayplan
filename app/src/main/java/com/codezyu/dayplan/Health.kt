@@ -90,7 +90,7 @@ private fun BandDay.localMetrics() =
         put("energyKcal", energyKcal)
     }
 
-/** Date selection is local to the phone. No raw health records enter GoDecision. */
+/** Date selection and personal baseline computation are local to the phone. */
 class DailyEstimator(private val run: (String) -> String = NativePlan::generate) {
     fun estimate(readings: BandResult, date: LocalDate, later: Int = 0, done: Int = 0): Insight {
         val days = readings.days.associateBy { it.date }

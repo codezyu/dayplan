@@ -65,6 +65,7 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
     val now = vm.now.toLocalTime().minuteOfDay()
     val title =
         when {
+            board.journal.holdActivity -> "先照顾当前感受"
             top == null -> if (d.insight.status == Status.UNKNOWN) "按作息安排" else "按平常节奏"
             top.id == "SLEEP" -> "优先恢复"
             top.id == "MIND" -> "让精神放松"
@@ -108,6 +109,7 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
             )
             val text =
                 when {
+                    board.journal.holdActivity -> "已暂缓可选活动。感受发生变化时，可在上方更新。"
                     top != null &&
                         top.id in listOf("MIND", "SLEEP") &&
                         d.insight.signals.isNotEmpty() -> d.insight.description

@@ -44,8 +44,30 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             return@Column
         }
-        BodyOverview(vm, d, board)
-        if (board.advice.isNotEmpty()) {
+        Tile {
+            Item("记一下", "感受、饮食、喝水或今天的变化", DayIcons.Vitality, onClick = { vm.show(Panel.CHECKIN) })
+        }
+        AnalysisStatus(vm, board)
+        if (board.journal.today.isNotEmpty()) JournalRows(vm, board.journal)
+        if (vm.ai.review == null) BodyOverview(vm, d, board)
+        else {
+            var expanded by remember { mutableStateOf(false) }
+            Tile {
+                Item(
+                    "本机观测参考",
+                    "各项读数、时间与近期变化",
+                    end = if (expanded) "收起" else "展开",
+                    onClick = { expanded = !expanded },
+                )
+            }
+            if (expanded) BodyOverview(vm, d, board)
+        }
+        if (
+            board.advice.isNotEmpty() &&
+                vm.ai.review == null &&
+                !vm.ai.pending &&
+                !board.journal.urgent
+        ) {
             SectionTitle("接下来做什么")
             Tile {
                 board.advice
@@ -326,7 +348,7 @@ private fun Supply(modifier: Modifier, kind: IntakeKind, value: Amount, open: ()
             Text(kind.label, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
         Text(
-            value.value?.let { (if (value.estimated) "约 " else "") + "$it ${kind.unit}" } ?: "暂无数据",
+            value.display?.let { "$it ${kind.unit}" } ?: if (value.unquantified) "待估算" else "暂无数据",
             fontWeight = FontWeight.Bold,
             fontSize = 18.sp,
         )

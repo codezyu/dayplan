@@ -40,6 +40,9 @@ internal data class IntakeLog(
     val kind: IntakeKind,
     val amount: Int,
     val id: Long? = null,
+    val fromJournal: Boolean = false,
+    val estimatedHigh: Int? = null,
+    val unquantified: Boolean = false,
 )
 
 internal data class PulseSample(val ms: Long, val bpm: Int, val source: String)
@@ -245,7 +248,9 @@ class HealthPolicyActivity : ComponentActivity() {
                         Text(
                             "在你授权后，日序会在前台读取 Android 健康平台的饮水、营养能量、步数、心率、运动时段、活动消耗与总消耗。用于区分运动与休息、对比近期记录，安排休息和用餐。"
                         )
-                        Text("健康平台数据只在本机处理，不写回健康平台，不上传给 AI。你可以随时在 Android 健康平台撤销权限。本机手动记录可在日序中删除。")
+                        Text(
+                            "日序只读取数据。若开启 AI 综合分析，会按你在「档案 → OpenCode Go」勾选的范围发送运动、心率或摄入摘要。可以在 Android 健康平台撤销读取权限，在日序中删除本人补记。"
+                        )
                         WideButton("知道了") { finish() }
                     }
                 }
