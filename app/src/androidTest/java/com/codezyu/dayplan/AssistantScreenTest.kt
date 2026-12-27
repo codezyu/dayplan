@@ -1,47 +1,49 @@
 package com.codezyu.dayplan
 
-import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/** Exercise the app on its real frame clock, including return from I/O and cold UI launches. */
 @RunWith(AndroidJUnit4::class)
 class AssistantScreenTest {
-    @get:Rule val screen = createEmptyComposeRule()
+    private val instrumentation
+        get() = InstrumentationRegistry.getInstrumentation()
+
     private val app
-        get() =
-            InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as DayApp
+        get() = instrumentation.targetContext.applicationContext as DayApp
 
-    private fun waitText(label: String) {
-        screen.waitUntil(12000) {
-            screen.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+    private val device by lazy { UiDevice.getInstance(instrumentation) }
+
+    private fun visible(selector: BySelector): UiObject2 =
+        checkNotNull(device.wait(Until.findObject(selector.pkg(app.packageName)), 15000)) {
+            "Not visible: $selector"
         }
-    }
 
-    private fun press(label: String) {
-        waitText(label)
-        screen.onNodeWithText(label).performScrollTo().performClick()
-    }
+    private fun press(label: String) = visible(By.text(label)).click()
 
     private fun openSettings() {
-        waitText("档案")
-        screen.onNodeWithText("档案").performClick()
+        press("档案")
         press("OpenCode Go")
-        waitText("系统提示词")
+        visible(By.text("系统提示词"))
     }
 
     private fun savePrompt() {
-        screen.onNodeWithText("保存提示词").assertIsEnabled().performClick()
-        screen.waitUntil(12000) {
-            screen.onAllNodesWithTag("system-prompt").fetchSemanticsNodes().isEmpty()
-        }
+        press("保存提示词")
+        assertTrue(device.wait(Until.gone(By.text("保存提示词")), 15000))
+        visible(By.text("系统提示词"))
     }
+
+    private fun editor() = visible(By.clazz("android.widget.EditText"))
 
     @Test
     fun editBothPromptsReopenAndResetOnlyOne() {
@@ -55,7 +57,8 @@ class AssistantScreenTest {
                 for ((task, value) in
                     listOf(PromptTask.UNDERSTAND to first, PromptTask.ANALYSE to second)) {
                     press(task.title)
-                    screen.onNodeWithTag("system-prompt").performTextReplacement(value)
+                    editor().text = value
+                    visible(By.text(value))
                     savePrompt()
                     assertEquals(value, app.store.aiSettings().prompt(task))
                 }
@@ -63,8 +66,9 @@ class AssistantScreenTest {
             ActivityScenario.launch(MainActivity::class.java).use {
                 openSettings()
                 press("理解一句话")
-                screen.onNodeWithTag("system-prompt").assertTextContains(first)
-                screen.onNodeWithText("恢复默认").performClick()
+                assertEquals(first, editor().text)
+                press("恢复默认")
+                visible(By.textStartsWith("你为日序"))
                 savePrompt()
                 assertEquals(PromptTask.UNDERSTAND.defaults, app.store.aiSettings().understand)
                 assertEquals(second, app.store.aiSettings().analyse)
@@ -82,17 +86,19 @@ class AssistantScreenTest {
             app.engine.setProfile(Profile(reminders = false))
             ActivityScenario.launch(MainActivity::class.java).use {
                 press("记一下")
-                waitText("确认记录")
-                screen.onNodeWithTag("check-in").performTextReplacement("今晚吃了一碗米饭和两个鸡蛋，现在有点恶心")
-                waitText("轻微恶心")
-                screen.onNodeWithText("确认记录").assertIsEnabled().performClick()
+                visible(By.text("确认记录"))
+                editor().text = "今晚吃了一碗米饭和两个鸡蛋，现在有点恶心"
+                visible(By.text("轻微恶心"))
+                press("确认记录")
                 press("已缓解")
-                waitText("恶心已缓解")
+                visible(By.text("恶心已缓解"))
                 val rows = app.store.checkIns(0, Long.MAX_VALUE)
                 assertEquals(2, rows.size)
                 assertEquals(398, rows.last().data.energy!!.low)
-                screen.onAllNodesWithText("撤销")[0].performScrollTo().performClick()
-                waitText("已缓解")
+                val undo = device.findObjects(By.text("撤销").pkg(app.packageName))
+                assertEquals(2, undo.size)
+                undo.minBy { it.visibleBounds.top }.click()
+                visible(By.text("已缓解"))
                 val original = app.store.checkIns(0, Long.MAX_VALUE).single()
                 assertEquals(398, original.data.energy!!.low)
                 assertEquals(Feeling.NAUSEA, original.data.feelings.single().kind)
