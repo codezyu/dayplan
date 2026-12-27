@@ -53,7 +53,7 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
         },
     ) {
         Tile {
-            RowSwitch("AI 综合分析", settings.enabled, "根据身体变化和可用时间，自动调整当天安排") {
+            RowSwitch("AI 综合分析", settings.enabled, "结合身体状态调整当天安排") {
                 settings = settings.copy(enabled = it)
             }
         }
