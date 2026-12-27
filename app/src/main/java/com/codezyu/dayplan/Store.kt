@@ -28,7 +28,7 @@ enum class Response {
 }
 
 class Store(ctx: Context, databaseName: String = "dayplan.db") :
-    SQLiteOpenHelper(ctx, databaseName, null, 4) {
+    SQLiteOpenHelper(ctx, databaseName, null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE option (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execSQL(
@@ -40,6 +40,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         createIntake(db)
         createBodyHistory(db)
         createCheckIns(db)
+        db.createBandTimeline()
     }
 
     private fun createIntake(db: SQLiteDatabase) {
@@ -52,6 +53,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         if (from < 2) createIntake(db)
         if (from < 3) createBodyHistory(db)
         if (from < 4) createCheckIns(db)
+        if (from < 5) db.createBandTimeline()
     }
 
     private fun createCheckIns(db: SQLiteDatabase) {
@@ -370,6 +372,10 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         writableDatabase.execSQL("INSERT OR REPLACE INTO option VALUES (?,?)", arrayOf(name, value))
     }
 
+    internal var bandTimelineGranted: Boolean
+        get() = get("band_timeline") == "true"
+        set(value) = put("band_timeline", value.toString())
+
     fun profile() = get("profile")?.let { profileFrom(JSONObject(it)) }
 
     fun save(profile: Profile) = put("profile", profile.json().toString())
@@ -490,6 +496,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
                 execSQL("DELETE FROM body_history")
                 execSQL("DELETE FROM check_ins")
                 execSQL("DELETE FROM ai_reviews")
+                deleteBandTimeline()
                 execSQL("DELETE FROM days")
                 execSQL("DELETE FROM option")
                 setTransactionSuccessful()

@@ -15,7 +15,7 @@ class DayApp : Application() {
     val store by lazy { Store(this) }
     internal val music by lazy { MusicClock(store) }
     internal val body by lazy { BodyMonitor(this) }
-    val band by lazy { BandReader(this) }
+    val band by lazy { BandReader(this, store) }
     val alarms by lazy { Reminders(this) }
     val engine by lazy { Engine(this) }
 }

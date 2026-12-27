@@ -381,7 +381,7 @@ fun Home(vm: Assistant, d: Dashboard) {
                         Icon(DayIcons.Watch, null, Modifier.size(21.dp), tint = palette.primary)
                         Text("连接 Band", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
-                        Label("授权每日健康摘要")
+                        Label("授权同步分时记录")
                     } else {
                         Icon(DayIcons.Bedtime, null, Modifier.size(20.dp), tint = palette.primary)
                         Text(

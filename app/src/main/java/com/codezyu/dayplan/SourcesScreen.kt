@@ -20,16 +20,10 @@ fun SourcesScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
     PanelPage("状态数据来源", vm) {
         Label("按需开启。未授权的项目保留未知。发给模型的摘要范围在「档案 → OpenCode Go」管理。")
         SectionTitle("手环与健康记录")
-        Tile {
-            Item(
-                "Band 健康摘要",
-                d.band.access.label,
-                DayIcons.Watch,
-                onClick = { vm.show(Panel.BAND) },
-            )
-        }
+        Tile { Item("Band 健康记录", d.band.label, DayIcons.Watch, onClick = { vm.show(Panel.BAND) }) }
         Label(
-            if (d.insight.today?.timedAccess == false) "目前可读每日摘要。点上方 Band，确认授权后可补充最近心率和活动采样时间。"
+            if (d.band.local != null) "从本机分时记录分析。最新一次采样不代表此刻的身体状态。"
+            else if (d.band.access == BandAccess.CONNECTED) "仅有摘要授权。点上方 Band 可授权同步分时记录。"
             else "优先读取 Band 已同步的睡眠、心率、压力和活动。最近有步数不等于持续走动，日序无法读取手环的久坐提醒事件。"
         )
         val granted = board?.platform?.granted ?: 0

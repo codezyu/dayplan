@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
+import android.os.Bundle
 import java.time.LocalDate
 
 enum class BandAccess(val label: String) {
@@ -13,15 +14,31 @@ enum class BandAccess(val label: String) {
     UNAVAILABLE("暂时无法读取"),
 }
 
-data class BandResult(val access: BandAccess, val days: List<BandDay> = emptyList())
+data class BandResult(
+    val access: BandAccess,
+    val days: List<BandDay> = emptyList(),
+    val local: BandLocal? = null,
+) {
+    val label
+        get() =
+            when {
+                local?.failed == true -> "同步未完成"
+                local?.readAtMs != null -> "本地分时记录"
+                local != null -> "等待导入"
+                access == BandAccess.CONNECTED -> "仅每日摘要"
+                else -> access.label
+            }
+}
 
 /** Band's read-only, user-granted provider. Never starts Bluetooth or asks Band to synchronize. */
-class BandReader(private val context: Context) {
+class BandReader(private val context: Context, private val store: Store) {
     companion object {
         val uri: Uri = Uri.parse("content://com.codezyu.band.health/summary")
 
         fun request() =
-            Intent().setClassName("com.codezyu.band", "com.codezyu.band.data.GrantActivity")
+            Intent()
+                .setClassName("com.codezyu.band", "com.codezyu.band.data.GrantActivity")
+                .putExtra(TIMELINE, true)
 
         fun decode(c: Cursor, expected: LocalDate): BandDay? {
             if (
@@ -66,36 +83,78 @@ class BandReader(private val context: Context) {
     private val resolver = context.contentResolver
     private var previous: BandResult? = null
 
-    fun accept(result: Uri?): Boolean =
-        result == uri &&
-            runCatching {
-                    resolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
+    private val timeline =
+        BandTimeline(store) { from, until ->
+            val args =
+                Bundle().apply {
+                    putBoolean(TIMELINE, true)
+                    putLong("from_s", from)
+                    putLong("until_s", until)
                 }
-                .isSuccess
+            resolver.query(uri, null, args, null)
+        }
 
+    private fun hasPermission() =
+        resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+
+    @Synchronized
+    fun accept(result: Intent?): Boolean {
+        if (result?.data != uri) return false
+        try {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            return false
+        }
+        previous = null
+        if (result.getBooleanExtra(TIMELINE, false)) {
+            store.bandTimelineGranted = true
+            timeline.sync(full = true)
+        } else if (store.bandTimelineGranted) timeline.clear()
+        return true
+    }
+
+    @Synchronized
     fun disconnect(): Boolean {
         previous = null
+        timeline.clear()
         return runCatching {
                 resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             .isSuccess
     }
 
+    @Synchronized
+    internal fun sync(full: Boolean): Boolean {
+        if (!store.bandTimelineGranted) return false
+        if (!hasPermission()) {
+            timeline.clear()
+            return false
+        }
+        return timeline.sync(full)
+    }
+
+    @Synchronized
+    internal fun revoke() {
+        previous = null
+        timeline.clear()
+    }
+
     private fun query(day: LocalDate): BandDay? =
         resolver.query(uri, null, null, arrayOf(day.toString()), null)?.use { decode(it, day) }
 
+    @Synchronized
     fun read(date: LocalDate): BandResult {
-        if (context.packageManager.resolveActivity(request(), 0) == null) {
-            previous = null
-            return BandResult(BandAccess.MISSING)
+        val granted = hasPermission()
+        if (store.bandTimelineGranted) {
+            if (granted) return timeline.read(date)
+            revoke()
         }
-        if (resolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission }) {
+        if (!granted) {
             previous = null
-            return BandResult(BandAccess.READY)
+            val installed = context.packageManager.resolveActivity(request(), 0) != null
+            return BandResult(if (installed) BandAccess.READY else BandAccess.MISSING)
         }
+        // Original summary grants stay limited to the scope approved on the phone.
         return try {
             // The provider returns its last successful sync for every requested date.
             // Always query today, but avoid 28 further Binder calls on unchanged checks.

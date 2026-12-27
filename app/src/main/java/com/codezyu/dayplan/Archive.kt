@@ -77,7 +77,7 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
         }
         SectionTitle("数据与排程")
         Tile {
-            Item("Band", d.band.access.label, DayIcons.Watch, onClick = { vm.show(Panel.BAND) })
+            Item("Band", d.band.label, DayIcons.Watch, onClick = { vm.show(Panel.BAND) })
             Item(
                 "OpenCode Go",
                 if (vm.ai.settings.enabled && d.hasKey) "综合分析 · 系统提示词" else "系统提示词、密钥与分析范围",
@@ -171,13 +171,30 @@ private fun Long.asClock() =
 @Composable
 fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
     val day = d.insight.today
-    PanelPage("Band 健康摘要", vm) {
+    val local = d.band.local
+    PanelPage("Band 健康记录", vm) {
         Tile {
             Item(
-                d.band.access.label,
-                day?.lastSync?.let { "上次同步 " + it.asClock() } ?: "仅查询已同步数据",
+                d.band.label,
+                day?.lastSync?.let { "手环上次同步 " + it.asClock() } ?: "暂无手环同步时间",
                 DayIcons.Watch,
             )
+        }
+        if (local != null) {
+            Tile {
+                Item(
+                    "本机分时记录",
+                    local.readAtMs?.let { "最近导入 " + it.asClock() } ?: "尚未完成导入",
+                    end = "${local.count} 条",
+                )
+                Item("上次活动检查", end = local.activityCheckMs?.asClock() ?: "暂无时间")
+            }
+            if (local.failed)
+                Label(
+                    if (local.readAtMs == null) "未能导入分时记录，请重新读取。" else "本次导入中断，仍在使用上次保存的记录。",
+                    color = palette.error,
+                )
+            Label("Band 同步后自动更新。日常分析读取本机明细，不唤醒 Band。重新读取会从 Band 导入已有记录，不会连接手环。")
         }
         if (day != null) {
             SectionTitle("按起床日期归档 · ${day.date}")
@@ -240,13 +257,18 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
                 "分项对比前 28 天，满 7 个有效日后建立个人参照。资料不足时，近 7 天满 3 个有效日可初步比较。睡眠不足或多类数据变化时建议放慢节奏。血氧只展示。估计用于安排时间，不代表医学结论。"
             )
         }
-        Label("由 Band 提供已同步的每日摘要，可从任一应用撤销授权。首次使用请将 Band 更新至支持统一摘要的版本。")
+        if (local == null) Label("Band 1.0.11 起可授权同步分时数据。日序在本机保存活动、心率、血氧、压力和睡眠等记录，供后续分析。")
         if (d.band.access == BandAccess.CONNECTED || d.band.access == BandAccess.UNAVAILABLE) {
-            if (day?.timedAccess == false) {
-                Label("当前可读每日摘要。Band 1.0.6 起可再确认一次，读取最近一次心率及其采样时间、最近有步数的时间和活动采样时间。")
-                WideButton("授权带时间的摘要") { activity.askBand() }
+            if (local == null) WideButton("授权分时记录") { activity.askBand() }
+            WideButton("重新读取", !vm.busy) {
+                if (local == null) vm.load()
+                else
+                    vm.run(close = false, onSaved = { vm.load() }) {
+                        val ok = vm.app.band.sync(full = true)
+                        Outcome(summary = if (ok) "已更新本机分时记录" else "未能导入，请检查 Band 授权")
+                    }
             }
-            WideButton("重新读取") { vm.load() }
+            if (local != null) Label("解除授权会移除日序保存的手环明细，保留已生成的状态和日程历史。")
             TextButton(
                 onClick = {
                     vm.run {
@@ -256,7 +278,7 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
                     }
                 }
             ) {
-                Text("解除授权")
+                Text(if (local != null) "解除授权并删除本机明细" else "解除授权")
             }
         } else {
             WideButton(if (d.band.access == BandAccess.MISSING) "重新检测 Band" else "前往 Band 授权") {

@@ -29,14 +29,16 @@ class MainActivity : ComponentActivity() {
     private val vm by viewModels<Assistant>()
     private val grant =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == Activity.RESULT_OK && vm.app.band.accept(result.data?.data)) {
-                vm.load()
-                vm.say("已获得 Band 每日摘要读取权限")
-            } else
-                vm.say(
-                    if (result.resultCode == Activity.RESULT_CANCELED) "已取消授权"
-                    else "请先更新 Band，再授权读取完整的每日摘要"
-                )
+            if (result.resultCode == Activity.RESULT_OK) {
+                vm.run(close = false, onSaved = { vm.load() }) {
+                    if (!vm.app.band.accept(result.data)) Outcome("未能保存 Band 授权")
+                    else if (!result.data!!.getBooleanExtra(TIMELINE, false))
+                        Outcome(summary = "已授权每日摘要，分时记录需 Band 1.0.11 或更新版")
+                    else if (vm.app.store.bandStamp() == null)
+                        Outcome(summary = "分时记录尚未导入，请在 Band 页面重新读取")
+                    else Outcome(summary = "已导入 Band 分时记录")
+                }
+            } else vm.say("已取消授权")
         }
     private val permission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
