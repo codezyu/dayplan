@@ -103,6 +103,9 @@ class GoAnalysisTest {
                 ),
                 Journal(src.checkIns, today, zone),
                 knowledgeIds = listOf("W01", "N01"),
+                screen30 = 30,
+                screen60 = 50,
+                screen120 = 50,
             )
         return AnalysisInput.build(settings, frame, src, board, knowledge, listOf("离屏 · 有帮助"))
     }
@@ -115,6 +118,8 @@ class GoAnalysisTest {
     @Test
     fun personalFactsAndOnlyTheSelectedScopesLeaveTheDevice() {
         val all = turn().payload.toString()
+        assertTrue(all.contains("近半小时用屏 30 分钟，近一小时 50 分钟，近两小时 50 分钟"))
+        assertFalse(turn(options.copy(exposure = false)).payload.toString().contains("近半小时用屏"))
         listOf("407", "12345", "422", "饥饿", "有帮助", "EYES", "MEDIA", "未知").forEach {
             assertTrue(it, all.contains(it))
         }

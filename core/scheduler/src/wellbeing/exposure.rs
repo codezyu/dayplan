@@ -25,8 +25,21 @@ pub(crate) fn union(spans: impl IntoIterator<Item = Span>, now: i32) -> Vec<Span
     merged
 }
 
+fn seconds(spans: &[Span]) -> i32 {
+    spans.iter().map(|(a, b)| b - a).sum()
+}
+
 fn minutes(spans: &[Span]) -> i32 {
-    spans.iter().map(|(a, b)| b - a).sum::<i32>() / 60
+    seconds(spans) / 60
+}
+
+fn window(spans: &[Span], now: i32, length: i32) -> i32 {
+    let start = now - length * 60;
+    spans
+        .iter()
+        .map(|&(a, b)| (b - a.max(start)).max(0))
+        .sum::<i32>()
+        / 60
 }
 
 // Brief gaps do not reset a screen bout, but their duration is not counted.
@@ -79,9 +92,12 @@ pub struct Exposure {
     pub computer_periods: Vec<Span>,
     pub computer_minutes: i32,
     pub phone_minutes: Option<i32>,
+    pub overlap_minutes: Option<i32>,
     pub screen_minutes: i32,
     pub recent_minutes: i32,
     pub visual_minutes: i32,
+    pub last_half_hour: i32,
+    pub last_hour: i32,
     pub last_two_hours: i32,
     pub away_seconds: Option<i32>,
     pub music_minutes: Option<i32>,
@@ -100,20 +116,20 @@ pub(super) fn estimate(input: &super::Input) -> Exposure {
         now,
     );
     Exposure {
+        // Subtract before rounding so two non-overlapping partial minutes
+        // cannot turn into a negative overlap.
+        overlap_minutes: phone
+            .as_ref()
+            .map(|v| (seconds(&pc) + seconds(v) - seconds(&screens)) / 60),
         computer_minutes: minutes(&pc),
         computer_periods: pc,
         phone_minutes: phone.as_ref().map(|v| minutes(v)),
         screen_minutes: minutes(&screens),
         recent_minutes: recent(&screens, now, REST_SECONDS),
         visual_minutes: recent(&screens, now, 60),
-        last_two_hours: minutes(
-            &screens
-                .iter()
-                .copied()
-                .map(|(a, b)| (a.max(now - 7200), b))
-                .filter(|(a, b)| a < b)
-                .collect::<Vec<_>>(),
-        ),
+        last_half_hour: window(&screens, now, 30),
+        last_hour: window(&screens, now, 60),
+        last_two_hours: window(&screens, now, 120),
         away_seconds: screens.last().map(|s| now - s.1),
         music_minutes: input.music_seconds.map(|s| s / 60),
         music_bout: input.playing_seconds.unwrap_or(0) / 60,

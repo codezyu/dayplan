@@ -44,12 +44,18 @@ fn offline_time_corrects_computer_exposure_without_changing_phone_or_work() {
     assert_eq!(original["exposure"]["computerMinutes"], 45);
     assert_eq!(original["exposure"]["phoneMinutes"], 20);
     assert_eq!(original["exposure"]["screenMinutes"], 55);
+    assert_eq!(original["exposure"]["overlapMinutes"], 10);
+    assert_eq!(original["exposure"]["lastHour"], 55);
+    assert_eq!(original["exposure"]["lastHalfHour"], 30);
 
     input["awayFromComputer"] = json!([[630 * 60, 675 * 60]]);
     let corrected = run(&input);
     assert_eq!(corrected["exposure"]["computerMinutes"], 0);
     assert_eq!(corrected["exposure"]["phoneMinutes"], 20);
     assert_eq!(corrected["exposure"]["screenMinutes"], 20);
+    assert_eq!(corrected["exposure"]["overlapMinutes"], 0);
+    assert_eq!(corrected["exposure"]["lastHour"], 20);
+    assert_eq!(corrected["exposure"]["lastHalfHour"], 20);
     assert_eq!(corrected["exposure"]["recentMinutes"], 20);
 
     request["op"] = json!("choices");
@@ -74,4 +80,11 @@ fn offline_time_corrects_computer_exposure_without_changing_phone_or_work() {
     assert_eq!(partial["exposure"]["screenMinutes"], 40);
     assert_eq!(partial["exposure"]["recentMinutes"], 30);
     assert_eq!(partial["exposure"]["lastTwoHours"], 40);
+
+    input["nowSeconds"] = json!(630 * 60 + 35);
+    input["awayFromComputer"] = json!([]);
+    input["phone"] = json!([[630 * 60 - 35, 630 * 60]]);
+    let adjacent = run(&input);
+    assert_eq!(adjacent["exposure"]["overlapMinutes"], 0);
+    assert_eq!(adjacent["exposure"]["lastHalfHour"], 1);
 }

@@ -76,11 +76,14 @@ internal fun PersonalOverview(d: Dashboard, b: DailyBoard) {
                             "。今天的情况未确认。"
                     )
                 if (b.phoneMinutes != null || b.computerMinutes > 0) {
-                    val overlap = b.phoneMinutes?.let { it + b.computerMinutes - b.screenMinutes }
                     Label(
                         "电脑推算 ${b.computerMinutes} 分钟 · 手机 ${b.phoneMinutes?.let{"$it 分钟"}?:"未接入"}" +
-                            (overlap?.let { " · 重叠 $it 分钟" }.orEmpty()) +
-                            "。今天合并约 ${b.screenMinutes} 分钟，当前视觉段 ${b.visualMinutes} 分钟，持续专注参考段 ${b.boutMinutes} 分钟。"
+                            (b.overlapMinutes?.let { " · 重叠 $it 分钟" }.orEmpty()) +
+                            "。今天合并约 ${b.screenMinutes} 分钟。"
+                    )
+                    Label(
+                        "近半小时用屏约 ${b.screen30} 分钟，近一小时 ${b.screen60} 分钟，近两小时 ${b.screen120} 分钟。只统计今天可见的时段。" +
+                            "当前连续用屏 ${b.visualMinutes} 分钟，持续专注参考段 ${b.boutMinutes} 分钟。"
                     )
                 }
                 if (b.journal.today.any { it.data.offlineMinutes != null })

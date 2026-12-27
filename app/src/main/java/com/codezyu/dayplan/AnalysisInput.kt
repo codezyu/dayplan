@@ -161,11 +161,12 @@ internal object AnalysisInput {
                 "手机观测与工作推算",
                 "手机 ${board.phoneMinutes?:"未知"} 分钟，按已经过去的工作时段估计电脑 ${board.computerMinutes} 分钟，去重后今天 ${board.screenMinutes} 分钟，最近一段 ${board.boutMinutes} 分钟。",
             )
-            fact(
-                "BOUT",
-                "用屏区间",
-                "最近两小时用屏 ${board.screen120} 分钟，当前视觉段 ${board.visualMinutes} 分钟。本人报告的非电脑时段已扣除，不据此推定已休息。",
-            )
+            if (board.phoneMinutes != null || board.computerMinutes > 0)
+                fact(
+                    "BOUT",
+                    "今天可见的用屏区间",
+                    "近半小时用屏 ${board.screen30} 分钟，近一小时 ${board.screen60} 分钟，近两小时 ${board.screen120} 分钟，当前连续用屏 ${board.visualMinutes} 分钟。本人报告的非电脑时段已扣除，不据此推定已休息。",
+                )
             board.musicMinutes?.let {
                 fact("MEDIA", "播放会话", "可识别的音乐 $it 分钟，当前连续 ${board.playingMinutes} 分钟。不能确认实际收听或音量。")
             }
