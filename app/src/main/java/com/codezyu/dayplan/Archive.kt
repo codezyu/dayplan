@@ -62,6 +62,12 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
                 DayIcons.Schedule,
                 onClick = { vm.show(Panel.PROFILE) },
             )
+            Item(
+                "休假与加班",
+                d.calendarToday.plan.dayLabel + " · 按日期调整",
+                DayIcons.EditCalendar,
+                onClick = { vm.show(Panel.CALENDAR) },
+            )
             Item("生活偏好", "短休、饮水、活动与个人计划", DayIcons.Tune, onClick = { vm.show(Panel.RULES) })
             Item(
                 "应用管理",
@@ -129,9 +135,11 @@ fun Panels(vm: Assistant, activity: MainActivity, d: Dashboard) {
         Panel.AI -> GoScreen(vm, d)
         Panel.HISTORY -> History(vm, d)
         Panel.UPDATE -> UpdateScreen(vm, activity)
+        Panel.CALENDAR -> CalendarScreen(vm, d)
+        Panel.SOURCES -> SourcesScreen(vm, d, activity)
         Panel.CLEAR ->
             PanelPage("清除本机数据", vm) {
-                Text("会删除本机作息、偏好、日程、反馈及已保存的密钥，并解除 Band 授权。Band 中的原始记录不受影响。")
+                Text("会删除本机作息、偏好、日程、反馈、饮食记录、音乐时长及已保存的密钥，并解除 Band 授权。Band 和系统健康平台的原始记录不受影响。")
                 WideButton("保留数据") { vm.show(null) }
                 TextButton(
                     onClick = {

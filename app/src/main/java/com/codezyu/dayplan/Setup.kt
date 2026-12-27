@@ -74,7 +74,7 @@ private fun ChooseTime(name: String, value: Int, dismiss: () -> Unit, select: (I
 }
 
 @Composable
-private fun TimeBox(name: String, value: Int, modifier: Modifier, select: (Int) -> Unit) {
+internal fun TimeBox(name: String, value: Int, modifier: Modifier, select: (Int) -> Unit) {
     var editing by rememberSaveable { mutableStateOf(false) }
     if (editing) ChooseTime(name, value, { editing = false }, select)
     Row(

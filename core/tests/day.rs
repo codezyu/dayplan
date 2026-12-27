@@ -13,6 +13,60 @@ fn request() -> Value {
 fn plan(req: &Value) -> Value {
     serde_json::from_str(&dayplan::plan(&req.to_string()).unwrap()).unwrap()
 }
+
+fn board(req: &Value, at: i32) -> Value {
+    json!({"op":"wellbeing","nowSeconds":at*60,"plan":plan(req),"profile":req["profile"],"status":"USUAL","noExercise":false})
+}
+#[test]
+fn dashboard_counts_only_elapsed_work_and_takes_a_union() {
+    let req = request();
+    let mut input = board(&req, 595);
+    input["phone"] = json!([[525 * 60, 555 * 60], [545 * 60, 550 * 60]]);
+    let out = plan(&input);
+    assert_eq!(out["exposure"]["computerMinutes"], 55);
+    assert_eq!(out["exposure"]["phoneMinutes"], 30);
+    assert_eq!(out["exposure"]["screenMinutes"], 70);
+    assert_eq!(out["exposure"]["recentMinutes"], 70);
+    assert_eq!(out["advice"][0]["blockId"], "break-am-0");
+    assert_eq!(out["advice"][0]["at"], 595);
+    assert_eq!(out["advice"][0]["evidence"], "M01");
+    input["recentMotion"] = json!(true);
+    assert_eq!(plan(&input)["advice"][0]["evidence"], "W02");
+    input["noExercise"] = json!(true);
+    input["profile"]["water"] = json!(false);
+    assert!(!plan(&input).to_string().contains("N02"));
+    assert!(!plan(&input).to_string().contains("M01"));
+}
+#[test]
+fn dashboard_keeps_unknowns_and_respects_rest_and_meal_boundaries() {
+    let mut r = request();
+    r["date"] = json!("2027-01-01");
+    let mut input = board(&r, 790);
+    input["status"] = json!("EASE");
+    input["steps"] = json!(0);
+    input["activeKcal"] = json!(233);
+    input["musicSeconds"] = json!(4600);
+    input["playingSeconds"] = json!(3700);
+    let out = plan(&input);
+    assert!(out["exposure"]["phoneMinutes"].is_null());
+    assert_eq!(out["exposure"]["computerMinutes"], 0);
+    assert_eq!(out["exposure"]["musicMinutes"], 76);
+    assert_eq!(out["steps"], 0);
+    assert_eq!(out["activeKcal"], 233);
+    assert!(out["totalKcal"].is_null());
+    assert!(out["energy"]["recorded"].is_null());
+    assert!(out["water"]["recorded"].is_null());
+    assert_eq!(out["mealsDue"], 2);
+    assert_eq!(out["mealsDone"], 0);
+    assert!(out["advice"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["at"].as_i64().unwrap() >= 840));
+    assert!(out.to_string().contains("A01"));
+    input["nowSeconds"] = json!(0);
+    assert_eq!(plan(&input)["advice"], json!([]));
+}
 fn item<'a>(result: &'a Value, id: &str) -> &'a Value {
     result["items"]
         .as_array()
@@ -53,6 +107,59 @@ fn default_office_day() {
         .map(|it| it["end"].as_i64().unwrap() - it["start"].as_i64().unwrap())
         .sum();
     assert_eq!(morning, 170);
+}
+
+#[test]
+fn holidays_makeup_personal_leave_and_holiday_shift() {
+    let mut r = request();
+    r["date"] = json!("2027-01-01");
+    r["weekday"] = json!(5);
+    let off = plan(&r);
+    assert_eq!(off["dayLabel"], "元旦 · 放假");
+    check(&off, 420);
+    assert!(off["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b["work"] == false && b["kind"] != "GO" && b["kind"] != "HOME"));
+    r["date"] = json!("2027-01-31");
+    r["weekday"] = json!(7);
+    let make_up = plan(&r);
+    assert_eq!(make_up["dayLabel"], "春节 · 调休上班");
+    assert_eq!(item(&make_up, "go")["end"], 540);
+    r["changes"]["workday"] = json!(false);
+    let leave = plan(&r);
+    assert_eq!(leave["dayLabel"], "春节 · 个人休假");
+    assert!(!leave.to_string().contains("\"WORK\""));
+    r["date"] = json!("2027-10-01");
+    r["changes"] = json!({"shift":{"start":840,"end":1020},"energy":"AUTO"});
+    r["profile"]["net"] = json!(390);
+    let shift = plan(&r);
+    assert_eq!(shift["dayLabel"], "国庆节 · 加班");
+    assert_eq!(shift["issues"], json!([]));
+    assert_eq!(item(&shift, "work-840")["title"], "加班");
+    assert_eq!(item(&shift, "break-pm-0")["start"], 895);
+    check(&shift, 420);
+    for b in shift["items"].as_array().unwrap() {
+        assert!(b["kind"] != "GO" && b["kind"] != "HOME");
+        if b["work"] == true {
+            assert!(b["start"].as_i64().unwrap() >= 840 && b["end"].as_i64().unwrap() <= 1020);
+        }
+    }
+    r["changes"]["shift"] = json!({"start":600,"end":1020});
+    let all = plan(&r);
+    assert_eq!(item(&all, "lunch")["start"], 720);
+    assert!(!all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["work"] == true
+            && b["start"].as_i64().unwrap() < 840
+            && b["end"].as_i64().unwrap() > 720));
+    r["changes"]["shift"] = json!({"start":780,"end":830});
+    assert_ne!(plan(&r)["issues"], json!([]));
+    r["changes"] = json!({"workday":true});
+    assert_eq!(item(&plan(&r), "go")["end"], 540);
 }
 
 #[test]

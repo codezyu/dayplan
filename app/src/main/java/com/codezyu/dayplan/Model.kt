@@ -103,6 +103,8 @@ data class Appointment(
     val working: Boolean = false,
 )
 
+data class Shift(val start: Int, val end: Int)
+
 data class Changes(
     val energy: Energy = Energy.AUTO,
     val workday: Boolean? = null,
@@ -113,6 +115,7 @@ data class Changes(
     val events: List<Appointment> = emptyList(),
     val skipped: Set<String> = emptySet(),
     val deferred: Map<String, Int> = emptyMap(),
+    val shift: Shift? = null,
 )
 
 enum class Kind(val label: String) {
@@ -165,6 +168,7 @@ data class Plan(
     val conflicts: List<String> = emptyList(),
     val observations: List<String> = emptyList(),
     val ai: Boolean = false,
+    val dayLabel: String = "",
 ) {
     val workMinutes
         get() = blocks.filter { it.work }.sumOf { it.length }

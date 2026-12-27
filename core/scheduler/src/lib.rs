@@ -1,6 +1,7 @@
 //! Standalone planning library. All times and observations are supplied by the
 //! caller; this crate has no Android, database, clock, or network dependencies.
 mod activities;
+mod calendar;
 mod candidates;
 mod feedback;
 mod knowledge;
@@ -11,6 +12,7 @@ mod replan;
 mod routine;
 mod slots;
 pub mod state;
+pub mod wellbeing;
 mod work;
 
 pub use candidates::{candidates, Options};
@@ -29,6 +31,7 @@ pub fn schedule(req: &Request, knowledge: &Knowledge) -> Plan {
 fn build(req: &Request, knowledge: &Knowledge, pace: Pace) -> Plan {
     let plan = Plan {
         date: req.date.clone(),
+        day_label: req.day_label(),
         pace,
         ai: false,
         issues: vec![],
@@ -40,10 +43,7 @@ fn build(req: &Request, knowledge: &Knowledge, pace: Pace) -> Plan {
         req,
         eligible: knowledge.eligible(&req.profile),
     };
-    let working = req
-        .changes
-        .workday
-        .unwrap_or_else(|| req.profile.days.contains(&req.weekday));
+    let working = req.office_day();
     let evening = work::schedule(&mut day, working);
     activities::extra_work(&mut day, evening);
     routine::schedule(&mut day, working, evening);

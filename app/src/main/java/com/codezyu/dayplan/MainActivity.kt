@@ -21,6 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 
@@ -42,6 +43,18 @@ class MainActivity : ComponentActivity() {
             vm.notifications = allowed
             if (!allowed) vm.say("通知未开启，仍可在应用内查看日程")
         }
+
+    private val healthPermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            vm.refreshSources()
+        }
+
+    fun askHealth() {
+        if (Build.VERSION.SDK_INT >= 34 && HealthPlatform.available(this)) {
+            runCatching { healthPermissions.launch(HealthPlatform.permissions()) }
+                .onFailure { vm.say("系统健康平台暂不可用") }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -117,6 +130,7 @@ class MainActivity : ComponentActivity() {
 
 enum class Panel {
     PROFILE,
+    CALENDAR,
     RULES,
     APPS,
     STOP,
@@ -127,6 +141,7 @@ enum class Panel {
     CLEAR,
     HISTORY,
     UPDATE,
+    SOURCES,
 }
 
 class Assistant(application: Application) : AndroidViewModel(application) {
@@ -144,6 +159,58 @@ class Assistant(application: Application) : AndroidViewModel(application) {
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var toast by mutableStateOf<String?>(null)
+    internal var board by mutableStateOf<DailyBoard?>(null)
+    internal var sourceRevision by mutableIntStateOf(0)
+        private set
+
+    private var cachedHealth: Pair<Int, PlatformTotals>? = null
+    private val wellbeing by lazy { Wellbeing() }
+
+    fun refreshSources() {
+        sourceRevision++
+    }
+
+    internal suspend fun measure(view: Dashboard, revision: Int) {
+        val stamp = LocalDateTime.now()
+        val day = stamp.toLocalDate()
+        if (view.calendarToday.plan.date != day) return
+        val zone = ZoneId.systemDefault()
+        val instant = stamp.atZone(zone).toInstant()
+        val previous = cachedHealth?.takeIf { it.first == revision }?.second
+        val result =
+            withContext(Dispatchers.IO) {
+                val health =
+                    previous
+                        ?: try {
+                            HealthPlatform.read(app, day, instant, zone)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: RuntimeException) {
+                            PlatformTotals(available = HealthPlatform.available(app))
+                        }
+                val usage = ScreenReader.read(app, day, instant, zone)
+                val music = app.music.read(day, instant, zone, MusicListener.authorized(app))
+                val since = day.minusDays(7).atStartOfDay(zone).toInstant().toEpochMilli()
+                val local = app.store.intake(since, instant.toEpochMilli())
+                wellbeing.compute(view, stamp, zone, local, health, usage, music)
+            }
+        cachedHealth = revision to result.platform
+        board = result
+    }
+
+    internal fun log(kind: IntakeKind, amount: Int) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { app.store.logIntake(kind, amount) }
+            refreshSources()
+        }
+    }
+
+    internal fun undoLog(id: Long) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { app.store.removeIntake(id) }
+            refreshSources()
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -171,6 +238,7 @@ class Assistant(application: Application) : AndroidViewModel(application) {
                     app.engine.snapshot()
                 }
             ready = true
+            refreshSources()
         }
     }
 

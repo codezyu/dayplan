@@ -52,7 +52,7 @@ fun Timeline(vm: Assistant, d: Dashboard) {
             }
         }
         Segments(listOf("今天", "明天"), if (vm.preview) 1 else 0) { vm.preview = it == 1 }
-        val summary = if (plan.workMinutes == 0) "休息日" else "净工作 ${plan.workMinutes.duration()}"
+        val summary = if (plan.workMinutes == 0) "没有工作安排" else "净工作 ${plan.workMinutes.duration()}"
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
@@ -65,7 +65,12 @@ fun Timeline(vm: Assistant, d: Dashboard) {
                         if (plan.restMinutes > 0) "  ·  短休 ${plan.restMinutes.duration()}" else ""
                 )
             }
-            Label(record.decision, modifier = Modifier.widthIn(max = 104.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = { vm.show(Panel.CALENDAR) }) {
+                    Text(plan.dayLabel.ifBlank { "休假与加班" })
+                }
+                Label(record.decision, modifier = Modifier.widthIn(max = 120.dp))
+            }
         }
         val awake = plan.blocks.filter { it.kind != Kind.SLEEP }
         Row(
@@ -156,6 +161,12 @@ fun Timeline(vm: Assistant, d: Dashboard) {
                                 else item.length.duration(),
                                 color = if (active) fg else palette.onSurfaceVariant,
                             )
+                            vm.board
+                                ?.takeIf { it.plan == plan }
+                                ?.actions(item)
+                                ?.forEach { advice ->
+                                    Label(advice.title, color = if (active) fg else palette.primary)
+                                }
                         }
                         if (plan.date == d.today.plan.date && d.responses[item.id] == Response.DONE)
                             Icon(Icons.Rounded.CheckCircle, "已完成", tint = palette.primary)
@@ -198,6 +209,15 @@ fun Detail(block: Block, vm: Assistant, activity: MainActivity) {
                 }
             }
             Text(block.note, lineHeight = 24.sp)
+            val advice =
+                vm.board
+                    ?.takeIf { b -> b.plan.blocks.any { it === block } }
+                    ?.actions(block)
+                    .orEmpty()
+            advice.forEach { tip ->
+                Text(tip.title, color = palette.primary, fontWeight = FontWeight.SemiBold)
+                Label(tip.reason)
+            }
             if (block.kind == Kind.INBOX) {
                 WideButton("查看消息应用") {
                     vm.detail = null
@@ -222,7 +242,8 @@ fun Detail(block: Block, vm: Assistant, activity: MainActivity) {
                     Label(context + "间隔和具体时刻属于排程选择。")
                 }
             }
-            block.evidence
+            (block.evidence + advice.map { it.evidence })
+                .distinct()
                 .mapNotNull { vm.app.knowledge.cards[it] }
                 .forEach { card ->
                     Column(

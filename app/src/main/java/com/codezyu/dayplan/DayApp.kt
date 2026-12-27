@@ -13,6 +13,7 @@ class DayApp : Application() {
     val estimator by lazy { DailyEstimator() }
     val planner by lazy { Planner() }
     val store by lazy { Store(this) }
+    internal val music by lazy { MusicClock(store) }
     val band by lazy { BandReader(this) }
     val alarms by lazy { Reminders(this) }
     val engine by lazy { Engine(this) }

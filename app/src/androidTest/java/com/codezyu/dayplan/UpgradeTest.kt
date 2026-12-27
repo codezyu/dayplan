@@ -102,6 +102,8 @@ class UpgradeTest {
                     assertEquals(Response.LATER, store.responses(date)["break-am-0"])
                     store.save(expected.copy(restStart = 770))
                     store.saveKey("local-upgrade-fixture")
+                    store.logIntake(IntakeKind.WATER, 250, 1000)
+                    store.addMusic(date, 60000)
                     record
                 }
             Store(ctx, name).use { store ->
@@ -109,6 +111,13 @@ class UpgradeTest {
                 assertEquals(history, store.read(date))
                 assertEquals(1 to 0, store.history(date.plusDays(1)))
                 assertEquals("local-upgrade-fixture", store.key())
+                val log = store.intake(0, 2000).single()
+                assertEquals(250, log.amount)
+                assertEquals(IntakeKind.WATER, log.kind)
+                assertEquals(60000L, store.musicMillis(date))
+                store.removeIntake(log.id!!)
+                assertTrue(store.intake(0, 2000).isEmpty())
+                assertEquals(history, store.read(date))
             }
         } finally {
             ctx.deleteDatabase(name)

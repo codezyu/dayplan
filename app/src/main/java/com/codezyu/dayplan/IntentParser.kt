@@ -42,11 +42,11 @@ object IntentParser {
         fun edit(c: Changes, message: String) = Edit(date, c, message)
         if ("恢复默认" in s || "恢复原计划" in s) return edit(Changes(), "恢复当天的常规安排")
         if ("不加班" in s || "取消加班" in s)
-            return edit(old.copy(overtimeEnd = null, extraWork = 0), "取消加班安排")
-        if ("放假" in s || "休假" in s || "不上班" in s || "请假" in s || "休息日" in s)
-            return edit(old.copy(workday = false, overtimeEnd = null, netMinutes = null), "按休息日安排")
+            return edit(old.copy(overtimeEnd = null, extraWork = 0, shift = null), "取消加班安排")
+        if ("加班" !in s && ("放假" in s || "休假" in s || "不上班" in s || "请假" in s || "休息日" in s))
+            return edit(old.withMode(DayMode.LEAVE), "按休息日安排")
         if ("照常上班" in s || "工作日" in s || "要上班" in s || "补班" in s)
-            return edit(old.copy(workday = true), "按工作日安排")
+            return edit(old.withMode(DayMode.OFFICE), "按工作日安排")
         if (Regex("不.*(运动|健身|散步|锻炼)").containsMatchIn(s) || "取消运动" in s)
             return edit(old.copy(noExercise = true), "不安排运动")
         val times = time.findAll(s).toList()
@@ -81,6 +81,11 @@ object IntentParser {
             val from = clock(times[0]) ?: return null
             val to = clock(times[1], from) ?: return null
             if (to <= from) return null
+            if ("加班" in s && ("假" in s || "周末" in s || old.workday == false || old.shift != null))
+                return edit(
+                    old.withMode(DayMode.SHIFT, Shift(from, to)),
+                    "加班 ${from.clock()} – ${to.clock()}",
+                )
             val meeting = "会议" in s || "开会" in s
             val active = meeting || "工作" in s || "加班" in s
             val name =

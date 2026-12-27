@@ -236,6 +236,38 @@ class Engine(private val app: DayApp) {
     }
 
     @Synchronized
+    fun setCalendar(
+        first: LocalDate,
+        last: LocalDate,
+        mode: DayMode,
+        shift: Shift? = null,
+        now: LocalDateTime = LocalDateTime.now(),
+    ): Outcome {
+        val p = db.profile() ?: return Outcome("请先设置作息")
+        if (first < now.toLocalDate() || last < first) return Outcome("请选择今天或以后的日期，结束日期不能早于开始日期。")
+        if (mode == DayMode.SHIFT && shift == null) return Outcome("请选择加班时段")
+        val result =
+            db.updateRange {
+                var date = first
+                while (date <= last) {
+                    val old = db.read(date)
+                    val changes = (old?.changes ?: Changes()).withMode(mode, shift)
+                    if (changes != old?.changes && (old != null || mode != DayMode.AUTO)) {
+                        val info = if (date == now.toLocalDate()) insight(date) else Insight()
+                        val next = proposed(date, p, changes, now, old, info)
+                        if (next.invalid != null)
+                            return@updateRange Outcome("$date  ${next.invalid}")
+                        db.write(next.record.copy(decision = "预排"))
+                    }
+                    date = date.plusDays(1)
+                }
+                Outcome(summary = if (mode == DayMode.AUTO) "已恢复自动排程" else "已保存${mode.label}安排")
+            }
+        if (result.error == null) refresh(now, readBand = false)
+        return result
+    }
+
+    @Synchronized
     fun change(edit: Edit, now: LocalDateTime = LocalDateTime.now()): Outcome {
         val p = db.profile() ?: return Outcome("请先设置作息")
         val old = db.read(edit.date)
@@ -314,6 +346,7 @@ class Engine(private val app: DayApp) {
         ++generation
         app.alarms.cancel()
         app.band.disconnect()
+        app.music.reset()
         db.clear()
         readings = BandResult(BandAccess.MISSING)
         versions.update { it + 1 }

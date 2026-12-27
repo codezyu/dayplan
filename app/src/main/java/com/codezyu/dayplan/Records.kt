@@ -73,6 +73,7 @@ fun Changes.json() =
     JSONObject().apply {
         put("energy", energy.name)
         put("workday", workday)
+        shift?.let { put("shift", JSONObject().put("start", it.start).put("end", it.end)) }
         put("overtime", overtimeEnd)
         put("extra", extraWork)
         put("net", netMinutes)
@@ -113,12 +114,14 @@ fun changesFrom(json: JSONObject) =
             },
             getJSONArray("skipped").strings().toSet(),
             moved.keys().asSequence().associateWith { moved.getInt(it) },
+            optJSONObject("shift")?.let { Shift(it.getInt("start"), it.getInt("end")) },
         )
     }
 
 fun Plan.json() =
     JSONObject().apply {
         put("date", date.toString())
+        put("dayLabel", dayLabel)
         put("pace", pace.name)
         put("ai", ai)
         put("issues", JSONArray(conflicts))
@@ -167,5 +170,6 @@ fun planFrom(json: JSONObject) =
             getJSONArray("issues").strings(),
             getJSONArray("notes").strings(),
             getBoolean("ai"),
+            optString("dayLabel", ""),
         )
     }

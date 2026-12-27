@@ -1,0 +1,414 @@
+package com.codezyu.dayplan
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.*
+import java.time.Instant
+import java.time.ZoneId
+
+@Composable
+fun StatusScreen(vm: Assistant, d: Dashboard) {
+    val board = vm.board?.takeIf { it.plan == d.calendarToday.plan }
+    var entry by rememberSaveable { mutableStateOf<IntakeKind?>(null) }
+    Column(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("今日状态", Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            FilledTonalButton(
+                onClick = { vm.show(Panel.SOURCES) },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Icon(DayIcons.Tune, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("数据来源")
+            }
+        }
+        Recovery(vm, d)
+        if (board == null) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            return@Column
+        }
+        if (board.advice.isNotEmpty()) {
+            SectionTitle("接下来做什么")
+            Tile {
+                board.advice.forEachIndexed { index, tip ->
+                    val block = board.plan.blocks.first { it.id == tip.id }
+                    if (index > 0)
+                        HorizontalDivider(
+                            Modifier.padding(horizontal = 16.dp),
+                            color = palette.outlineVariant,
+                        )
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { vm.detail = block }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.widthIn(min = 50.dp),
+                        ) {
+                            Text(
+                                if (block.covers(vm.now.offsetFrom(board.plan.date))) "现在"
+                                else tip.at.clock(),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.primary,
+                            )
+                            Label(
+                                when (block.kind) {
+                                    Kind.PAUSE -> "短休"
+                                    Kind.FREE -> "空档"
+                                    else -> block.title
+                                },
+                                Modifier.widthIn(max = 70.dp),
+                            )
+                        }
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(tip.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            Label(tip.reason)
+                        }
+                        Icon(
+                            DayIcons.ChevronRight,
+                            null,
+                            Modifier.size(16.dp),
+                            tint = palette.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        ScreenTime(vm, board)
+        SectionTitle("饮水与能量") {
+            TextButton(onClick = { entry = IntakeKind.WATER }) { Text("＋ 补记") }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Supply(Modifier.weight(1f), IntakeKind.WATER, board.water) { entry = IntakeKind.WATER }
+            Supply(Modifier.weight(1f), IntakeKind.FOOD, board.energy) { entry = IntakeKind.FOOD }
+        }
+        Tile {
+            Item(
+                "活动消耗",
+                if (d.insight.today?.energyKcal != null) "手环估算"
+                else if (board.platform.activeKcal != null) "健康平台" else "等待同步",
+                DayIcons.DirectionsWalk,
+                end = board.activeKcal?.let { "$it 千卡" } ?: "未记录",
+            )
+            Item(
+                "总消耗",
+                "健康平台 · 含静息消耗",
+                DayIcons.Vitality,
+                end = board.totalKcal?.let { "$it 千卡" } ?: "未记录",
+            )
+            Item(
+                "用餐安排",
+                "已到 ${board.mealsDue} 餐的时间",
+                DayIcons.Restaurant,
+                end = "已确认 ${board.mealsDone} 餐",
+            )
+        }
+        Label("计划吃饭不代表实际摄入。没有当天记录时，参考过去 7 天同一时刻前的记录中位数，至少需要 3 天。两个来源同项取较大值。")
+        if (!d.profile.waterAllowed || d.profile.age == Age.UNKNOWN) {
+            Tile {
+                Item(
+                    "饮水提醒未启用",
+                    "可在生活偏好确认年龄范围和饮水条件",
+                    DayIcons.Drop,
+                    onClick = { vm.show(Panel.RULES) },
+                )
+            }
+        }
+        if (board.logs.isNotEmpty()) {
+            Tile {
+                for (row in board.logs) {
+                    val clock =
+                        Instant.ofEpochMilli(row.ms)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalTime()
+                            .minuteOfDay()
+                            .clock()
+                    Item(row.kind.label + " · " + row.amount + " " + row.kind.unit, clock) {
+                        TextButton(onClick = { vm.undoLog(row.id!!) }) { Text("撤销") }
+                    }
+                }
+            }
+        }
+        SectionTitle("身体与活动") { TextButton(onClick = { vm.show(Panel.BAND) }) { Text("查看手环") } }
+        val band = d.insight.today
+        Tile {
+            Item("步数", end = board.steps?.let { "$it 步" } ?: "未记录")
+            Item("活动时长", end = band?.activeMinutes?.duration() ?: "设备未提供")
+            Item("主睡眠", end = band?.sleepMinutes?.duration() ?: "未记录")
+            Item("睡眠中清醒", end = band?.awakeMinutes?.duration() ?: "未记录")
+            Item("静息心率", end = band?.restingHr?.let { "$it 次/分" } ?: "未记录")
+            Item("心率变异性", end = band?.hrv?.let { "$it 毫秒" } ?: "未记录")
+            Item("平均压力", end = band?.stress?.toString() ?: "未记录")
+        }
+        Label("仅用于调整日程。手环在同步后才会更新，媒体播放不代表实际收听，热量估算不用于计算应补吃或少吃的量。")
+    }
+    entry?.let { kind ->
+        IntakeDialog(kind, { entry = null }) { k, n ->
+            vm.log(k, n)
+            entry = null
+        }
+    }
+}
+
+@Composable
+private fun Recovery(vm: Assistant, d: Dashboard) {
+    val state = d.insight
+    val energy = d.calendarToday.changes.energy
+    Box(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF3342AE))
+            .clickable { vm.show(Panel.BAND) }
+    ) {
+        Sky(vm.now.hour, Modifier.matchParentSize())
+        Column(
+            Modifier.fillMaxWidth().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(DayIcons.Vitality, null, Modifier.size(17.dp), tint = Color(0xFFFFD397))
+                Text("精神与恢复 · 自动估计", fontSize = 14.sp, color = Color.White)
+            }
+            Text(
+                state.status.title,
+                Modifier.fillMaxWidth(.8f),
+                fontWeight = FontWeight.Bold,
+                fontSize = 23.sp,
+                lineHeight = 32.sp,
+                color = Color.White,
+            )
+            Text(
+                state.description,
+                Modifier.fillMaxWidth(.73f),
+                fontSize = 14.sp,
+                lineHeight = 21.sp,
+                color = Color.White,
+            )
+            if (energy != Energy.AUTO)
+                Text("今天已手动修正为“${energy.label}”", color = Color.White, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun ScreenTime(vm: Assistant, b: DailyBoard) {
+    val now = vm.now.toLocalTime().toSecondOfDay()
+    val work = b.plan.blocks.filter { it.work }.map { it.start * 60 to it.end * 60 }
+    val phone = b.screen.periods
+    val pc = palette.primary
+    val mobile = if (isSystemInDarkTheme()) Color(0xFF88CEFF) else Color(0xFF1877BD)
+    SectionTitle("用屏与聆听")
+    Tile {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Label(if (phone == null) "已知用屏 · 仅电脑" else "合并用屏 · 已去重")
+                    Text(b.screenMinutes.duration(), fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Label("本段连续用屏")
+                    Text(
+                        b.boutMinutes.duration(),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 18.sp,
+                    )
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            ActivityRail(work, now, pc)
+            if (phone != null) ActivityRail(phone, now, mobile)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                listOf("00", "06", "12", "18", "24").forEach { Label(it) }
+            }
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = palette.outlineVariant)
+        val computer = b.computerMinutes.duration()
+        UseRow("电脑", "按已过去的工作时段估算", DayIcons.Monitor, pc, computer)
+        UseRow(
+            "手机",
+            "亮屏且解锁的时间",
+            DayIcons.Phone,
+            mobile,
+            b.phoneMinutes?.duration() ?: if (b.screen.authorized) "暂不可用" else "去授权",
+        ) {
+            vm.show(Panel.SOURCES)
+        }
+        UseRow(
+            "听歌",
+            if (b.playingMinutes > 0) "正在播放 · 已连续 ${b.playingMinutes.duration()}"
+            else "授权后可识别的播放时间",
+            DayIcons.Music,
+            palette.onSurfaceVariant,
+            b.musicMinutes?.duration() ?: if (b.music.granted) "等待连接" else "去授权",
+        ) {
+            vm.show(Panel.SOURCES)
+        }
+    }
+    Label("手机和电脑重叠时间只计一次。离屏满 5 分钟后重新计一段，短暂停顿不计入时长。")
+}
+
+@Composable
+private fun UseRow(
+    title: String,
+    desc: String,
+    icon: ImageVector,
+    tint: Color,
+    value: String,
+    open: (() -> Unit)? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (open != null) Modifier.clickable(onClick = open) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        Icon(icon, null, Modifier.size(21.dp), tint = tint)
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Label(desc)
+        }
+        Text(
+            value,
+            color = if (open == null) palette.onSurface else palette.primary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun ActivityRail(intervals: List<Pair<Int, Int>>, now: Int, color: Color) {
+    val track = palette.surfaceVariant
+    Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+        val unit = size.width / 86400f
+        drawRect(track)
+        intervals.forEach { (start, end) ->
+            val right = end.coerceAtMost(now)
+            if (right > start)
+                drawRect(
+                    color,
+                    Offset(start * unit, 0f),
+                    Size(((right - start) * unit).coerceAtLeast(1f), size.height),
+                )
+        }
+    }
+}
+
+@Composable
+private fun Supply(modifier: Modifier, kind: IntakeKind, value: Amount, open: () -> Unit) {
+    val water = kind == IntakeKind.WATER
+    val ink =
+        if (water) palette.primary
+        else if (isSystemInDarkTheme()) Color(0xFFFFCA97) else Color(0xFFA15218)
+    Column(
+        modifier
+            .clip(RoundedCornerShape(19.dp))
+            .background(lerp(palette.surface, ink, .08f))
+            .clickable(onClick = open)
+            .padding(15.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(
+                if (water) DayIcons.Drop else DayIcons.Restaurant,
+                null,
+                Modifier.size(18.dp),
+                tint = ink,
+            )
+            Text(kind.label, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+        Text(
+            value.value?.let { (if (value.estimated) "约 " else "") + "$it ${kind.unit}" } ?: "暂无数据",
+            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp,
+        )
+        Label(if (value.estimated) "${value.samples} 天同期估计" else value.source)
+        if (!value.estimated && value.typical != null) Label("平常约 ${value.typical} ${kind.unit}")
+    }
+}
+
+@Composable
+private fun IntakeDialog(
+    initial: IntakeKind,
+    dismiss: () -> Unit,
+    confirm: (IntakeKind, Int) -> Unit,
+) {
+    var kind by rememberSaveable { mutableStateOf(initial) }
+    var input by rememberSaveable { mutableStateOf("") }
+    val amount = input.toIntOrNull()?.takeIf { it > 0 }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        containerColor = palette.surface,
+        title = { Text("补记刚才的摄入") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Segments(IntakeKind.entries.map { it.label }, kind.ordinal) {
+                    kind = IntakeKind.entries[it]
+                    input = ""
+                }
+                OutlinedTextField(
+                    input,
+                    { v -> input = v.filter(Char::isDigit) },
+                    label = { Text("数量（${kind.unit}）") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                if (kind == IntakeKind.WATER)
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        listOf(150, 250, 350).forEach { ml ->
+                            OutlinedButton(
+                                { input = ml.toString() },
+                                Modifier.weight(1f),
+                                contentPadding = PaddingValues(4.dp),
+                            ) {
+                                Text("$ml")
+                            }
+                        }
+                    }
+                Label(
+                    if (kind == IntakeKind.WATER) "按实际饮水量补记，已同步的饮水不用重复记录。"
+                    else "按食物标签和实际份量补记，不确定时可以留空。"
+                )
+            }
+        },
+        confirmButton = {
+            Button({ amount?.let { confirm(kind, it) } }, enabled = amount != null) { Text("记下") }
+        },
+        dismissButton = { TextButton(dismiss) { Text("取消") } },
+    )
+}

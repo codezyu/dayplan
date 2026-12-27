@@ -24,7 +24,7 @@ fun Plan.cues(profile: Profile, responses: Map<String, Response>): List<Cue> {
         }
     }
     if (privateApps && blocks.any { it.kind == Kind.WORK }) {
-        val at = maxOf(profile.wake, profile.office - 5)
+        val at = maxOf(profile.wake, blocks.first { it.kind == Kind.WORK }.start - 5)
         if (current(at)?.kind !in listOf(Kind.EVENT, Kind.SLEEP)) {
             result += Cue(at, "focus", "准备工作", "可前往停止私人应用，办公软件保持运行。", apps = "stop")
         }

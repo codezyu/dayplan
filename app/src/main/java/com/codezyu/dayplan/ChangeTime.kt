@@ -45,6 +45,9 @@ fun ChangeTime(vm: Assistant, d: Dashboard) {
         { WideButton("更新日程", enabled = edit != null && !vm.busy) { edit?.let { apply(it) } } },
     ) {
         Label("只需说出变化。已过去的时间保持不变，固定作息仍在以后生效。")
+        Tile {
+            Item("休假与加班", "选择日期或连续多天", DayIcons.EditCalendar, onClick = { vm.show(Panel.CALENDAR) })
+        }
         OutlinedTextField(
             value = input,
             onValueChange = {
@@ -100,7 +103,10 @@ fun ChangeTime(vm: Assistant, d: Dashboard) {
                     }
                     if (changes.overtimeEnd != null) Item("加班至 ${changes.overtimeEnd.clock()}")
                     if (changes.extraWork > 0) Item("额外工作 ${changes.extraWork.duration()}")
-                    if (changes.workday != null) Item(if (changes.workday) "改为工作日" else "改为休息日")
+                    if (changes.shift != null)
+                        Item("加班 ${changes.shift.start.clock()} – ${changes.shift.end.clock()}")
+                    else if (changes.workday != null)
+                        Item(if (changes.workday) "改为工作日" else "改为休息日")
                     if (changes.netMinutes != null) Item("净工作 ${changes.netMinutes.duration()}")
                     if (changes.energy != Energy.AUTO) Item(changes.energy.label)
                     if (changes.noExercise) Item("不安排运动")

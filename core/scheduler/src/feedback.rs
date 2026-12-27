@@ -104,6 +104,7 @@ mod tests {
     fn finish_break_returns_remaining_minutes_to_work() {
         let mut plan = Plan {
             date: "2026-12-28".into(),
+            day_label: String::new(),
             pace: Pace::Usual,
             ai: false,
             issues: vec![],

@@ -28,7 +28,7 @@ enum class Response {
 }
 
 class Store(ctx: Context, databaseName: String = "dayplan.db") :
-    SQLiteOpenHelper(ctx, databaseName, null, 1) {
+    SQLiteOpenHelper(ctx, databaseName, null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE option (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execSQL(
@@ -37,9 +37,53 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         db.execSQL(
             "CREATE TABLE reactions (day TEXT, item TEXT, action TEXT, PRIMARY KEY (day, item))"
         )
+        createIntake(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = Unit
+    private fun createIntake(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE intake (id INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, kind TEXT NOT NULL, amount INTEGER NOT NULL)"
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {
+        if (from < 2) createIntake(db)
+    }
+
+    internal fun logIntake(kind: IntakeKind, amount: Int, time: Long = System.currentTimeMillis()) {
+        writableDatabase.execSQL(
+            "INSERT INTO intake (at_ms,kind,amount) VALUES (?,?,?)",
+            arrayOf(time, kind.name, amount),
+        )
+    }
+
+    internal fun removeIntake(id: Long) {
+        writableDatabase.delete("intake", "id=?", arrayOf(id.toString()))
+    }
+
+    internal fun intake(from: Long, until: Long) =
+        readableDatabase
+            .rawQuery(
+                "SELECT id,at_ms,kind,amount FROM intake WHERE at_ms>=? AND at_ms<=? ORDER BY at_ms DESC,id DESC",
+                arrayOf(from.toString(), until.toString()),
+            )
+            .use { rows ->
+                buildList {
+                    while (rows.moveToNext()) add(
+                        IntakeLog(
+                            rows.getLong(1),
+                            IntakeKind.valueOf(rows.getString(2)),
+                            rows.getInt(3),
+                            rows.getLong(0),
+                        )
+                    )
+                }
+            }
+
+    internal fun musicMillis(date: LocalDate): Long = get("music/$date")?.toLong() ?: 0L
+
+    internal fun addMusic(date: LocalDate, millis: Long) =
+        put("music/$date", (musicMillis(date) + millis).toString())
 
     private fun get(name: String) =
         readableDatabase.rawQuery("SELECT value FROM option WHERE name=?", arrayOf(name)).use {
@@ -91,6 +135,40 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         )
     }
 
+    fun calendarEntries(from: LocalDate): List<DayOverride> =
+        readableDatabase
+            .rawQuery(
+                "SELECT day,changes FROM days WHERE day>=? ORDER BY day",
+                arrayOf(from.toString()),
+            )
+            .use { rows ->
+                buildList {
+                    while (rows.moveToNext()) {
+                        val changes = changesFrom(JSONObject(rows.getString(1)))
+                        if (changes.workday != null || changes.shift != null)
+                            add(
+                                DayOverride(
+                                    LocalDate.parse(rows.getString(0)),
+                                    changes.mode,
+                                    changes.shift,
+                                )
+                            )
+                    }
+                }
+            }
+
+    fun updateRange(writeDays: () -> Outcome): Outcome {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val result = writeDays()
+            if (result.error == null) db.setTransactionSuccessful()
+            result
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun react(date: LocalDate, id: String, response: Response) {
         writableDatabase.execSQL(
             "INSERT OR REPLACE INTO reactions VALUES (?,?,?)",
@@ -131,6 +209,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
             beginTransaction()
             try {
                 execSQL("DELETE FROM reactions")
+                execSQL("DELETE FROM intake")
                 execSQL("DELETE FROM days")
                 execSQL("DELETE FROM option")
                 setTransactionSuccessful()

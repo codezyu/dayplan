@@ -99,6 +99,7 @@ mod tests {
         let first = span("work-540", Kind::Work, "工作", 540, 595, "").fixed(true);
         let previous = Plan {
             date: "2026-12-28".into(),
+            day_label: String::new(),
             pace: Pace::Usual,
             ai: false,
             issues: vec![],

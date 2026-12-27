@@ -15,15 +15,17 @@ data class Options(val local: Plan, val choices: List<Plan>)
 
 data class Revision(val plan: Plan, val changes: Changes)
 
+internal fun Profile.forScheduler() =
+    json().apply {
+        remove("officeApps")
+        remove("managed")
+        put("hasMessages", privateApps.isNotEmpty())
+    }
+
 /** Android-to-engine adapter. The scheduler never receives app names or a model key. */
 class Planner(private val run: (String) -> String = NativePlan::generate) {
     private fun request(date: LocalDate, p: Profile, c: Changes, info: Insight): JSONObject {
-        val schedule =
-            p.json().apply {
-                remove("officeApps")
-                remove("managed")
-                put("hasMessages", p.privateApps.isNotEmpty())
-            }
+        val schedule = p.forScheduler()
         return JSONObject()
             .put("profile", schedule)
             .put("changes", c.json())
@@ -35,6 +37,9 @@ class Planner(private val run: (String) -> String = NativePlan::generate) {
     }
 
     private fun evaluate(payload: JSONObject) = JSONObject(run(payload.toString()))
+
+    fun dayLabel(date: LocalDate, p: Profile, changes: Changes = Changes()): String =
+        evaluate(request(date, p, changes, Insight()).put("op", "calendar")).getString("label")
 
     fun build(date: LocalDate, p: Profile, c: Changes, info: Insight, pace: Pace? = null): Plan =
         planFrom(evaluate(request(date, p, c, info).put("pace", pace?.name)))

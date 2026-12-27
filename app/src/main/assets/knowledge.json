@@ -1,10 +1,16 @@
 {
-  "version": "0.1",
-  "checked_on": "2026-12-26",
+  "version": "0.2",
+  "checked_on": "2026-12-27",
   "status": "reference",
   "scope": "日常生活建议，未经过临床审校。",
   "matching": "when 中各字段均需显式相等。缺失不匹配，具体限制优先。",
   "sources": {
+    "WHO_LISTEN": {
+      "publisher": "世界卫生组织",
+      "title": "Deafness and hearing loss: Safe listening",
+      "kind": "公共健康指导",
+      "url": "https://www.who.int/news-room/questions-and-answers/item/deafness-and-hearing-loss-safe-listening/"
+    },
     "CN": {
       "publisher": "国家卫生健康委",
       "title": "中国公民健康素养——基本知识与技能释义（2024年版）",
@@ -276,6 +282,17 @@
       "source_values": {},
       "action": "较晚结束工作时，优先评估是否能较早用餐。",
       "limit": "不以此建议跳过正餐。"
+    },
+    {
+      "id": "A01",
+      "revision": 1,
+      "source": "WHO_LISTEN",
+      "section": "Safe listening",
+      "when": {"day_schedule": true},
+      "claim": "在持续聆听期间安排安静的休息时间。",
+      "source_values": {},
+      "action": "把暂停播放的建议合并到下一次休息。",
+      "limit": "播放时长不能表明实际音量、是否佩戴耳机或听力风险。"
     }
   ],
   "product_defaults": {

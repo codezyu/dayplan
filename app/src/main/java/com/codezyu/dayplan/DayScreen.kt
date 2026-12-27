@@ -26,6 +26,9 @@ private val shortDay = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.SIMP
 @Composable
 fun DayScreen(vm: Assistant, activity: MainActivity) {
     val d = vm.data
+    LaunchedEffect(d, vm.sourceRevision, vm.now) {
+        if (d != null) vm.measure(d, vm.sourceRevision) else vm.board = null
+    }
     val snacks = remember { SnackbarHostState() }
     LaunchedEffect(vm.toast) {
         val message = vm.toast ?: return@LaunchedEffect
@@ -50,6 +53,7 @@ fun DayScreen(vm: Assistant, activity: MainActivity) {
                         listOf(
                             "此刻" to DayIcons.WbTwilight,
                             "日程" to DayIcons.ViewTimeline,
+                            "状态" to DayIcons.Vitality,
                             "档案" to DayIcons.PersonOutline,
                         )
                     tabs.forEachIndexed { i, pair ->
@@ -84,6 +88,7 @@ fun DayScreen(vm: Assistant, activity: MainActivity) {
                     vm.panel != null -> key(vm.panel) { Panels(vm, activity, d) }
                     vm.tab == 0 -> Home(vm, d)
                     vm.tab == 1 -> Timeline(vm, d)
+                    vm.tab == 2 -> StatusScreen(vm, d)
                     else -> Archive(vm, d, activity)
                 }
             }
@@ -160,7 +165,11 @@ private fun NowPanel(vm: Assistant, d: Dashboard, block: Block, next: Block, min
                         else -> block.note
                     }
                 Text(
-                    hint,
+                    vm.board
+                        ?.takeIf { it.plan == d.today.plan }
+                        ?.actions(block)
+                        ?.joinToString("，") { it.title }
+                        ?.takeIf { it.isNotBlank() } ?: hint,
                     Modifier.fillMaxWidth(.67f).padding(top = 5.dp),
                     fontSize = 14.sp,
                     lineHeight = 22.sp,
@@ -288,6 +297,37 @@ fun Home(vm: Assistant, d: Dashboard) {
             )
         }
         NowPanel(vm, d, block, next, offset)
+        vm.board
+            ?.takeIf { it.plan == plan }
+            ?.advice
+            ?.firstOrNull()
+            ?.takeIf { it.id != block.id && it.at >= offset }
+            ?.let { tip ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surface)
+                        .clickable { vm.tab = 2 }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(DayIcons.Vitality, null, Modifier.size(19.dp), tint = palette.primary)
+                    Text(
+                        tip.at.clock(),
+                        fontSize = 14.sp,
+                        color = palette.primary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(tip.title, Modifier.weight(1f), fontSize = 14.sp)
+                    Icon(
+                        DayIcons.ChevronRight,
+                        null,
+                        Modifier.size(15.dp),
+                        tint = palette.onSurfaceVariant,
+                    )
+                }
+            }
         Row(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))

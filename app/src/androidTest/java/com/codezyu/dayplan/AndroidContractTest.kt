@@ -178,6 +178,59 @@ class AndroidContractTest {
     }
 
     @Test
+    fun calendarAndStateRespectExclusionsAndPreviousSettings() {
+        val app =
+            InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as DayApp
+        org.junit.Assume.assumeTrue(app.store.profile() == null)
+        val today = LocalDate.of(2027, 1, 1)
+        val now = today.atTime(8, 0)
+        try {
+            val engine = app.engine
+            val p = Profile(age = Age.ADULT, waterAllowed = true, reminders = false)
+            assertNull(engine.setProfile(p, now).error)
+            assertEquals(0, engine.snapshot(now)!!.today.plan.workMinutes)
+            assertEquals("元旦 · 放假", app.planner.dayLabel(today, p))
+            val end = today.plusDays(3)
+            assertNull(engine.setCalendar(today, end, DayMode.LEAVE, now = now).error)
+            assertEquals(4, app.store.calendarEntries(today).size)
+            assertEquals(0, app.store.read(end)!!.plan.workMinutes)
+            assertNotNull(engine.setCalendar(today, end, DayMode.SHIFT, Shift(761, 805), now).error)
+            assertTrue(app.store.calendarEntries(today).all { it.mode == DayMode.LEAVE })
+            assertNull(engine.setCalendar(today, today, DayMode.SHIFT, Shift(840, 1020), now).error)
+            val later = now.withHour(14).withMinute(55)
+            val view = engine.snapshot(later)!!
+            assertTrue(view.today.plan.blocks.none { it.kind == Kind.GO || it.kind == Kind.HOME })
+            assertEquals("元旦 · 加班", view.today.plan.dayLabel)
+            val board =
+                Wellbeing()
+                    .compute(
+                        view,
+                        later,
+                        java.time.ZoneId.of("Asia/Shanghai"),
+                        emptyList(),
+                        PlatformTotals(steps = 0, activeKcal = 100),
+                        ScreenUse(true, listOf(835 * 60 to 860 * 60)),
+                        MusicTime(true, true, 3600, 3600),
+                    )
+            assertEquals(55, board.computerMinutes)
+            assertEquals(25, board.phoneMinutes)
+            assertEquals(60, board.screenMinutes)
+            assertEquals(60, board.musicMinutes)
+            assertEquals(0, board.steps)
+            assertEquals(100, board.activeKcal)
+            assertNull(board.totalKcal)
+            assertNull(board.energy.recorded)
+            assertTrue(board.advice.any { it.evidence == "M01" && it.at == 895 })
+            assertNull(engine.setCalendar(today, end, DayMode.AUTO, now = now).error)
+            assertTrue(app.store.calendarEntries(today).isEmpty())
+            assertEquals(0, app.store.read(today)!!.plan.workMinutes)
+            assertTrue(app.store.read(end)!!.plan.workMinutes > 0)
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
     fun assistantWorkflowOnEmptyInstallation() {
         val app =
             InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as DayApp

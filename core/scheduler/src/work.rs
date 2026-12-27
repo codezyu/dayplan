@@ -8,7 +8,11 @@ impl Slots<'_> {
         let mut block = span(
             format!("work-{from}"),
             Kind::Work,
-            "专注工作",
+            if self.req.changes.shift.is_some() {
+                "加班"
+            } else {
+                "专注工作"
+            },
             from,
             to,
             format!("按自己的工作安排推进，到 {} 切换。", clock(to)),
@@ -143,6 +147,23 @@ pub(super) fn schedule(day: &mut Slots, working: bool) -> Minute {
                     "净工作还差 {} 分钟，请调整间歇、工时或可用时段。",
                     net - actual
                 ));
+            }
+        }
+    } else if let Some(shift) = c.shift {
+        if shift.start < p.wake || shift.end > night || shift.start >= shift.end {
+            day.plan
+                .issues
+                .push("加班时段需要在起床和就寝之间，结束要晚于开始。".into());
+        } else if shift.start >= p.lunch && shift.end <= p.resume {
+            day.plan
+                .issues
+                .push("这段时间都在午餐和午休内，请调整加班起止时间。".into());
+        } else {
+            if shift.start < p.lunch {
+                day.shift(shift.start, shift.end.min(p.lunch), "am");
+            }
+            if shift.end > p.resume {
+                day.shift(shift.start.max(p.resume), shift.end, "pm");
             }
         }
     } else if c.overtime.is_some() || c.net.is_some() {

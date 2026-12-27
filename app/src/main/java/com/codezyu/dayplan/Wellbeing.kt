@@ -1,0 +1,194 @@
+package com.codezyu.dayplan
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal data class Amount(
+    val recorded: Int?,
+    val typical: Int?,
+    val samples: Int,
+    val below: Boolean,
+    val source: String,
+) {
+    val value: Int?
+        get() = recorded ?: typical
+
+    val estimated: Boolean
+        get() = recorded == null && typical != null
+}
+
+internal data class Advice(
+    val id: String,
+    val at: Int,
+    val title: String,
+    val reason: String,
+    val evidence: String,
+)
+
+internal data class DailyBoard(
+    val plan: Plan,
+    val water: Amount,
+    val energy: Amount,
+    val mealsDue: Int,
+    val mealsDone: Int,
+    val activeKcal: Int?,
+    val totalKcal: Int?,
+    val steps: Int?,
+    val phoneMinutes: Int?,
+    val computerMinutes: Int,
+    val screenMinutes: Int,
+    val boutMinutes: Int,
+    val musicMinutes: Int?,
+    val playingMinutes: Int,
+    val advice: List<Advice>,
+    val logs: List<IntakeLog>,
+    val screen: ScreenUse,
+    val music: MusicTime,
+    val platform: PlatformTotals,
+) {
+    fun actions(block: Block) =
+        advice.filter { it.id == block.id && it.at in block.start until block.end }
+}
+
+private fun JSONObject.numberOrNull(key: String) = if (isNull(key)) null else getInt(key)
+
+internal class DailyIntake(logs: List<IntakeLog>, now: LocalDateTime, zone: ZoneId) {
+    private val date = now.toLocalDate()
+    private val byDay =
+        logs
+            .filter { row ->
+                val time = Instant.ofEpochMilli(row.ms).atZone(zone).toLocalDateTime()
+                time <= now && time.toLocalTime() <= now.toLocalTime()
+            }
+            .groupBy { Instant.ofEpochMilli(it.ms).atZone(zone).toLocalDate() }
+    val today = byDay[date].orEmpty()
+    private val timeZone = zone
+
+    fun series(kind: IntakeKind): JSONObject {
+        fun sum(d: LocalDate, manual: Boolean) =
+            byDay[d]
+                ?.filter { it.kind == kind && (it.id != null) == manual }
+                ?.takeIf { it.isNotEmpty() }
+                ?.sumOf { it.amount }
+        val history = JSONArray()
+        for (i in 1L..7L) {
+            val day = date.minusDays(i)
+            listOfNotNull(sum(day, true), sum(day, false)).maxOrNull()?.let { history.put(it) }
+        }
+        val last = today.filter { it.kind == kind && it.amount > 0 }.maxOfOrNull { it.ms }
+        return JSONObject()
+            .put("history", history)
+            .put("local", sum(date, true))
+            .put("health", sum(date, false))
+            .put(
+                "lastMinute",
+                last?.let { Instant.ofEpochMilli(it).atZone(timeZone).toLocalTime().minuteOfDay() },
+            )
+    }
+}
+
+internal class Wellbeing(private val run: (String) -> String = NativePlan::generate) {
+    fun compute(
+        d: Dashboard,
+        now: LocalDateTime,
+        zone: ZoneId,
+        local: List<IntakeLog>,
+        platform: PlatformTotals,
+        screen: ScreenUse,
+        music: MusicTime,
+    ): DailyBoard {
+        val date = now.toLocalDate()
+        val day = d.calendarToday
+        val today = d.insight.today
+        val intake = DailyIntake(local + platform.entries, now, zone)
+        val water = intake.series(IntakeKind.WATER)
+        val food = intake.series(IntakeKind.FOOD)
+        val offset = now.toLocalTime().minuteOfDay()
+        val done =
+            if (day.plan.date == d.today.plan.date)
+                d.responses.filterValues { it == Response.DONE }.keys
+            else emptySet()
+        val walked =
+            day.plan.blocks.any {
+                it.kind == Kind.MOVE && it.id in done && offset - it.end in 0..15
+            }
+        val request =
+            JSONObject().apply {
+                put("op", "wellbeing")
+                put("nowSeconds", now.toLocalTime().toSecondOfDay())
+                put("plan", day.plan.json())
+                if (d.today.plan.date == date.minusDays(1)) put("previous", d.today.plan.json())
+                put("status", d.insight.status.name)
+                put("profile", d.profile.forScheduler())
+                put("noExercise", day.changes.noExercise)
+                put("steps", today?.steps ?: platform.steps)
+                put("activeKcal", today?.energyKcal ?: platform.activeKcal)
+                put("totalKcal", platform.totalKcal)
+                put("recentMotion", walked || (platform.recentSteps ?: 0) > 0)
+                put("water", water)
+                put("energy", food)
+                put("done", JSONArray(done))
+                screen.periods?.let { spans ->
+                    put("phone", JSONArray(spans.map { JSONArray().put(it.first).put(it.second) }))
+                }
+                put("musicSeconds", music.seconds)
+                put("playingSeconds", music.playingSeconds)
+            }
+        val result = JSONObject(run(request.toString()))
+        val use = result.getJSONObject("exposure")
+        fun amount(key: String, input: JSONObject): Amount {
+            val item = result.getJSONObject(key)
+            val source =
+                when {
+                    input.has("health") && input.has("local") -> "两处记录取较大值"
+                    input.has("health") -> "健康平台"
+                    input.has("local") -> "本机记录"
+                    !item.isNull("typical") -> "按近期同期估计"
+                    else -> "暂无记录"
+                }
+            return Amount(
+                item.numberOrNull("recorded"),
+                item.numberOrNull("typical"),
+                item.getInt("samples"),
+                item.getBoolean("belowUsual"),
+                source,
+            )
+        }
+        val actions = result.getJSONArray("advice")
+        return DailyBoard(
+            day.plan,
+            amount("water", water),
+            amount("energy", food),
+            result.getInt("mealsDue"),
+            result.getInt("mealsDone"),
+            result.numberOrNull("activeKcal"),
+            result.numberOrNull("totalKcal"),
+            result.numberOrNull("steps"),
+            use.numberOrNull("phoneMinutes"),
+            use.getInt("computerMinutes"),
+            use.getInt("screenMinutes"),
+            use.getInt("recentMinutes"),
+            use.numberOrNull("musicMinutes"),
+            use.getInt("musicBout"),
+            List(actions.length()) { i ->
+                with(actions.getJSONObject(i)) {
+                    Advice(
+                        getString("blockId"),
+                        getInt("at"),
+                        getString("title"),
+                        getString("reason"),
+                        getString("evidence"),
+                    )
+                }
+            },
+            intake.today.filter { it.id != null },
+            screen,
+            music,
+            platform,
+        )
+    }
+}

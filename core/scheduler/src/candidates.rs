@@ -29,13 +29,7 @@ pub fn candidates(req: &Request, knowledge: &Knowledge) -> Options {
                     .filter(|b| b.work)
                     .map(|b| b.end - b.start)
                     .sum();
-                if net > work
-                    && req
-                        .changes
-                        .workday
-                        .unwrap_or_else(|| req.profile.days.contains(&req.weekday))
-                    && plan.issues.is_empty()
-                {
+                if net > work && req.office_day() && plan.issues.is_empty() {
                     plan.issues
                         .push(format!("净工作还差 {} 分钟。", net - work));
                 }

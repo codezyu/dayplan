@@ -38,10 +38,17 @@ impl Profile {
         }
     }
 }
+#[derive(Deserialize, Serialize, Clone, Copy)]
+pub struct Shift {
+    pub start: Minute,
+    pub end: Minute,
+}
+
 #[derive(Deserialize, Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Changes {
     pub workday: Option<bool>,
+    pub shift: Option<Shift>,
     pub overtime: Option<Minute>,
     pub extra: Minute,
     pub net: Option<Minute>,
@@ -159,6 +166,8 @@ impl Block {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Plan {
     pub date: String,
+    #[serde(default, rename = "dayLabel")]
+    pub day_label: String,
     pub pace: Pace,
     pub ai: bool,
     pub issues: Vec<String>,
