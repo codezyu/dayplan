@@ -61,6 +61,17 @@ pub(super) fn assign(
     let current = available.iter().copied().find(|b| b.start <= now);
     let quiet_now =
         current.filter(|b| matches!(b.kind, Kind::Work | Kind::Free | Kind::Pause | Kind::Move));
+    if need.recover_until.is_some_and(|end| end > now) {
+        if let Some(b) = quiet_now {
+            add(
+                &mut next,
+                b,
+                "先放缓节奏，留出恢复时间",
+                "近期有运动记录，暂不叠加新的活动。".into(),
+                "M01",
+            );
+        }
+    }
     // A short change of focus does not stand in for a cognitive break.
     if exposure.visual_minutes >= 20 && !need.offscreen && eligible.contains("W02") {
         if let Some(b) = quiet_now.filter(|b| b.kind == Kind::Work || b.kind == Kind::Free) {

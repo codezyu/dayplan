@@ -175,12 +175,25 @@ class Assistant(application: Application) : AndroidViewModel(application) {
         sourceRevision++
     }
 
+    private suspend fun sense(stamp: LocalDateTime, previous: PlatformTotals?): BodySources {
+        val zone = ZoneId.systemDefault()
+        val today = stamp.toLocalDate()
+        val health =
+            previous
+                ?: try {
+                    HealthPlatform.read(app, today, stamp.atZone(zone).toInstant(), zone)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: RuntimeException) {
+                    PlatformTotals(available = HealthPlatform.available(app))
+                }
+        return app.body.collect(stamp, health)
+    }
+
     internal suspend fun measure(view: Dashboard, revision: Int) {
         val stamp = LocalDateTime.now()
         val day = stamp.toLocalDate()
         if (view.calendarToday.plan.date != day) return
-        val zone = ZoneId.systemDefault()
-        val instant = stamp.atZone(zone).toInstant()
         val previous =
             cachedHealth?.takeIf {
                 it.revision == revision &&
@@ -190,24 +203,12 @@ class Assistant(application: Application) : AndroidViewModel(application) {
             }
         val result =
             withContext(Dispatchers.IO) {
-                val health =
-                    previous?.data
-                        ?: try {
-                            HealthPlatform.read(app, day, instant, zone)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: RuntimeException) {
-                            PlatformTotals(available = HealthPlatform.available(app))
-                        }
-                val sources = app.body.collect(stamp, health)
+                val sources = sense(stamp, previous?.data)
                 ensureActive()
                 app.engine.refresh(stamp, readBand = false, observations = sources)
             }
-        if (result == null) {
-            board = null
-            return
-        }
-        if (previous == null) cachedHealth = HealthCache(revision, stamp, result.platform)
+        if (result != null && previous == null)
+            cachedHealth = HealthCache(revision, stamp, result.platform)
         board = result
     }
 
@@ -245,13 +246,17 @@ class Assistant(application: Application) : AndroidViewModel(application) {
 
     fun load() {
         viewModelScope.launch {
-            data =
+            val stamp = LocalDateTime.now()
+            val (updated, view) =
                 withContext(Dispatchers.IO) {
-                    app.engine.refresh()
-                    app.engine.snapshot()
+                    val inputs = if (app.store.profile() != null) sense(stamp, null) else null
+                    ensureActive()
+                    app.engine.refresh(stamp, observations = inputs) to app.engine.snapshot(stamp)
                 }
+            cachedHealth = updated?.let { HealthCache(sourceRevision, stamp, it.platform) }
+            board = updated
+            data = view
             ready = true
-            refreshSources()
         }
     }
 

@@ -69,12 +69,16 @@ internal data class BodyAssessment(
     }
 }
 
-/** Only transitions and their local reference values are retained, not app names or tracks. */
+/** Retain local state changes and periodic summaries without application or track names. */
 internal data class BodyPoint(val date: LocalDate, val minute: Int, val state: String) {
+    private val snapshot by lazy { JSONObject(state) }
     val labels: Map<String, String> by lazy {
-        val values = JSONObject(state).getJSONObject("states")
+        val values = snapshot.getJSONObject("states")
         values.keys().asSequence().associateWith { values.getString(it) }
     }
+
+    fun measurement(id: String): String? =
+        snapshot.optJSONObject("details")?.optString(id)?.takeIf { it.isNotBlank() }
 
     companion object {
         fun from(now: LocalDateTime, b: DailyBoard): BodyPoint {
@@ -83,6 +87,7 @@ internal data class BodyPoint(val date: LocalDate, val minute: Int, val state: S
             val data =
                 JSONObject()
                     .put("states", states)
+                    .put("details", JSONObject(b.body.domains.associate { it.id to it.basis }))
                     .put("screen", b.screenMinutes)
                     .put("listening", b.musicMinutes)
                     .put("activity", b.body.workoutMinutes)

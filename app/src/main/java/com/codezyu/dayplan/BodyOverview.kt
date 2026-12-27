@@ -246,7 +246,14 @@ private fun BodySheet(vm: Assistant, part: BodyDomain, board: DailyBoard, close:
                                 "  " +
                                 row.minute.clock()
                         )
-                        Text(label, fontSize = 14.sp)
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            if (row != board.history.firstOrNull())
+                                row.measurement(part.id)?.let { Label(it) }
+                        }
                     }
                 }
                 Label("仅列有记录的时间点。未记录时段不代表已经恢复。")

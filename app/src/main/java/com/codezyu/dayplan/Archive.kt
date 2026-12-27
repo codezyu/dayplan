@@ -231,7 +231,7 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
             Label(info.description)
             Label(
                 info.baselineMinutes?.let {
-                    "此前 7 天有 ${info.baselineCount} 晚有效记录，平均睡眠 ${it.duration()}。"
+                    "此前 7 天有 ${info.baselineCount} 晚有效记录，主睡眠中位数为 ${it.duration()}。"
                 } ?: "此前 7 天有效记录不足 3 晚，暂不比较睡眠变化。"
             )
             Label("分项对比过去 7 天，每项至少需 3 天有效记录。睡眠不足或多类数据变化时建议放慢节奏。血氧只展示。估计用于安排时间，不代表医学结论。")

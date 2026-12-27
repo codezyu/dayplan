@@ -131,7 +131,7 @@ class PlannerTest {
                 420,
                 request.getJSONArray("history").getJSONObject(0).getInt("sleepMinutes"),
             )
-            """{"status":"UNKNOWN","signals":[],"sleepMean":425,"sleepCount":3,"sleepDelta":null}"""
+            """{"status":"UNKNOWN","signals":[],"sleepMedian":425,"sleepCount":3,"sleepDelta":null}"""
         }
         val info = estimator.estimate(data, date)
         assertNull(info.delta)

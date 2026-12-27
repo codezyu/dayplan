@@ -67,7 +67,7 @@ data class Insight(
                 signals.isNotEmpty() ->
                     signals.joinToString("，") { signal ->
                         if (signal == Signal.SHORT_SLEEP && delta != null)
-                            "主睡眠比近期均值少 ${(-delta).duration()}"
+                            "主睡眠比近期中位数少 ${(-delta).duration()}"
                         else signal.text
                     }
                 status == Status.USUAL -> "与过去 7 天相比，暂未发现需要放缓的变化"
@@ -106,7 +106,8 @@ class DailyEstimator(private val run: (String) -> String = NativePlan::generate)
         val flags = answer.getJSONArray("signals")
         return Insight(
             today = today,
-            baselineMinutes = if (answer.isNull("sleepMean")) null else answer.getInt("sleepMean"),
+            baselineMinutes =
+                if (answer.isNull("sleepMedian")) null else answer.getInt("sleepMedian"),
             baselineCount = answer.getInt("sleepCount"),
             laterBreaks = later,
             completedBreaks = done,

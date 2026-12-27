@@ -124,6 +124,78 @@ fn body_anticipates_rest_before_planning_and_preserves_hours() {
 }
 
 #[test]
+fn body_breaks_respect_the_work_budget_and_user_feedback() {
+    let mut req = request();
+    req["offset"] = json!(680);
+    req["regulation"] = json!({"pauseBy":665,"offscreen":true});
+    let extra = plan(&req);
+    check(&extra, 420);
+    assert_eq!(item(&extra, "break-body-665")["start"], 681);
+    req["op"] = json!("respond");
+    req["previous"] = extra;
+    req["itemId"] = json!("break-body-665");
+    req["response"] = json!("LATER");
+    let later = plan(&req);
+    check(&later["plan"], 420);
+    assert_eq!(item(&later["plan"], "break-body-665")["start"], 691);
+    req["response"] = json!("SKIP");
+    let skipped = plan(&req);
+    check(&skipped["plan"], 420);
+    assert!(skipped["plan"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b["id"] != "break-body-665"));
+    req["op"] = json!("choices");
+    req["profile"]["net"] = json!(395);
+    let constrained = plan(&req);
+    let selected = &constrained["local"];
+    check(selected, 420);
+    assert!(selected["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b["id"] != "break-body-665"));
+}
+
+#[test]
+fn every_regulated_candidate_preserves_fixed_events_and_covers_the_day() {
+    for minute in (490..=1300).step_by(13) {
+        let mut req = request();
+        req["changes"]["events"] = json!([{"start":610,"end":645,"working":true,"name":"会议"}]);
+        let old = plan(&req);
+        req["op"] = json!("choices");
+        req["offset"] = json!(minute);
+        req["previous"] = old.clone();
+        req["regulation"] = json!({"light":minute%2==0,"pauseBy":minute-6,"offscreen":true,"recoverUntil":minute+10});
+        let result = plan(&req);
+        for p in result["choices"].as_array().unwrap() {
+            check(p, 420);
+            assert_eq!(item(p, "event-610")["start"], 610);
+            assert_eq!(item(p, "event-610")["end"], 645);
+            assert_eq!(item(p, "night")["start"], 1380);
+            assert_eq!(item(p, "lunch")["start"], 720);
+            for t in [540, 580, 615, 770, 910, 1040] {
+                if t < minute {
+                    let kind = |plan: &Value| {
+                        plan["items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|b| {
+                                b["start"].as_i64().unwrap() <= t && b["end"].as_i64().unwrap() > t
+                            })
+                            .unwrap()["kind"]
+                            .clone()
+                    };
+                    assert_eq!(kind(p), kind(&old));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn no_future_effects_and_no_double_counting_heavy_exercise() {
     let mut req = request();
     let mut before = board(&req, 500);
