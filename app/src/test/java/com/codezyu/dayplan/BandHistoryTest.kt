@@ -6,7 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BandHistoryTest {
-    private val date = LocalDate.of(2026, 12, 27)
+    private val date = LocalDate.of(2025, 6, 15)
     private val zone = ZoneId.of("Asia/Shanghai")
     private val start = date.atStartOfDay(zone).toEpochSecond()
     private val sync = (start + 20 * 3600) * 1000
@@ -26,22 +26,22 @@ class BandHistoryTest {
     fun dailyCaloriesAreConvertedOnlyAfterSummingAndCountersAreNotAddedTwice() {
         val rows =
             history(
-                point(0, "steps", 262),
-                point(1, "energy", 3019),
+                point(0, "steps", 335),
+                point(1, "energy", 20990),
                 point(2, "energy", 39999),
                 point(3, "energy", 40123),
                 point(4, "energy", 39296),
                 point(5, "total_steps", 3950),
-                point(6, "total_steps", 3814),
+                point(6, "total_steps", 3520),
                 point(7, "total_energy", 5000),
-                point(-3, "total_energy", 122),
+                point(-3, "total_energy", 155),
                 point(-2, "total_steps", 30),
                 point(-1, "steps", 51),
                 point(-1442, "steps", 0),
                 point(-1441, "energy", 0),
             )
-        assertEquals(122, rows[0].energyKcal)
-        assertEquals(3814, rows[0].steps)
+        assertEquals(140, rows[0].energyKcal)
+        assertEquals(3520, rows[0].steps)
         assertEquals(at(4) * 1000, rows[0].activitySampleMs)
         assertNull(rows[0].activeMinutes)
         assertEquals(51, rows[1].steps)

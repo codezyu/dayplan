@@ -22,7 +22,7 @@ class BandTimelineStoreTest {
 
     @Test
     fun upgradingFromVersionFourPreservesDataAndImportedRowsSurviveReopening() {
-        val date = LocalDate.of(2026, 12, 27)
+        val date = LocalDate.of(2025, 6, 15)
         ctx.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
             db.execSQL("CREATE TABLE option(name TEXT PRIMARY KEY,value TEXT NOT NULL)")
             db.execSQL("INSERT INTO option VALUES('music/$date','63000')")
@@ -36,7 +36,7 @@ class BandTimelineStoreTest {
         val read = second * 1000
         val rows =
             listOf(
-                BandSample(second, "energy", 122437),
+                BandSample(second, "energy", 142820),
                 BandSample(second, "steps", 0),
                 BandSample(second + 1, "stage", second + 900, 0, 0),
                 BandSample(second + 1, "stage", second + 700, 2, 3),

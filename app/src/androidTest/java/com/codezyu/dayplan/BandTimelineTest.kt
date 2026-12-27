@@ -13,12 +13,12 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class BandTimelineTest {
-    private val date = LocalDate.of(2026, 12, 27)
+    private val date = LocalDate.of(2025, 6, 15)
     private val zone = ZoneId.of("Asia/Shanghai")
     private val t = date.atTime(17, 0).atZone(zone).toEpochSecond()
     private val readMs = (t + 240) * 1000
 
-    private fun batch(totalSteps: Long = 3814L) =
+    private fun batch(totalSteps: Long = 3520L) =
         MatrixCursor(arrayOf("t", "metric", "v", "source", "phase")).apply {
             extras =
                 Bundle().apply {
@@ -30,9 +30,9 @@ class BandTimelineTest {
                 addRow(arrayOf<Any?>(at, key, value, null, null))
             point(t, "energy", 40000)
             point(t + 60, "energy", 41000)
-            point(t + 120, "energy", 41437)
+            point(t + 120, "energy", 59679)
             point(t, "total_energy", 3020)
-            point(t, "steps", 262)
+            point(t, "steps", 335)
             point(t + 120, "total_steps", totalSteps)
             point(t, "hr", 68)
             addRow(arrayOf<Any?>(t - 12 * 3600, "stage", t - 11 * 3600, 2, 1))
@@ -72,12 +72,12 @@ class BandTimelineTest {
             assertEquals(8L, data.local!!.count)
             assertEquals(readMs - 2000, data.local!!.activityCheckMs)
             val day = data.days.first()
-            assertEquals(3814, day.steps)
-            assertEquals(122, day.energyKcal)
+            assertEquals(3520, day.steps)
+            assertEquals(140, day.energyKcal)
             assertEquals(68, day.latestHr)
             assertEquals(60, day.sleepMinutes)
             assertNull(local.read(date.plusDays(1), zone).days.first().steps)
-            assertEquals(3814, local.read(date.plusDays(1), zone).days[1].steps)
+            assertEquals(3520, local.read(date.plusDays(1), zone).days[1].steps)
         }
     }
 
