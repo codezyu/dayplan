@@ -61,6 +61,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                     )
                 }
             }
+        PersonalOverview(d, board)
         if (vm.ai.review == null) BodyOverview(vm, d, board)
         else {
             var expanded by remember { mutableStateOf(false) }
@@ -173,7 +174,8 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                 end = "已确认 ${board.mealsDone} 餐",
             )
         }
-        Label("计划吃饭不代表实际摄入。没有当天记录时，参考过去 7 天同一时刻前的记录中位数，至少需要 3 天。两处记录数量相同且相差不超过 5 分钟时合并。")
+        DrinkDetails(board)
+        Label("计划用餐不能确认已吃。同期参照只用有量记录，估计和未记量单列。本机与平台的同量记录在 5 分钟内配对去重。")
         if (!d.profile.waterAllowed || d.profile.age == Age.UNKNOWN) {
             Tile {
                 Item(
@@ -228,7 +230,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
 @Composable
 private fun ScreenTime(vm: Assistant, b: DailyBoard) {
     val now = vm.now.toLocalTime().toSecondOfDay()
-    val work = b.plan.blocks.filter { it.work }.map { it.start * 60 to it.end * 60 }
+    val work = b.computerPeriods
     val phone = b.screen.periods
     val pc = palette.primary
     val mobile = if (isSystemInDarkTheme()) Color(0xFF88CEFF) else Color(0xFF1877BD)
@@ -360,12 +362,13 @@ private fun Supply(modifier: Modifier, kind: IntakeKind, value: Amount, open: ()
             Text(kind.label, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
         Text(
-            value.display?.let { "$it ${kind.unit}" } ?: if (value.unquantified) "待估算" else "暂无数据",
+            value.display?.let { "$it ${kind.unit}" }
+                ?: if (value.unquantified) (if (water) "量未知" else "待估算") else "暂无数据",
             fontWeight = FontWeight.Bold,
             fontSize = 18.sp,
         )
-        Label(if (value.estimated) "${value.samples} 天同期估计" else value.source)
-        if (!value.estimated && value.typical != null) Label("平常约 ${value.typical} ${kind.unit}")
+        Label(value.source)
+        if (value.typical != null) Label("${value.samples} 天同期中位数 ${value.typical} ${kind.unit}")
     }
 }
 

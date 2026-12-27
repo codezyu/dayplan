@@ -208,7 +208,31 @@ class AndroidContractTest {
         val initial = planner.build(date, p, Changes(), Insight())
         assertEquals(Kind.PAUSE, initial.current(595)?.kind)
         assertEquals(395, initial.workMinutes)
-        assertTrue(initial.current(595)!!.evidence.contains("N02"))
+        val pause = initial.current(595)!!
+        assertTrue(pause.evidence.contains("W02"))
+        assertFalse(pause.evidence.contains("N02"))
+        assertFalse(pause.note.contains("喝"))
+        val record = DayRecord(Changes(), initial, "", "")
+        val frame =
+            BodyFrame(p, record, null, Insight(), BandResult(BandAccess.MISSING), emptyMap())
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        fun atPause(drinks: List<IntakeLog>) =
+            Wellbeing()
+                .compute(
+                    frame,
+                    date.atMinute(595),
+                    zone,
+                    drinks,
+                    PlatformTotals(),
+                    ScreenUse(),
+                    MusicTime(false, false, null, null),
+                )
+        val thirsty = atPause(emptyList())
+        assertTrue(thirsty.actions(pause).any { it.evidence == "N02" })
+        val lastDrink = date.atMinute(590).atZone(zone).toInstant().toEpochMilli()
+        val recent = atPause(listOf(IntakeLog(lastDrink, IntakeKind.WATER, 250, 1L)))
+        assertFalse(recent.actions(pause).any { it.evidence == "N02" })
+        assertTrue(recent.actions(pause).isNotEmpty())
         assertTrue(initial.blocks.any { it.kind == Kind.INBOX })
         val change = IntentParser.parse("下午三点到四点开会", date, p, Changes())!!
         val next = planner.build(date, p, change.changes, Insight())

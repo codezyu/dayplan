@@ -64,6 +64,7 @@ class BandReader(private val context: Context) {
     }
 
     private val resolver = context.contentResolver
+    private var previous: BandResult? = null
 
     fun accept(result: Uri?): Boolean =
         result == uri &&
@@ -75,30 +76,41 @@ class BandReader(private val context: Context) {
                 }
                 .isSuccess
 
-    fun disconnect() =
-        runCatching {
+    fun disconnect(): Boolean {
+        previous = null
+        return runCatching {
                 resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             .isSuccess
+    }
+
+    private fun query(day: LocalDate): BandDay? =
+        resolver.query(uri, null, null, arrayOf(day.toString()), null)?.use { decode(it, day) }
 
     fun read(date: LocalDate): BandResult {
         if (context.packageManager.resolveActivity(request(), 0) == null) {
+            previous = null
             return BandResult(BandAccess.MISSING)
         }
         if (resolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission }) {
+            previous = null
             return BandResult(BandAccess.READY)
         }
         return try {
-            val days =
-                (0L..7L).mapNotNull { offset ->
-                    val day = date.minusDays(offset)
-                    resolver.query(uri, null, null, arrayOf(day.toString()), null)?.use {
-                        decode(it, day)
-                    }
+            // The provider returns its last successful sync for every requested date.
+            // Always query today, but avoid 28 further Binder calls on unchanged checks.
+            val today = query(date) ?: return BandResult(BandAccess.UNAVAILABLE)
+            previous
+                ?.takeIf { today.lastSync != null && it.days.firstOrNull() == today }
+                ?.let {
+                    return it
                 }
-            if (days.none { it.date == date }) BandResult(BandAccess.UNAVAILABLE)
-            else BandResult(BandAccess.CONNECTED, days)
+            val history = (1L..BAND_HISTORY_DAYS).mapNotNull { query(date.minusDays(it)) }
+            BandResult(BandAccess.CONNECTED, listOf(today) + history).also {
+                previous = it.takeIf { history.size.toLong() == BAND_HISTORY_DAYS }
+            }
         } catch (_: SecurityException) {
+            previous = null
             BandResult(BandAccess.READY)
         } catch (_: RuntimeException) {
             BandResult(BandAccess.UNAVAILABLE)

@@ -9,6 +9,11 @@ const DUPLICATE_MINUTES: i32 = 5;
 pub struct Intake {
     pub days: Vec<Vec<Entry>>,
     pub last_minute: Option<i32>,
+    /// One comparable, complete inter-drink interval (minutes) per prior local day.
+    pub intervals: Vec<i32>,
+    pub thirst: bool,
+    pub after_exercise: bool,
+    pub unknown_amount: bool,
 }
 
 #[derive(Deserialize)]
@@ -82,7 +87,7 @@ impl Intake {
     pub fn compare(&self) -> Amount {
         let entries = self.days.first().map(Vec::as_slice).unwrap_or_default();
         let recorded = daily_total(entries);
-        let unquantified = entries.iter().any(|r| r.unquantified);
+        let unquantified = self.unknown_amount || entries.iter().any(|r| r.unquantified);
         // An overlapping measured entry can replace one estimate, never the whole day.
         let mut measured: Vec<_> = entries.iter().filter(|r| !r.manual).collect();
         let mut bounds = None;
@@ -101,17 +106,26 @@ impl Intake {
             *min += entry.amount;
             *max += upper;
         }
-        let mut prior: Vec<_> = self
+        // Keep the most recent week as a provisional baseline while there are
+        // fewer than seven comparable days. Empty dates are gaps, never zeros.
+        let history: Vec<_> = self
             .days
             .iter()
             .skip(1)
-            .take(7)
-            .filter(|day| {
+            .take(28)
+            .map(|day| {
                 day.iter()
                     .all(|r| r.estimate_high.is_none() && !r.unquantified)
+                    .then(|| daily_total(day))
+                    .flatten()
             })
-            .filter_map(|day| daily_total(day))
             .collect();
+        let span = if history.iter().flatten().count() >= 7 {
+            28
+        } else {
+            7
+        };
+        let mut prior: Vec<_> = history.into_iter().take(span).flatten().collect();
         prior.sort_unstable();
         let samples = prior.len();
         let typical = (samples >= 3).then(|| {
@@ -165,6 +179,29 @@ mod tests {
         assert_eq!(data.compare().typical, None);
         assert!(!data.compare().below_usual)
     }
+
+    #[test]
+    fn use_a_longer_history_only_for_comparable_days() {
+        let mut entries = Intake::default();
+        entries.days.push(vec![cup(500, 100, true)]);
+        entries
+            .days
+            .extend((0..3).map(|_| vec![cup(450, 200, true)]));
+        entries.days.extend((0..4).map(|_| vec![]));
+        entries
+            .days
+            .extend((0..3).map(|_| vec![cup(460, 400, true)]));
+        assert_eq!(entries.compare().samples, 3);
+        entries.days.push(vec![cup(450, 400, true)]);
+        let personal = entries.compare();
+        assert_eq!((personal.samples, personal.typical), (7, Some(400)));
+        assert!(personal.below_usual);
+        entries.unknown_amount = true;
+        let partial = entries.compare();
+        assert_eq!(partial.recorded, Some(100));
+        assert!(partial.unquantified);
+        assert!(!partial.below_usual);
+    }
     #[test]
     fn mixed_estimates_are_qualified_and_excluded_from_personal_reference() {
         let estimated = || Entry {
@@ -180,6 +217,7 @@ mod tests {
                 vec![cup(500, 900, true)],
             ],
             last_minute: Some(900),
+            ..Default::default()
         };
         let summary = intake.compare();
         assert_eq!(summary.recorded, Some(100));

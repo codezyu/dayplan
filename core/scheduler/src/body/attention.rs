@@ -85,10 +85,22 @@ pub(super) fn evaluate(
     if recovery_low {
         mind.push_str("恢复线索提示今天适合短一些的工作段。")
     }
+    let report = match bio.report.as_str() {
+        "ALERT" => Some("本人感觉清醒"),
+        "TIRED" => Some("本人感觉累"),
+        "SLEEPY" => Some("本人感到困倦"),
+        "DISTRACTED" => Some("本人难以集中"),
+        _ => None,
+    };
+    if let Some(label) = report {
+        mind = format!("近期反馈 · {label}。{mind}");
+    }
     let mind = domain(
         "MIND",
         "精神",
-        if focus_due || dense {
+        if bio.report == "ALERT" {
+            Recorded
+        } else if focus_due || dense {
             Now
         } else if recovery_low {
             Next
@@ -99,7 +111,9 @@ pub(super) fn evaluate(
         } else {
             Recorded
         },
-        if focus_due || dense {
+        if let Some(label) = report {
+            label
+        } else if focus_due || dense {
             "需要放松"
         } else if recovery_low {
             "宜放慢节奏"

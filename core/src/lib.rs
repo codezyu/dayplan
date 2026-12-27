@@ -15,6 +15,10 @@ pub fn plan(input: &str) -> Result<String, serde_json::Error> {
     let mut body: Value = serde_json::from_str(input)?;
     let op = body["op"].take();
     match op.as_str() {
+        Some("similar") => {
+            let input: engine::similar::Input = serde_json::from_value(body)?;
+            serde_json::to_string(&engine::similar::estimate(&input))
+        }
         Some("wellbeing") => {
             let input: engine::wellbeing::Input = serde_json::from_value(body)?;
             serde_json::to_string(&input.assess(knowledge()))

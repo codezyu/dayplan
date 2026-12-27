@@ -39,6 +39,7 @@ pub struct Observations {
     pub band_activity: Option<i32>,
     pub signals: Vec<Signal>,
     pub energy: String,
+    pub report: String,
     pub music_active: bool,
     pub music_covered: bool,
 }
@@ -113,7 +114,13 @@ fn domain(
         evidence,
     }
 }
-pub fn assess(input: &Input, x: &Exposure, water: &Amount, food: &Amount) -> Assessment {
+pub fn assess(
+    input: &Input,
+    x: &Exposure,
+    water: &Amount,
+    food: &Amount,
+    hydration: &crate::wellbeing::Hydration,
+) -> Assessment {
     let bio = &input.physiology;
     let cardiac_change = bio
         .signals
@@ -121,7 +128,10 @@ pub fn assess(input: &Input, x: &Exposure, water: &Amount, food: &Amount) -> Ass
         .any(|s| matches!(s, Signal::RestingHr | Signal::NightHr | Signal::Hrv));
     let sleep_short = bio.signals.contains(&Signal::ShortSleep)
         || (input.profile.age == "ADULT" && bio.sleep_minutes.is_some_and(|m| m < 420));
-    let recovery_low = input.status == Status::Ease || sleep_short || bio.energy == "TIRED";
+    let recovery_low = input.status == Status::Ease
+        || sleep_short
+        || bio.energy == "TIRED"
+        || matches!(bio.report.as_str(), "TIRED" | "SLEEPY" | "DISTRACTED");
     let mut regulation = Regulation {
         light: recovery_low,
         ..Regulation::default()
@@ -129,7 +139,7 @@ pub fn assess(input: &Input, x: &Exposure, water: &Amount, food: &Amount) -> Ass
     let (heart, pulse_context) = heart::interpret(bio, input.now_seconds, cardiac_change);
     let attention = attention::evaluate(input, x, recovery_low, &mut regulation);
     let activity = activity::evaluate(input, x, recovery_low, cardiac_change, &mut regulation);
-    let recovery = recovery::evaluate(input, water, food, sleep_short, &mut regulation);
+    let recovery = recovery::evaluate(input, water, food, sleep_short, &mut regulation, hydration);
     if input.hold_activity {
         regulation.hold_activity = true;
         regulation.light = true;
@@ -140,7 +150,7 @@ pub fn assess(input: &Input, x: &Exposure, water: &Amount, food: &Amount) -> Ass
     domains.extend(activity.domains);
     domains.extend(recovery);
     domains.sort_by_key(|d| d.priority);
-    let checks = reminders::next(input, x, water, &regulation, activity.recent);
+    let checks = reminders::next(input, x, hydration, &regulation, activity.recent);
     Assessment {
         checks,
         domains,

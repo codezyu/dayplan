@@ -21,7 +21,7 @@ pub struct Advice {
 pub(super) fn assign(
     input: &Input,
     exposure: &Exposure,
-    water: &Amount,
+    hydration: &super::Hydration,
     energy: &Amount,
     eligible: &std::collections::HashSet<String>,
     body: &crate::body::Assessment,
@@ -161,12 +161,13 @@ pub(super) fn assign(
                     Kind::Free | Kind::Pause | Kind::Move | Kind::Work | Kind::Extra | Kind::Goal
                 )
         }) {
-            let why = if water.below_usual {
-                "已记饮水少于平常同一时段。"
-            } else {
-                "距离上次记录或起床已满两小时。"
-            };
-            add(&mut next, b, "如果还没喝水，喝几口水", why.into(), "N02");
+            add(
+                &mut next,
+                b,
+                "如果还没喝水，喝几口水",
+                hydration.reason.into(),
+                "N02",
+            );
         }
     }
     if need.quiet {

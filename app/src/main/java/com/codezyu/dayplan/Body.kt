@@ -106,6 +106,7 @@ internal data class BodyPoint(val date: LocalDate, val minute: Int, val state: S
             val data =
                 JSONObject()
                     .put("states", states)
+                    .put("context", b.snapshot)
                     .put("details", JSONObject(b.body.domains.associate { it.id to it.basis }))
                     .put("screen", b.screenMinutes)
                     .put("listening", b.musicMinutes)
@@ -147,9 +148,10 @@ internal data class BodyFrame(
             listOfNotNull(bandPulse, platform.pulse)
                 .filter { seconds(it.ms) != null }
                 .maxByOrNull { it.ms }
+        val window = insight.metrics.firstOrNull { it.key == "RESTHR" }?.windowDays?.toLong() ?: 7L
         val rest =
             band.days
-                .filter { it.date < date && it.date >= date.minusDays(7) }
+                .filter { it.date < date && it.date >= date.minusDays(window) }
                 .mapNotNull { it.restingHr }
         return JSONObject().apply {
             put("sleepMinutes", today?.sleepMinutes)
@@ -193,6 +195,7 @@ internal data class BodySources(
     val music: MusicTime,
     val checkIns: List<CheckInEvent> = emptyList(),
     val knownDrinkMinute: Int? = null,
+    val history: PersonalHistory = PersonalHistory(),
 )
 
 /** Event-driven reads. Existing reminders can assess local signals without waking a sensor. */
@@ -205,7 +208,7 @@ internal class BodyMonitor(private val app: DayApp) {
         val instant = now.atZone(zone).toInstant()
         val screen = ScreenReader.read(app, day, instant, zone)
         val music = app.music.read(day, instant, zone, MusicListener.authorized(app))
-        val since = day.minusDays(7).atStartOfDay(zone).toInstant().toEpochMilli()
+        val since = day.minusDays(28).atStartOfDay(zone).toInstant().toEpochMilli()
         val local = app.store.intake(since, instant.toEpochMilli())
         return BodySources(
             now,
@@ -215,6 +218,7 @@ internal class BodyMonitor(private val app: DayApp) {
             screen,
             music,
             app.store.checkIns(since, instant.toEpochMilli()),
+            history = app.store.priorHistory(day),
         )
     }
 
@@ -230,6 +234,7 @@ internal class BodyMonitor(private val app: DayApp) {
                 music,
                 checkIns,
                 knownDrinkMinute,
+                history,
             )
         }
 

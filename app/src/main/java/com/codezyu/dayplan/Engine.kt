@@ -219,7 +219,25 @@ internal constructor(
             if (day == today && alarmId != null) old?.plan?.due(p, frame.responses, minute, alarmId)
             else null
         val nextAction = if (day == today) output.update(p, measured, minute, regular) else null
-        val live = measured.copy(nextAction = nextAction)
+        val waterTime =
+            if (day == today && p.reminders) {
+                val memory = db.notificationState(today)
+                val checks =
+                    ActionTiming.checks(measured, memory, p).filter { it.kind == ActionKind.WATER }
+                ActionTiming.next(
+                        measured.plan,
+                        checks,
+                        memory,
+                        minute,
+                        measured.plan.cues(p, frame.responses),
+                    )
+                    ?.at
+            } else null
+        val live =
+            measured.copy(
+                nextAction = nextAction,
+                hydration = measured.hydration?.copy(next = waterTime),
+            )
         if (observations == null || changed || readBand || nextAction?.at != noticeState.next)
             reschedule(now)
         if (observations == null || changed || readBand) versions.update { it + 1 }
@@ -364,6 +382,15 @@ internal constructor(
         if (id.startsWith("care-")) {
             val state = db.notificationState(date)
             if (!state.answer(id, response, offset)) return Outcome("这条提醒已过期")
+            if (response == Response.DONE && "WATER" in id) {
+                db.recordCheckIn(
+                    CheckIn(drinkUnknown = true, fromReminder = true),
+                    now.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                )
+                // The journal now owns this event so that editing or undoing it also moves the
+                // check.
+                state.confirmedDrink = null
+            }
             db.saveNotificationState(state)
             db.react(date, id, response)
             app.alarms.dismiss()

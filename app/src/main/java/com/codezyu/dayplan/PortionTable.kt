@@ -33,7 +33,9 @@ internal object PortionTable {
     private val reversed =
         Regex("""^(.+?)(\d+(?:\.\d+)?|[一二两三四五六七八九十半]+)(公斤|千克|克|kg|g|碗|个|只|颗|枚|根|片)$""")
 
-    private fun one(item: String): Pair<Double, String>? {
+    private data class Serving(val low: Double, val high: Double, val basis: String)
+
+    private fun one(item: String): Serving? {
         val text = item.lowercase().removePrefix("约")
         val words = portion.matchEntire(text)?.groupValues
         val (num, unit, food) =
@@ -56,19 +58,26 @@ internal object PortionTable {
                 in row.units -> n * row.grams
                 else -> return null
             }
-        return grams * row.kcal / row.grams to "$food ${grams.roundToInt()} 克"
+        fun energy(weight: Double) = weight * row.kcal / row.grams
+        // A bowl is not a measured weight. The displayed bounds are explicit serving assumptions.
+        if (unit == "碗" && "米饭" in row.aliases)
+            return Serving(energy(n * 150), energy(n * 220), "$food 按每碗 150–220 克")
+        return Serving(energy(grams), energy(grams), "$food 约 ${grams.roundToInt()} 克")
     }
 
     fun estimate(names: List<String>): MealEnergy? {
         if (names.isEmpty()) return null
         // Never return a partial total for an unrecognized dish or missing portion.
         val parts = names.map { one(it) ?: return null }
-        val estimate = parts.sumOf { it.first }.roundToInt().takeIf { it > 0 } ?: return null
+        val low = parts.sumOf { it.low }
+        val high = parts.sumOf { it.high }
+        if (high <= 0) return null
+        val roundTo = if (low != high && low >= 50) 10 else 1
         return MealEnergy(
-            estimate,
-            estimate,
+            (low / roundTo).roundToInt() * roundTo,
+            (high / roundTo).roundToInt() * roundTo,
             AmountOrigin.REFERENCE,
-            parts.joinToString("、") { it.second },
+            parts.joinToString("、") { it.basis } + if (low != high) "，未另计油和配菜" else "",
         )
     }
 }

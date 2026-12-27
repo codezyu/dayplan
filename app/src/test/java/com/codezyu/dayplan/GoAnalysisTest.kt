@@ -64,7 +64,11 @@ class GoAnalysisTest {
                 p,
                 record,
                 null,
-                Insight(band),
+                Insight(
+                    band,
+                    metrics =
+                        listOf(PersonalMetric("SLEEP", "主睡眠", "分钟", 407, 422, 1, 5, 7, -15, "")),
+                ),
                 BandResult(BandAccess.CONNECTED, listOf(band) + history),
                 emptyMap(),
             )

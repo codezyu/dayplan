@@ -33,7 +33,9 @@ class CheckInTest {
         val entry = CheckInParser.parse(meal)
         assertEquals(listOf("一碗米饭", "两个鸡蛋"), entry.foods)
         assertEquals("晚餐", entry.meal)
-        assertEquals(398, entry.energy!!.low)
+        assertEquals(350, entry.energy!!.low)
+        assertEquals(440, entry.energy.high)
+        assertEquals(398, PortionTable.estimate(listOf("186克米饭", "两个鸡蛋"))!!.low)
         assertEquals(AmountOrigin.REFERENCE, entry.energy.origin)
         assertEquals(FeelingChange(Feeling.NAUSEA, Degree.MILD), entry.feelings.single())
         assertEquals(entry, CheckIn.decode(entry.encode()))
@@ -91,9 +93,9 @@ class CheckInTest {
         val update =
             CheckInEvent(3, now + 20, CheckInParser.parse("吃了一碗米饭和一个鸡蛋").copy(replacesMeal = 1))
         val changed = journal(original, next, update)
-        assertEquals(320, changed.intake.single { it.kind == IntakeKind.FOOD }.amount)
+        assertEquals(270, changed.intake.single { it.kind == IntakeKind.FOOD }.amount)
         assertEquals(200, changed.intake.single { it.kind == IntakeKind.WATER }.amount)
-        assertEquals(398, day.intake.single { it.kind == IntakeKind.FOOD }.amount)
+        assertEquals(350, day.intake.single { it.kind == IntakeKind.FOOD }.amount)
         assertEquals(1, changed.meals.size)
         assertTrue(Journal(listOf(original), date.plusDays(1).toLocalDate(), zone).active.isEmpty())
     }
@@ -119,7 +121,7 @@ class CheckInTest {
         val fix = InputMeaning("鸡蛋其实只吃一个", prior, true)
         val result = fix.parse(JSONObject("""{"foods":["一碗米饭","一个鸡蛋"],"correctMeal":"M0"}"""))!!
         assertEquals(1L, result.data.replacesMeal)
-        assertEquals(320, result.data.energy!!.low)
+        assertEquals(270, result.data.energy!!.low)
         val privateText =
             InputMeaning("我叫张三，手机号码13800000000，联系a@b.com，有点饿", prior, false).payload.toString()
         listOf("张三", "13800000000", "a@b.com", "鸡蛋", "恶心").forEach {

@@ -43,6 +43,7 @@ internal data class IntakeLog(
     val fromJournal: Boolean = false,
     val estimatedHigh: Int? = null,
     val unquantified: Boolean = false,
+    val fromReminder: Boolean = false,
 )
 
 internal data class PulseSample(val ms: Long, val bpm: Int, val source: String)
@@ -153,7 +154,7 @@ private class PlatformReader(private val context: Context, private val granted: 
         val midnight = date.atStartOfDay(zone).toInstant()
         if (now <= midnight) return PlatformTotals(true, granted.size)
         val day = window(midnight, now)
-        val week = window(date.minusDays(7).atStartOfDay(zone).toInstant(), now)
+        val week = window(date.minusDays(28).atStartOfDay(zone).toInstant(), now)
         val intake = mutableListOf<IntakeLog>()
         if (HealthPermissions.READ_HYDRATION in granted) {
             intake +=

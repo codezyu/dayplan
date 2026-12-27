@@ -90,26 +90,7 @@ internal object AnalysisInput {
             )
         if (settings.health) {
             val today = i.today
-            val personal =
-                frame.band.days.filter {
-                    it.date < now.toLocalDate() && it.date >= now.toLocalDate().minusDays(7)
-                }
-            fun metric(id: String, what: String, unit: String, fn: (BandDay) -> Int?) {
-                val value = today?.let(fn) ?: return
-                val rows = personal.mapNotNull(fn).sorted()
-                val comparison =
-                    if (rows.size >= 3) {
-                        val med = (rows[(rows.size - 1) / 2] + rows[rows.size / 2]) / 2
-                        "，前 7 天 ${rows.size} 次有效日摘要中位数 $med $unit"
-                    } else "，历史不足"
-                fact(id, "手环摘要", "$what $value $unit$comparison")
-            }
-            metric("SLEEP", "主睡眠", "分钟") { it.sleepMinutes }
-            metric("AWAKE", "主睡眠中清醒", "分钟") { it.awakeMinutes }
-            metric("RESTHR", "静息心率", "次/分") { it.restingHr }
-            metric("NIGHTHR", "睡眠平均心率", "次/分") { it.nightHr }
-            metric("HRV", "手环 HRV", "毫秒") { it.hrv }
-            metric("STRESS", "设备压力均值", "分") { it.stress }
+            for (metric in i.metrics) fact(metric.key, "同源手环摘要", metric.description())
             val sleepParts =
                 listOf(
                         "深睡" to today?.deepMinutes,
@@ -120,7 +101,12 @@ internal object AnalysisInput {
                     .mapNotNull { (k, v) -> v?.let { "$k $it 分钟" } }
             if (sleepParts.isNotEmpty()) fact("PHASES", "手环摘要", sleepParts.joinToString("，"))
             today?.lastSync?.let { fact("SYNC", "手环", "最近同步距今 ${age(it)} 分钟，独立于实际采样。") }
-            if (board.steps != null) fact("STEPS", "累计记录", "今日已记录 ${board.steps} 步，无法确认连续坐姿。")
+            if (board.steps != null)
+                fact(
+                    "STEPS",
+                    "累计记录",
+                    "今日已记录 ${board.steps} 步。${board.stepReference.orEmpty()}无法确认连续坐姿。",
+                )
             val pulseTime =
                 listOfNotNull(today?.latestHrMs, sources.platform.pulse?.ms)
                     .filter { it <= stamp }
@@ -161,6 +147,7 @@ internal object AnalysisInput {
             markers.addAll(
                 listOf(
                     today,
+                    i.metrics,
                     pulseTime,
                     pulseTime?.let { age(it) > 15 },
                     board.body.workoutMinutes,
@@ -173,6 +160,11 @@ internal object AnalysisInput {
                 "EYES",
                 "手机观测与工作推算",
                 "手机 ${board.phoneMinutes?:"未知"} 分钟，按已经过去的工作时段估计电脑 ${board.computerMinutes} 分钟，去重后今天 ${board.screenMinutes} 分钟，最近一段 ${board.boutMinutes} 分钟。",
+            )
+            fact(
+                "BOUT",
+                "用屏区间",
+                "最近两小时用屏 ${board.screen120} 分钟，当前视觉段 ${board.visualMinutes} 分钟。本人报告的非电脑时段已扣除，不据此推定已休息。",
             )
             board.musicMinutes?.let {
                 fact("MEDIA", "播放会话", "可识别的音乐 $it 分钟，当前连续 ${board.playingMinutes} 分钟。不能确认实际收听或音量。")
@@ -196,6 +188,12 @@ internal object AnalysisInput {
                     "记录于 ${age(a.ms)} 分钟前 · ${InputMeaning.redact(a.change.label)}",
                 )
             }
+            if (journal.earlier.isNotEmpty())
+                fact(
+                    "PRIOR",
+                    "昨天报告，当前未确认",
+                    journal.earlier.joinToString("、") { InputMeaning.redact(it.change.label) },
+                )
             journal.today
                 .firstOrNull { it.data.preferences.isNotEmpty() }
                 ?.let { e ->
@@ -222,7 +220,7 @@ internal object AnalysisInput {
                 fact(
                     id,
                     "本人及健康平台",
-                    "今日$name 已知部分 $recorded$typical${if(x.unquantified)"，还有未估算食物" else ""}。记录可能不完整。",
+                    "今日$name 已知部分 $recorded$typical${if(!x.unquantified)"" else if(id=="WATER")"，另有未记量的饮水" else "，还有未估算食物"}。记录可能不完整。",
                 )
             }
             fact(
@@ -234,6 +232,13 @@ internal object AnalysisInput {
                             ?: "今天暂无饮水记录，不能认定未喝水。")
                 else "不安排饮水提醒。",
             )
+            board.hydration?.let { h ->
+                fact(
+                    "RHYTHM",
+                    "饮水记录习惯，不能推断缺水量",
+                    h.reference + "。" + h.conditional.orEmpty() + "仅作为下次复查参考。",
+                )
+            }
             amount("WATER", "饮水", board.water, "毫升")
             amount("FOOD", "摄入", board.energy, "千卡")
             experience.forEachIndexed { n, text -> fact("FEEDBACK$n", "过去 7 天本人反馈", text) }
@@ -250,7 +255,7 @@ internal object AnalysisInput {
         val visibleChecks =
             board.body.checks.filter {
                 when (it.kind) {
-                    ActionKind.WATER -> settings.journal
+                    ActionKind.WATER -> settings.journal && settings.health
                     ActionKind.SCREEN,
                     ActionKind.QUIET -> settings.exposure
                     ActionKind.MOVEMENT -> settings.exposure && settings.health
@@ -293,6 +298,17 @@ internal object AnalysisInput {
                 visibleChecks.filter { it.at <= minute }.map { it.kind.name },
             )
         )
+        // These comparisons are derived from all three sensitive categories.
+        if (settings.health && settings.journal && settings.exposure) {
+            board.similar
+                ?.takeIf { it.days > 0 }
+                ?.let { similar ->
+                    fact("HISTORY", "同类日、相近时段和任务的本人记录", similar.summary + " 不能当成本次的疲劳概率。")
+                    similar.actions.forEachIndexed { n, a ->
+                        fact("EFFECT$n", "执行和效果分开统计", a.summary)
+                    }
+                }
+        }
         val personal = labels.keys.toSet()
         val schedule = JSONArray()
         val movable = linkedMapOf<String, String>()

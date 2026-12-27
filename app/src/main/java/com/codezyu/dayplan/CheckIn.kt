@@ -26,6 +26,9 @@ internal enum class Feeling(val label: String) {
     THIRST("口渴"),
     SLEEPY("困倦"),
     MOOD("情绪变化"),
+    ALERT("精神清醒"),
+    DISTRACTED("难以集中"),
+    SWEAT("明显出汗"),
     OTHER("身体不适"),
 }
 
@@ -88,14 +91,31 @@ internal data class CheckIn(
     val meal: String = "",
     val preferences: List<String> = emptyList(),
     val replacesMeal: Long? = null,
+    val drinkUnknown: Boolean = false,
+    val replacesDrink: Long? = null,
+    val fromReminder: Boolean = false,
+    val offlineMinutes: Int? = null,
+    val offlineEnd: Int? = null,
+    val drinkMinute: Int? = null,
 ) {
     val empty
         get() =
             foods.isEmpty() &&
                 energy == null &&
                 waterMl == null &&
+                !drinkUnknown &&
+                offlineMinutes == null &&
                 feelings.isEmpty() &&
                 preferences.isEmpty()
+
+    val offlineText
+        get() =
+            if (offlineEnd != null && offlineMinutes != null)
+                "${(offlineEnd-offlineMinutes).clock()}–${offlineEnd.clock()} 没用电脑"
+            else "过去 $offlineMinutes 分钟没用电脑"
+
+    val drinkTime
+        get() = drinkMinute?.let { it.clock() + " " }.orEmpty()
 
     val title
         get() =
@@ -103,7 +123,9 @@ internal data class CheckIn(
                     if (foods.isNotEmpty())
                         add((if (meal.isEmpty()) "" else "$meal · ") + foods.joinToString("、"))
                     else if (energy != null) add(meal.ifEmpty { "能量摄入" })
-                    waterMl?.let { add("饮水 $it 毫升") }
+                    waterMl?.let { add(drinkTime + "饮水 $it 毫升") }
+                    if (drinkUnknown) add(drinkTime + "已喝水 · 量未知")
+                    offlineMinutes?.let { add(offlineText) }
                     addAll(feelings.map { it.label })
                     addAll(preferences)
                 }
@@ -117,6 +139,12 @@ internal data class CheckIn(
                 put("preferences", JSONArray(preferences))
                 put("replaces", replacesMeal)
                 put("water", waterMl)
+                put("drinkUnknown", drinkUnknown)
+                put("replacesDrink", replacesDrink)
+                put("fromReminder", fromReminder)
+                put("offlineMinutes", offlineMinutes)
+                put("offlineEnd", offlineEnd)
+                put("drinkMinute", drinkMinute)
                 energy?.let {
                     put(
                         "energy",
@@ -170,14 +198,53 @@ internal data class CheckIn(
                 value.optString("meal"),
                 value.optJSONArray("preferences").strings(),
                 if (value.isNull("replaces")) null else value.getLong("replaces"),
+                value.optBoolean("drinkUnknown"),
+                if (value.isNull("replacesDrink")) null else value.getLong("replacesDrink"),
+                value.optBoolean("fromReminder"),
+                value.whole("offlineMinutes"),
+                value.whole("offlineEnd"),
+                value.whole("drinkMinute"),
             )
         }
     }
 }
 
 internal data class CheckInEvent(val id: Long, val ms: Long, val data: CheckIn) {
-    fun intake(): List<IntakeLog> = buildList {
-        data.waterMl?.let { add(IntakeLog(ms, IntakeKind.WATER, it, fromJournal = true)) }
+    fun intake(zone: ZoneId = ZoneId.systemDefault()): List<IntakeLog> = buildList {
+        val at =
+            data.drinkMinute?.let {
+                Instant.ofEpochMilli(ms)
+                    .atZone(zone)
+                    .toLocalDate()
+                    .atMinute(it)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            } ?: ms
+        if (data.replacesDrink == null) {
+            if (data.drinkUnknown)
+                add(
+                    IntakeLog(
+                        at,
+                        IntakeKind.WATER,
+                        0,
+                        fromJournal = true,
+                        unquantified = true,
+                        fromReminder = data.fromReminder,
+                    )
+                )
+            data.waterMl?.let {
+                add(
+                    IntakeLog(
+                        at,
+                        IntakeKind.WATER,
+                        it,
+                        fromJournal = true,
+                        fromReminder = data.fromReminder,
+                    )
+                )
+            }
+        }
         if (data.replacesMeal != null) return@buildList
         val meal = data.energy
         if (meal != null)
@@ -208,17 +275,20 @@ internal class Journal(events: List<CheckInEvent>, date: LocalDate, zone: ZoneId
         events.sortedWith(compareByDescending<CheckInEvent> { it.ms }.thenByDescending { it.id })
     private val revisions =
         ordered.filter { it.data.replacesMeal != null }.groupBy { it.data.replacesMeal }
+    private val drinks =
+        ordered.filter { it.data.replacesDrink != null }.groupBy { it.data.replacesDrink }
     private val current =
         ordered.map { event ->
             val meal = revisions[event.id]?.firstOrNull()?.data
-            if (meal == null) event
-            else
-                event.copy(
-                    data =
-                        event.data.copy(foods = meal.foods, energy = meal.energy, meal = meal.meal)
-                )
+            val amount = drinks[event.id]?.firstOrNull()?.data?.waterMl
+            var data = event.data
+            if (meal != null)
+                data = data.copy(foods = meal.foods, energy = meal.energy, meal = meal.meal)
+            if (amount != null) data = data.copy(waterMl = amount, drinkUnknown = false)
+            event.copy(data = data)
         }
     val today = current.filter { Instant.ofEpochMilli(it.ms).atZone(zone).toLocalDate() == date }
+    val lastUnknownDrink = today.firstOrNull { it.data.drinkUnknown }
     val meals =
         today.filter {
             it.data.replacesMeal == null && (it.data.foods.isNotEmpty() || it.data.energy != null)
@@ -227,10 +297,44 @@ internal class Journal(events: List<CheckInEvent>, date: LocalDate, zone: ZoneId
         today
             .asSequence()
             .flatMap { r -> r.data.feelings.map { ActiveFeeling(it, r.ms) } }
-            .distinctBy { it.change.key }
+            .distinctBy {
+                if (it.change.kind in setOf(Feeling.ALERT, Feeling.SLEEPY)) "清醒程度"
+                else it.change.key
+            }
             .toList()
     val active = recent.filterNot { it.change.resolved }
-    val intake = current.flatMap { it.intake() }
+    // Previous-day reports are history, never reissued as current symptoms.
+    val earlier =
+        ordered
+            .asSequence()
+            .filter { Instant.ofEpochMilli(it.ms).atZone(zone).toLocalDate() == date.minusDays(1) }
+            .flatMap { e -> e.data.feelings.map { ActiveFeeling(it, e.ms) } }
+            .distinctBy { it.change.key }
+            .filterNot { prior ->
+                prior.change.resolved ||
+                    recent.any { it.change.key == prior.change.key } ||
+                    prior.change.kind == Feeling.ALERT
+            }
+            .toList()
+
+    fun alertness() =
+        recent
+            .firstOrNull { it.change.kind in setOf(Feeling.ALERT, Feeling.TIRED, Feeling.SLEEPY) }
+            ?.takeUnless { it.change.resolved }
+
+    fun awayFromComputer(zone: ZoneId): JSONArray =
+        JSONArray(
+            today.mapNotNull { e ->
+                e.data.offlineMinutes?.let { mins ->
+                    val stop =
+                        e.data.offlineEnd?.times(60)
+                            ?: Instant.ofEpochMilli(e.ms).atZone(zone).toLocalTime().toSecondOfDay()
+                    JSONArray().put((stop - mins * 60).coerceAtLeast(0)).put(stop)
+                }
+            }
+        )
+
+    val intake = current.flatMap { it.intake(zone) }
     val urgent = active.any { it.change.kind == Feeling.BREATH || it.change.kind == Feeling.CHEST }
     val holdActivity =
         urgent ||

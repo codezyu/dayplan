@@ -12,6 +12,7 @@ mod pace;
 mod relocate;
 mod replan;
 mod routine;
+pub mod similar;
 mod slots;
 pub mod state;
 pub mod wellbeing;

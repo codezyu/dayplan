@@ -1,6 +1,7 @@
 package com.codezyu.dayplan
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.json.JSONArray
@@ -15,17 +16,11 @@ internal data class Amount(
     val estimates: IntRange? = null,
     val unquantified: Boolean = false,
 ) {
-    val value: Int?
-        get() = recorded ?: typical?.takeUnless { unquantified }
-
-    val estimated: Boolean
-        get() = recorded == null && typical != null && !unquantified && estimates == null
-
     val display: String?
         get() =
             estimates?.let {
                 if (it.first == it.last) "约 ${it.first}" else "${it.first}–${it.last}"
-            } ?: value?.let { (if (estimated) "约 " else "") + it }
+            } ?: recorded?.toString()
 }
 
 internal data class Advice(
@@ -62,6 +57,14 @@ internal data class DailyBoard(
     val knowledgeIds: List<String> = emptyList(),
     val lastDrinkMinute: Int? = null,
     val nextAction: TimedAction? = null,
+    val hydration: DrinkingPattern? = null,
+    val snapshot: JSONObject? = null,
+    val similar: SimilarMoments? = null,
+    val screen120: Int = 0,
+    val visualMinutes: Int = 0,
+    val awaySeconds: Int? = null,
+    val stepReference: String? = null,
+    val computerPeriods: List<Pair<Int, Int>> = emptyList(),
 ) {
     fun actions(block: Block) =
         advice.filter { it.id == block.id && it.at in block.start until block.end }
@@ -69,13 +72,26 @@ internal data class DailyBoard(
 
 private fun JSONObject.numberOrNull(key: String) = if (isNull(key)) null else getInt(key)
 
-internal class DailyIntake(logs: List<IntakeLog>, now: LocalDateTime, zone: ZoneId) {
+internal class DailyIntake(
+    logs: List<IntakeLog>,
+    now: LocalDateTime,
+    zone: ZoneId,
+    context: DayContext? = null,
+    past: Map<LocalDate, DayContext> = emptyMap(),
+) {
     private val date = now.toLocalDate()
     private val byDay =
         logs
             .filter { row ->
                 val time = Instant.ofEpochMilli(row.ms).atZone(zone).toLocalDateTime()
-                time <= now && time.toLocalTime() <= now.toLocalTime()
+                val then = past[time.toLocalDate()]
+                if (time.toLocalDate() == date) time <= now
+                else if (context != null && then != null) {
+                    time <= now &&
+                        then.working == context.working &&
+                        time.toLocalTime().minuteOfDay() - then.wake <=
+                            now.toLocalTime().minuteOfDay() - context.wake
+                } else time <= now && time.toLocalTime() <= now.toLocalTime()
             }
             .groupBy { Instant.ofEpochMilli(it.ms).atZone(zone).toLocalDate() }
     val today = byDay[date].orEmpty()
@@ -83,7 +99,7 @@ internal class DailyIntake(logs: List<IntakeLog>, now: LocalDateTime, zone: Zone
 
     fun series(kind: IntakeKind): JSONObject {
         val days = JSONArray()
-        for (n in 0L..7L) {
+        for (n in 0L..28L) {
             val entries = JSONArray()
             byDay[date.minusDays(n)]
                 .orEmpty()
@@ -106,7 +122,13 @@ internal class DailyIntake(logs: List<IntakeLog>, now: LocalDateTime, zone: Zone
                 }
             days.put(entries)
         }
-        val last = today.filter { it.kind == kind && it.amount > 0 }.maxOfOrNull { it.ms }
+        val last =
+            today
+                .filter {
+                    it.kind == kind &&
+                        (it.amount > 0 || kind == IntakeKind.WATER && it.unquantified)
+                }
+                .maxOfOrNull { it.ms }
         return JSONObject()
             .put("days", days)
             .put(
@@ -153,18 +175,46 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         music: MusicTime,
         checkIns: List<CheckInEvent> = emptyList(),
         knownDrinkMinute: Int? = null,
+        history: PersonalHistory = PersonalHistory(),
     ): DailyBoard {
         val date = now.toLocalDate()
         val day = d.record
         val today = d.insight.today
         val journal = Journal(checkIns, date, zone)
-        val intake = DailyIntake(local + platform.entries + journal.intake, now, zone)
+        val logs = local + platform.entries + journal.intake
+        val context = DayContext(d.profile.wake, day.plan.hasShift())
+        val intake = DailyIntake(logs, now, zone, context, history.calendar)
         val water = intake.series(IntakeKind.WATER)
         val lastDrink =
             listOfNotNull(water.numberOrNull("lastMinute"), knownDrinkMinute).maxOrNull()
         water.put("lastMinute", lastDrink)
         val food = intake.series(IntakeKind.FOOD)
         val offset = now.toLocalTime().minuteOfDay()
+        val gaps = waterIntervals(logs, date, zone, lastDrink, context, history.calendar, d.profile)
+        val unknownDrinks = intake.today.count { it.kind == IntakeKind.WATER && it.unquantified }
+        val currentMs = now.atZone(zone).toInstant().toEpochMilli()
+        fun newSinceDrink(ms: Long): Boolean {
+            val time = Instant.ofEpochMilli(ms).atZone(zone)
+            return time.toLocalDate() == date &&
+                ms <= currentMs &&
+                (lastDrink == null || time.toLocalTime().minuteOfDay() > lastDrink)
+        }
+        fun reported(kind: Feeling) =
+            journal.active.any {
+                it.change.kind == kind &&
+                    it.change.degree != Degree.EASING &&
+                    newSinceDrink(it.ms) &&
+                    currentMs - it.ms < 30 * 60_000L
+            }
+        val postWorkout =
+            platform.workouts.orEmpty().any {
+                newSinceDrink(it.end) && currentMs - it.end < 15 * 60_000L
+            }
+        water
+            .put("intervals", JSONArray(gaps))
+            .put("unknownAmount", unknownDrinks > 0)
+            .put("thirst", reported(Feeling.THIRST))
+            .put("afterExercise", postWorkout || reported(Feeling.SWEAT))
         val done =
             if (d.previous == null) d.responses.filterValues { it == Response.DONE }.keys
             else emptySet()
@@ -175,11 +225,32 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         val request =
             JSONObject().apply {
                 put("op", "wellbeing")
+                put("awayFromComputer", journal.awayFromComputer(zone))
                 put("holdActivity", journal.holdActivity)
                 put("nowSeconds", now.toLocalTime().toSecondOfDay())
                 put("plan", day.plan.json())
                 d.previous?.let { put("previous", it.json()) }
-                put("physiology", d.observations(now, zone, platform, music))
+                val subjective =
+                    journal.recent
+                        .firstOrNull {
+                            it.change.kind in
+                                setOf(
+                                    Feeling.ALERT,
+                                    Feeling.SLEEPY,
+                                    Feeling.TIRED,
+                                    Feeling.DISTRACTED,
+                                )
+                        }
+                        ?.takeIf {
+                            !it.change.resolved &&
+                                it.change.degree != Degree.EASING &&
+                                currentMs - it.ms in 0L until 60 * 60_000L
+                        }
+                put(
+                    "physiology",
+                    d.observations(now, zone, platform, music)
+                        .put("report", subjective?.change?.kind?.name),
+                )
                 put("status", d.insight.status.name)
                 put("profile", d.profile.forScheduler())
                 put("noExercise", day.changes.noExercise)
@@ -205,12 +276,13 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
             val item = result.getJSONObject(key)
             val source =
                 when {
-                    item.optBoolean("unquantified") -> "含未估算食物"
+                    item.optBoolean("unquantified") ->
+                        if (kind == IntakeKind.WATER) "另有 $unknownDrinks 次量未知" else "含未估算食物"
                     !item.isNull("estimateHigh") -> "含餐食估算"
                     synced && local -> "两处记录已合并"
                     synced -> "健康平台"
                     local -> "本机记录"
-                    !item.isNull("typical") -> "按近期同期估计"
+                    !item.isNull("typical") -> "今日暂无记录"
                     else -> "暂无记录"
                 }
             return Amount(
@@ -224,6 +296,36 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
             )
         }
         val actions = result.getJSONArray("advice")
+        val body = BodyAssessment.from(result.getJSONObject("body"))
+        val phone = use.numberOrNull("phoneMinutes")
+        val knownScreen = phone != null || use.getInt("computerMinutes") > 0
+        val rest =
+            day.plan.blocks
+                .filter {
+                    it.kind in listOf(Kind.PAUSE, Kind.NAP, Kind.QUIET) &&
+                        it.id in done &&
+                        it.end <= offset
+                }
+                .maxOfOrNull { it.end }
+        val current =
+            JSONObject().apply {
+                put("daysAgo", 0)
+                put("minute", offset)
+                put("wake", context.wake)
+                put("working", context.working)
+                put("task", day.plan.current(offset)?.kind?.name ?: "UNKNOWN")
+                put("sleepDelta", d.insight.delta)
+                put("steps", result.numberOrNull("steps"))
+                put("stepSource", if (today?.steps != null) "Band" else "Platform")
+                if (knownScreen) {
+                    put("screen120", use.getInt("lastTwoHours"))
+                    put("continuous", use.getInt("recentMinutes"))
+                }
+                if (rest != null) put("sinceRest", offset - rest)
+                if (body.recentMotion) put("active", true)
+                else if (platform.recentSteps == 0 && platform.workouts != null)
+                    put("active", false)
+            }
         return DailyBoard(
             day.plan,
             amount("water", IntakeKind.WATER),
@@ -254,10 +356,25 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
             screen,
             music,
             platform,
-            BodyAssessment.from(result.getJSONObject("body")),
+            body,
             journal,
             knowledgeIds = result.optJSONArray("knowledgeIds").strings(),
             lastDrinkMinute = lastDrink,
+            hydration =
+                result.optJSONObject("hydration")?.let { DrinkingPattern.parse(it, unknownDrinks) },
+            snapshot = current,
+            stepReference = history.stepReference(current),
+            similar = history.similar(current, date, zone, checkIns, run),
+            screen120 = use.getInt("lastTwoHours"),
+            visualMinutes = use.getInt("visualMinutes"),
+            computerPeriods =
+                use.getJSONArray("computerPeriods").let { rows ->
+                    List(rows.length()) { i ->
+                        val span = rows.getJSONArray(i)
+                        span.getInt(0) to span.getInt(1)
+                    }
+                },
+            awaySeconds = use.numberOrNull("awaySeconds"),
         )
     }
 }

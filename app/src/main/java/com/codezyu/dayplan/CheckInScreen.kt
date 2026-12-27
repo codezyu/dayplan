@@ -24,9 +24,17 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
     val settings = vm.ai.settings
     val local =
         remember(text, journal.revision) {
-            CheckInParser.parse(text, journal.active.map { it.change.kind }.toSet())
+            CheckInParser.parse(
+                text,
+                journal.active.map { it.change.kind }.toSet(),
+                journal.lastUnknownDrink?.id,
+            )
         }
     val draft = revised ?: local
+    val future =
+        listOfNotNull(draft.drinkMinute, draft.offlineEnd).any {
+            it > vm.now.toLocalTime().minuteOfDay()
+        }
     val emergency =
         draft.feelings.any {
             !it.resolved && (it.kind == Feeling.CHEST || it.kind == Feeling.BREATH)
@@ -55,7 +63,7 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
         footer = {
             WideButton(
                 if (edit != null) "确认调整" else "确认记录",
-                (!draft.empty || edit != null) && !running && !vm.busy,
+                (!draft.empty || edit != null) && !future && !running && !vm.busy,
             ) {
                 kb?.hide()
                 if (edit != null)
@@ -87,6 +95,7 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
             maxLines = 6,
             shape = RoundedCornerShape(18.dp),
         )
+        if (future) Label("只能更正今天已经发生的时段。", color = palette.error)
         if (emergency) UrgentHint()
         if (edit != null) {
             Tile { Item("调整日程", edit.summary, DayIcons.EditCalendar) }
@@ -180,6 +189,8 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
                         "有点饿，能等到晚饭，眼睛也有点酸",
                         "刚喝了 300 毫升水",
                         "我感觉有点恶心",
+                        "刚喝过水",
+                        "今天很清醒，刚才 45 分钟是线下会议",
                         "今晚加班到九点半",
                     )
                     .forEach { example -> Item(example, onClick = { text = example }) }
@@ -248,13 +259,51 @@ private fun DraftSummary(
                     )
                 }
         }
-        value.waterMl?.let {
-            Item("饮水 $it 毫升") {
-                TextButton(enabled = !locked, onClick = { change(value.copy(waterMl = null)) }) {
+        if (value.drinkUnknown)
+            Item(value.drinkTime + "已喝水", "只更新时间，不增加毫升数") {
+                TextButton(
+                    enabled = !locked,
+                    onClick = { change(value.copy(drinkUnknown = false, drinkMinute = null)) },
+                ) {
+                    Text("移除")
+                }
+            }
+        value.offlineMinutes?.let {
+            Item(value.offlineText, "只修正用屏估计，保留工时") {
+                TextButton(
+                    enabled = !locked,
+                    onClick = { change(value.copy(offlineMinutes = null, offlineEnd = null)) },
+                ) {
                     Text("移除")
                 }
             }
         }
+        value.waterMl?.let {
+            Item(value.drinkTime + "饮水 $it 毫升") {
+                TextButton(
+                    enabled = !locked,
+                    onClick = {
+                        change(value.copy(waterMl = null, replacesDrink = null, drinkMinute = null))
+                    },
+                ) {
+                    Text("移除")
+                }
+            }
+        }
+        if (value.waterMl != null && journal.lastUnknownDrink != null)
+            RowSwitch(
+                "补上一次饮水量",
+                value.replacesDrink != null,
+                "保留 ${journal.lastUnknownDrink.data.drinkMinute?.clock()?:journal.lastUnknownDrink.ms.localClock()} 的饮水时间，不另算一次。",
+            ) {
+                if (!locked)
+                    change(
+                        value.copy(
+                            replacesDrink = if (it) journal.lastUnknownDrink.id else null,
+                            drinkMinute = null,
+                        )
+                    )
+            }
         value.feelings.forEach { f ->
             Item(f.label, "本人感受") {
                 TextButton(
@@ -298,7 +347,7 @@ internal fun JournalRows(vm: Assistant, journal: Journal) {
                             )
                         },
                     ) {
-                        Text("已缓解")
+                        Text(if (f.kind == Feeling.ALERT) "结束记录" else "已缓解")
                     }
                 }
             }
@@ -316,7 +365,11 @@ internal fun JournalRows(vm: Assistant, journal: Journal) {
                         item.energy?.basis?.takeIf { it.isNotBlank() },
                     )
                     .joinToString(" · ")
-            Item((if (item.replacesMeal != null) "更正餐食 · " else "") + item.title, meta) {
+            Item(
+                (if (item.replacesDrink != null) "补充水量 · "
+                else if (item.replacesMeal != null) "更正餐食 · " else "") + item.title,
+                meta,
+            ) {
                 TextButton(enabled = !vm.busy, onClick = { vm.undoReport(e.id) }) { Text("撤销") }
             }
         }

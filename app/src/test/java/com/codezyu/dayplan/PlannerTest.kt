@@ -158,7 +158,7 @@ class PlannerTest {
             assertTrue(today.isNull("sleepMinutes"))
             assertEquals(0, today.getInt("steps"))
             assertEquals(63, today.getInt("restingHr"))
-            assertEquals(3, request.getJSONArray("history").length())
+            assertEquals(4, request.getJSONArray("history").length())
             assertEquals(
                 420,
                 request.getJSONArray("history").getJSONObject(0).getInt("sleepMinutes"),

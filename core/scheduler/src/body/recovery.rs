@@ -1,16 +1,16 @@
 //! Sleep, hydration and food. Intake data describe a log, not a diagnosed deficit.
 use super::{domain, Domain, Priority::*};
 use super::{Amount, Input, Regulation};
-fn reference(value: &Amount, unit: &str) -> String {
+fn reference(value: &Amount, unit: &str, unknown: &str) -> String {
     let mut logged = match (value.estimate_low, value.estimate_high, value.recorded) {
         (Some(l), Some(h), _) if l == h => format!("含餐食估算，今天约 {l} {unit}"),
         (Some(l), Some(h), _) => format!("含餐食估算，今天约 {l}–{h} {unit}"),
         (_, _, Some(n)) => format!("今天已记 {n} {unit}"),
-        _ if value.unquantified => "已记录食物，份量或热量待补充".into(),
+        _ if value.unquantified => format!("已记录{unknown}"),
         _ => "今天还没有可核对的记录".into(),
     };
     if value.unquantified && (value.recorded.is_some() || value.estimate_high.is_some()) {
-        logged.push_str("，另有未估算食物")
+        logged.push_str(&format!("，另有{unknown}"))
     }
     match value.typical {
         Some(m) => format!(
@@ -26,10 +26,11 @@ pub(super) fn evaluate(
     food: &Amount,
     sleep_short: bool,
     policy: &mut Regulation,
+    hydration: &crate::wellbeing::Hydration,
 ) -> [Domain; 3] {
     let bio = &input.physiology;
     let minute = input.now_seconds / 60;
-    let water_due = super::reminders::drink(input, water).is_some_and(|c| minute >= c.at);
+    let water_due = hydration.next.is_some_and(|at| minute >= at);
     let mut sleep = match (bio.sleep_minutes, bio.sleep_delta) {
         (Some(n), Some(0)) => format!("主睡眠 {} 小时 {} 分钟，与近期中位数相同。", n / 60, n % 60),
         (Some(n), Some(delta)) => format!(
@@ -73,19 +74,23 @@ pub(super) fn evaluate(
         "水分补给",
         if water_due {
             Next
-        } else if water.recorded.is_some() {
+        } else if water.recorded.is_some() || water.unquantified {
             Recorded
         } else {
             Unknown
         },
         if water_due {
             "可以留意饮水"
-        } else if water.recorded.is_some() {
+        } else if water.recorded.is_some() || water.unquantified {
             "已有饮水记录"
         } else {
             "水量未知"
         },
-        reference(water, "毫升"),
+        format!(
+            "{}{}",
+            reference(water, "毫升", "量未知的饮水"),
+            hydration.reason
+        ),
         if water_due {
             "若还没喝水，方便时喝几口。"
         } else {
@@ -114,7 +119,7 @@ pub(super) fn evaluate(
         } else {
             "摄入未知"
         },
-        reference(food, "千卡"),
+        reference(food, "千卡", "未估算食物"),
         "保留正常餐点。摄入记录可能不全，不能按运动消耗推算应补吃的量。",
         "N01",
     );

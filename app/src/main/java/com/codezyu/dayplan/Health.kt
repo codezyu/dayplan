@@ -4,6 +4,8 @@ import java.time.LocalDate
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val BAND_HISTORY_DAYS = 28L
+
 /** One authorized summary row. Unavailable measurements stay null. */
 data class BandDay(
     val date: LocalDate,
@@ -50,6 +52,60 @@ enum class Signal(val text: String) {
     ENERGY_KCAL("活动消耗较多"),
 }
 
+/** A same-source Band observation and its own prior-day reference. */
+data class PersonalMetric(
+    val key: String,
+    val label: String,
+    val unit: String,
+    val value: Int,
+    val median: Int?,
+    val mad: Int?,
+    val samples: Int,
+    val windowDays: Int,
+    val delta: Int?,
+    val trend: String,
+)
+
+private fun JSONObject.optionalInt(name: String): Int? = if (isNull(name)) null else getInt(name)
+
+private fun JSONObject.personalMetric(): PersonalMetric {
+    val key = getString("key")
+    val (label, unit) =
+        when (key) {
+            "SLEEP" -> "主睡眠" to "分钟"
+            "AWAKE" -> "主睡眠中清醒" to "分钟"
+            "RESTHR" -> "静息心率" to "次/分"
+            "NIGHTHR" -> "睡眠平均心率" to "次/分"
+            "HRV" -> "手环 HRV" to "毫秒"
+            "STRESS" -> "设备压力均值" to "分"
+            else -> error("未知的个人参照项 $key")
+        }
+    val trend =
+        optionalInt("trendDelta")
+            ?.let {
+                val change =
+                    when {
+                        it > 0 -> "高 $it $unit"
+                        it < 0 -> "低 ${-it} $unit"
+                        else -> "相同"
+                    }
+                "前 7 天与再前 21 天相比，中位数$change"
+            }
+            .orEmpty()
+    return PersonalMetric(
+        key,
+        label,
+        unit,
+        getInt("value"),
+        optionalInt("median"),
+        optionalInt("mad"),
+        getInt("samples"),
+        getInt("windowDays"),
+        optionalInt("delta"),
+        trend,
+    )
+}
+
 data class Insight(
     val today: BandDay? = null,
     val baselineMinutes: Int? = null,
@@ -60,6 +116,8 @@ data class Insight(
     val signals: List<Signal> = emptyList(),
     val delta: Int? = null,
     val regulation: BodyPolicy? = null,
+    val sleepWindowDays: Int = 7,
+    val metrics: List<PersonalMetric> = emptyList(),
 ) {
     val description: String
         get() =
@@ -70,10 +128,10 @@ data class Insight(
                             "主睡眠比近期中位数少 ${(-delta).duration()}"
                         else signal.text
                     }
-                status == Status.USUAL -> "与过去 7 天相比，暂未发现需要放缓的变化"
+                status == Status.USUAL -> "与个人近期记录相比，暂未发现需要放缓的变化"
                 today == null -> "按固定作息安排，无需填报"
                 today.sleepMinutes == null && today.sleepStart != null -> "只有睡眠区间，暂时缺少可比较的记录"
-                else -> "正在积累记录，每项至少需 3 天历史数据"
+                else -> "正在积累记录。近 7 天至少 3 天可初步比较，近 28 天满 7 天建立个人参照"
             }
 }
 
@@ -96,7 +154,9 @@ class DailyEstimator(private val run: (String) -> String = NativePlan::generate)
         val days = readings.days.associateBy { it.date }
         val today = days[date] ?: return Insight(laterBreaks = later, completedBreaks = done)
         val prior = JSONArray()
-        for (n in 1L..7L) days[date.minusDays(n)]?.let { prior.put(it.localMetrics()) }
+        for (n in 1L..BAND_HISTORY_DAYS) {
+            days[date.minusDays(n)]?.let { prior.put(it.localMetrics().put("daysAgo", n)) }
+        }
         val request =
             JSONObject()
                 .put("op", "estimate")
@@ -104,16 +164,20 @@ class DailyEstimator(private val run: (String) -> String = NativePlan::generate)
                 .put("history", prior)
         val answer = JSONObject(run(request.toString()))
         val flags = answer.getJSONArray("signals")
+        val measurements = answer.optJSONArray("metrics")
         return Insight(
             today = today,
-            baselineMinutes =
-                if (answer.isNull("sleepMedian")) null else answer.getInt("sleepMedian"),
+            baselineMinutes = answer.optionalInt("sleepMedian"),
             baselineCount = answer.getInt("sleepCount"),
             laterBreaks = later,
             completedBreaks = done,
             status = Status.valueOf(answer.getString("status")),
             signals = List(flags.length()) { Signal.valueOf(flags.getString(it)) },
-            delta = if (answer.isNull("sleepDelta")) null else answer.getInt("sleepDelta"),
+            delta = answer.optionalInt("sleepDelta"),
+            sleepWindowDays = answer.optInt("sleepWindowDays", 7),
+            metrics =
+                if (measurements == null) emptyList()
+                else List(measurements.length()) { measurements.getJSONObject(it).personalMetric() },
         )
     }
 }

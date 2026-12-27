@@ -13,24 +13,26 @@ internal data class ActionCheck(
 )
 
 internal data class TimedAction(val at: Int, val kinds: Set<ActionKind>, val reason: String) {
+    private val group
+        get() =
+            when {
+                ActionKind.SCREEN in kinds && ActionKind.QUIET in kinds ->
+                    setOf(ActionKind.SCREEN, ActionKind.QUIET)
+                ActionKind.SCREEN in kinds && ActionKind.MOVEMENT in kinds ->
+                    setOf(ActionKind.SCREEN, ActionKind.MOVEMENT)
+                else -> setOf(kinds.first())
+            }
+
     val title: String
         get() =
             when {
-                kinds.containsAll(listOf(ActionKind.SCREEN, ActionKind.QUIET)) -> "离开屏幕，安静休息一会儿"
-                kinds.containsAll(listOf(ActionKind.SCREEN, ActionKind.MOVEMENT)) -> "离开屏幕，起身活动一下"
-                else -> kinds.first().title
+                group.size == 1 -> group.first().title
+                ActionKind.QUIET in group -> "离开屏幕，安静休息一会儿"
+                else -> "离开屏幕，起身活动一下"
             }
 
     val description: String
-        get() =
-            kinds
-                .filterNot {
-                    title.contains(it.title) ||
-                        it == ActionKind.SCREEN && "屏幕" in title ||
-                        it == ActionKind.MOVEMENT && "起身" in title ||
-                        it == ActionKind.QUIET && "安静" in title
-                }
-                .joinToString("，") { it.title }
+        get() = (kinds - group).joinToString("，") { it.title }
 
     val text: String
         get() = listOf(title, description).filter { it.isNotBlank() }.joinToString("，")
@@ -279,7 +281,10 @@ internal class ActionOutput(private val app: DayApp) {
         val next = if (due != null) pending() else current
         state.next = next?.at
         db.saveNotificationState(state)
-        if (message != null) app.alarms.post(day, message)
+        if (message != null) {
+            app.alarms.post(day, message)
+            if (due != null && !urgent) state.lastId?.let { db.offered(day, it, due.kinds.first()) }
+        }
         return next
     }
 }

@@ -1,6 +1,7 @@
 //! Daily state for the UI. Health observations, planned work and confirmed actions
 //! retain their distinct meanings. No calorie deficit or medical score is inferred.
 pub(crate) mod exposure;
+mod hydration;
 pub(crate) mod intake;
 mod suggestions;
 use crate::{
@@ -9,6 +10,7 @@ use crate::{
     Knowledge,
 };
 use exposure::{Exposure, Span};
+pub use hydration::Hydration;
 use intake::{Amount, Intake};
 use serde::{Deserialize, Serialize};
 use suggestions::Advice;
@@ -24,6 +26,8 @@ pub struct Input {
     pub plan: Plan,
     pub previous: Option<Plan>,
     pub phone: Option<Vec<Span>>,
+    #[serde(default)]
+    pub away_from_computer: Vec<(i32, i32)>,
     pub music_seconds: Option<i32>,
     pub playing_seconds: Option<i32>,
     pub status: Status,
@@ -48,6 +52,7 @@ pub struct Board {
     pub body: crate::body::Assessment,
     pub exposure: Exposure,
     pub water: Amount,
+    pub hydration: Hydration,
     pub energy: Amount,
     pub meals_due: usize,
     pub meals_done: usize,
@@ -62,7 +67,8 @@ impl Input {
         let exposure = exposure::estimate(self);
         let water = self.water.compare();
         let energy = self.energy.compare();
-        let mut body = crate::body::assess(self, &exposure, &water, &energy);
+        let hydration = Hydration::estimate(self, &water);
+        let mut body = crate::body::assess(self, &exposure, &water, &energy, &hydration);
         let mut eligible = knowledge.eligible(&self.profile);
         if self.no_exercise || self.hold_activity {
             eligible.retain(|id| !id.starts_with('M'));
@@ -78,7 +84,7 @@ impl Input {
             .iter()
             .filter(|b| suggestions::is_meal(b.kind) && b.start <= at)
             .collect();
-        let advice = suggestions::assign(self, &exposure, &water, &energy, &eligible, &body);
+        let advice = suggestions::assign(self, &exposure, &hydration, &energy, &eligible, &body);
         let mut knowledge_ids: Vec<String> = eligible.into_iter().collect();
         knowledge_ids.sort();
         Board {
@@ -86,6 +92,7 @@ impl Input {
             body,
             exposure,
             water,
+            hydration,
             energy,
             meals_due: meals.len(),
             meals_done: meals.iter().filter(|m| self.done.contains(&m.id)).count(),

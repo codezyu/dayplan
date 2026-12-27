@@ -129,13 +129,14 @@ class AssistantScreenTest {
                 visible(By.text("恶心已缓解"))
                 val rows = app.store.checkIns(0, Long.MAX_VALUE)
                 assertEquals(2, rows.size)
-                assertEquals(398, rows.last().data.energy!!.low)
+                assertEquals(350, rows.last().data.energy!!.low)
                 val undo = device.findObjects(By.text("撤销").pkg(app.packageName))
                 assertEquals(2, undo.size)
                 undo.minBy { it.visibleBounds.top }.click()
                 visible(By.text("已缓解"))
                 val original = app.store.checkIns(0, Long.MAX_VALUE).single()
-                assertEquals(398, original.data.energy!!.low)
+                assertEquals(350, original.data.energy!!.low)
+                assertEquals(440, original.data.energy!!.high)
                 assertEquals(Feeling.NAUSEA, original.data.feelings.single().kind)
             }
         } finally {

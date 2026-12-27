@@ -1,5 +1,6 @@
 //! A future checkpoint is a request to reassess, never a claim that the need will persist.
-use super::{Amount, Exposure, Input, Regulation, QUIET_AFTER, SCREEN_RELIEF};
+use super::{Exposure, Input, Regulation, QUIET_AFTER, SCREEN_RELIEF};
+use crate::wellbeing::Hydration;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -10,34 +11,23 @@ pub struct Check {
     reason: &'static str,
 }
 
-pub(super) fn drink(input: &Input, water: &Amount) -> Option<Check> {
-    let p = &input.profile;
-    if !p.water || p.age == "UNKNOWN" || input.hold_activity {
-        return None;
-    }
-    let (repeat, reason) = if water.below_usual {
-        (90, "饮水记录少于平常同一时段，届时再看有无新记录。")
-    } else {
-        (120, "从起床或最近饮水开始计时，已喝过就不再催。")
-    };
-    let last = input.water.last_minute.unwrap_or(p.wake).max(p.wake);
-    Some(Check {
-        kind: "WATER",
-        at: last + repeat,
-        repeat,
-        reason,
-    })
-}
-
 pub(super) fn next(
     input: &Input,
     x: &Exposure,
-    water: &Amount,
+    hydration: &Hydration,
     need: &Regulation,
     recent_motion: bool,
 ) -> Vec<Check> {
     let now = input.now_seconds / 60;
-    let mut checks: Vec<Check> = drink(input, water).into_iter().collect();
+    let mut checks = Vec::new();
+    if let Some(at) = hydration.next {
+        checks.push(Check {
+            kind: "WATER",
+            at,
+            repeat: hydration.interval,
+            reason: hydration.reason,
+        });
+    }
     // A just-started work block has no elapsed exposure yet. Plan a check without
     // treating its future minutes as measurements.
     let starting_work = input.plan.items.iter().any(|b| b.work && b.start == now);

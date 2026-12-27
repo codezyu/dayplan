@@ -73,9 +73,13 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
     internal fun removeCheckIn(id: Long) {
         // A meal correction is kept in its own event. Removing the meal must not
         // leave an unattached duplicate, or erase another event's water/feelings.
-        for (event in checkIns(0, Long.MAX_VALUE).filter { it.data.replacesMeal == id }) {
-            val other =
-                event.data.copy(foods = emptyList(), energy = null, meal = "", replacesMeal = null)
+        for (event in checkIns(0, Long.MAX_VALUE)) {
+            var other = event.data
+            if (other.replacesMeal == id)
+                other =
+                    other.copy(foods = emptyList(), energy = null, meal = "", replacesMeal = null)
+            if (other.replacesDrink == id) other = other.copy(waterMl = null, replacesDrink = null)
+            if (other == event.data) continue
             if (other.empty)
                 writableDatabase.delete("check_ins", "id=?", arrayOf(event.id.toString()))
             else
@@ -180,6 +184,79 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         )
     }
 
+    // Only keep the previous days' compact context in memory. Today's observations
+    // never enter their own baseline. Old unstructured snapshots stay readable.
+    private var priorCache: Pair<LocalDate, PersonalHistory>? = null
+
+    @Synchronized
+    internal fun priorHistory(date: LocalDate): PersonalHistory {
+        priorCache
+            ?.takeIf { it.first == date }
+            ?.let {
+                return it.second
+            }
+        val bounds = arrayOf(date.minusDays(28).toString(), date.toString())
+        val days = mutableMapOf<LocalDate, DayContext>()
+        val moments = mutableListOf<PriorMoment>()
+        val actions = mutableMapOf<LocalDate, MutableList<PastAction>>()
+        readableDatabase
+            .rawQuery(
+                "SELECT day,state FROM body_history WHERE day>=? AND day<? ORDER BY day,minute",
+                bounds,
+            )
+            .use { rows ->
+                while (rows.moveToNext()) {
+                    val content = rows.getString(1)
+                    if (!content.contains("\"context\"")) continue
+                    val context = JSONObject(content).optJSONObject("context") ?: continue
+                    val day = LocalDate.parse(rows.getString(0))
+                    days[day] = DayContext(context.getInt("wake"), context.getBoolean("working"))
+                    moments.add(PriorMoment(day, context))
+                }
+            }
+        readableDatabase
+            .rawQuery(
+                "SELECT day,minute,result,effect FROM ai_reviews WHERE day>=? AND day<? ORDER BY id DESC",
+                bounds,
+            )
+            .use { rows ->
+                while (rows.moveToNext()) {
+                    val day = LocalDate.parse(rows.getString(0))
+                    val kind = ActionKind.valueOf(JSONObject(rows.getString(2)).getString("kind"))
+                    actions
+                        .getOrPut(day) { mutableListOf() }
+                        .add(
+                            PastAction(
+                                rows.getInt(1),
+                                kind,
+                                null,
+                                rows.getString(3)?.let(ActionEffect::valueOf),
+                            )
+                        )
+                }
+            }
+        for (day in days.keys) {
+            val reactions = responses(day)
+            val offers = get("notices/$day")?.let { JSONObject(it) } ?: continue
+            val list = actions.getOrPut(day) { mutableListOf() }
+            for (id in offers.keys().asSequence()) {
+                val kind = ActionKind.valueOf(offers.getString(id))
+                val minute = id.split('-')[1].toInt()
+                val answer = reactions[id]
+                val at = list.indexOfFirst { it.kind == kind && it.minute == minute }
+                if (at < 0) list.add(PastAction(minute, kind, answer))
+                else list[at] = list[at].copy(response = answer)
+            }
+        }
+        return PersonalHistory(days, moments, actions).also { priorCache = date to it }
+    }
+
+    internal fun offered(date: LocalDate, id: String, kind: ActionKind) {
+        val key = "notices/$date"
+        val value = get(key)?.let { JSONObject(it) } ?: JSONObject()
+        put(key, value.put(id, kind.name).toString())
+    }
+
     internal fun recentBody(date: LocalDate): List<BodyPoint> =
         readableDatabase
             .rawQuery(
@@ -199,6 +276,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
             }
 
     internal fun recordBody(point: BodyPoint) {
+        if (priorCache?.first?.let { point.date < it } == true) priorCache = null
         writableDatabase.execSQL(
             "INSERT OR REPLACE INTO body_history(day,minute,state) VALUES (?,?,?)",
             arrayOf<Any>(point.date.toString(), point.minute, point.state),
@@ -403,6 +481,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
             }
 
     fun clear() {
+        priorCache = null
         writableDatabase.apply {
             beginTransaction()
             try {

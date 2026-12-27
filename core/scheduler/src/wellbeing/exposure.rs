@@ -50,9 +50,33 @@ fn computer(plan: &Plan, offset: i32) -> impl Iterator<Item = Span> + '_ {
         .map(move |b| ((b.start + offset) * 60, (b.end + offset) * 60))
 }
 
+// An offline meeting still occupies work time. Only subtract from the computer proxy.
+fn exclude(spans: Vec<Span>, away: &[Span]) -> Vec<Span> {
+    let mut kept = Vec::new();
+    for (mut start, end) in spans {
+        for &(left, right) in away {
+            if left >= end {
+                break;
+            }
+            if right <= start {
+                continue;
+            }
+            if left > start {
+                kept.push((start, left))
+            }
+            start = start.max(right);
+        }
+        if start < end {
+            kept.push((start, end))
+        }
+    }
+    kept
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Exposure {
+    pub computer_periods: Vec<Span>,
     pub computer_minutes: i32,
     pub phone_minutes: Option<i32>,
     pub screen_minutes: i32,
@@ -69,6 +93,7 @@ pub(super) fn estimate(input: &super::Input) -> Exposure {
         computer(&input.plan, 0).chain(input.previous.iter().flat_map(|p| computer(p, -DAY))),
         now,
     );
+    let pc = exclude(pc, &union(input.away_from_computer.iter().copied(), now));
     let phone = input.phone.as_ref().map(|v| union(v.iter().copied(), now));
     let screens = union(
         pc.iter().copied().chain(phone.iter().flatten().copied()),
@@ -76,6 +101,7 @@ pub(super) fn estimate(input: &super::Input) -> Exposure {
     );
     Exposure {
         computer_minutes: minutes(&pc),
+        computer_periods: pc,
         phone_minutes: phone.as_ref().map(|v| minutes(v)),
         screen_minutes: minutes(&screens),
         recent_minutes: recent(&screens, now, REST_SECONDS),

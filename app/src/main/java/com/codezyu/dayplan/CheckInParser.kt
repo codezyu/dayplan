@@ -10,7 +10,11 @@ internal object CheckInParser {
                 Feeling.STOMACH to "胃不舒服|胃不适|胃难受|胃痛|胃疼|胃胀|肚子疼|肚子痛|肚子不舒服|腹痛|腹胀|拉肚子|腹泻",
                 Feeling.DIZZY to "头晕|头昏|眩晕|晕乎乎|晕眩|头有点晕",
                 Feeling.HEAD to "头痛|头疼|偏头痛|头有点疼",
-                Feeling.TIRED to "乏力|疲惫|疲劳|没精神|没力气|犯困|想睡觉|有点累|很累|好累|困了|累了|累得慌",
+                Feeling.SLEEPY to "犯困|想睡觉|困了|有点困|好困|很困|困倦",
+                Feeling.ALERT to "挺清醒|很清醒|状态清醒|精神很好|精力充沛|我不困|现在不困",
+                Feeling.DISTRACTED to "难以集中|很难集中|集中不了|没法集中|无法集中|分心|注意力不集中",
+                Feeling.SWEAT to "出了很多汗|出了一身汗|出汗很多|大汗淋漓|满头大汗",
+                Feeling.TIRED to "乏力|疲惫|疲劳|没精神|没力气|有点累|很累|好累|累了|累得慌",
                 Feeling.TENSE to "压力大|压力很大|心烦|焦虑|紧张|烦躁",
                 Feeling.EYES to
                     "(?:眼睛?|双眼)(?:也|还是|现在)?(?:有点|有些|很|好|特别)?(?:干涩|酸涩|酸痛|干|疼|痛|酸|累|涩|胀|不舒服|疲劳)",
@@ -20,7 +24,7 @@ internal object CheckInParser {
                 Feeling.CHEST to "胸痛|胸口疼|胸口痛|胸闷|胸口发紧",
                 Feeling.BREATH to "喘不过气|呼吸困难|呼吸急促|气短",
                 Feeling.HUNGER to "饥饿|饿",
-                Feeling.THIRST to "口渴|很渴|渴了",
+                Feeling.THIRST to "口渴|有点渴|很渴|渴了|渴",
                 Feeling.FULL to "吃撑|好撑|还撑|还饱|很饱|吃饱了",
                 Feeling.OTHER to "身体不适|不舒服|不太舒服|不舒适|不太对劲|难受|不适|发冷|发热",
             )
@@ -77,8 +81,51 @@ internal object CheckInParser {
             else -> ""
         }
 
-    fun parse(text: String, active: Set<Feeling> = emptySet()): CheckIn {
+    private val unknownDrink =
+        Regex(
+            """(?:刚|已经|我|才|又|现在|刚刚|刚才)*(?:喝过(?:了)?(?:水)?|喝水了|喝(?:了|完了)(?:一杯|半杯|一些|一口|口|一瓶|点|几口)?(?:白开水|温水|水))$"""
+        )
+    private val previousCup =
+        Regex(
+            """(?:刚才|刚刚|之前|上次)?(?:那|这)(?:一)?(?:杯|瓶|次)(?:喝的)?(?:水)?(?:其实|大约|有|是|喝了|约|为)*(\d+)(?:毫升|ml)""",
+            RegexOption.IGNORE_CASE,
+        )
+    private val clock = Regex("""(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)""")
+
+    private fun times(s: String) =
+        clock.findAll(s).map { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }.toList()
+
+    private val halfBottle =
+        Regex("""喝(?:掉|完|了)?半瓶(\d+)(?:ml|毫升)(?:的)?(?:矿泉水|纯净水|水)""", RegexOption.IGNORE_CASE)
+    private val awayDuration = Regex("""([0-9一二两三四五六七八九十]+)(分钟|小时)""")
+    private val noComputer = Regex("""线下会|线下开会|(?:没|没有|未|没在|没碰|不用|不在)(?:看|用|使用)?电脑|离开电脑""")
+
+    fun parse(text: String, active: Set<Feeling> = emptySet(), lastDrink: Long? = null): CheckIn {
         val s = text.trim().replace(Regex("""[ \t]+"""), "").replace('．', '.')
+        val period = times(s)
+        val explicit =
+            if (period.size == 2 && period[1] > period[0]) period[1] - period[0] else null
+        val away =
+            if (
+                noComputer.containsMatchIn(s) &&
+                    !otherPerson.containsMatchIn(s) &&
+                    !past.containsMatchIn(s) &&
+                    !planned.containsMatchIn(s) &&
+                    "明天" !in s
+            )
+                explicit
+                    ?: awayDuration
+                        .find(s)
+                        ?.let { m ->
+                            IntentParser.number(m.groupValues[1])?.let { v ->
+                                if (m.groupValues[2] == "小时") v * 60 else v
+                            }
+                        }
+                        ?.takeIf { it in 1..DAY }
+            else null
+        var drinkMinute: Int? = null
+        var drank = false
+        var revision: Long? = null
         val marks = linkedMapOf<Feeling, FeelingChange>()
         val names = mutableListOf<String>()
         val wants = mutableListOf<String>()
@@ -119,6 +166,24 @@ internal object CheckInParser {
                     }
                 if (target != null && target in active) {
                     mark(target, if (improved) Degree.EASING else Degree.CLEARED)
+                    continue
+                }
+            }
+            if (unknownDrink.matches(clock.replace(part, ""))) {
+                drank = true
+                drinkMinute = times(part).singleOrNull()
+            }
+            val half = halfBottle.find(part)?.groupValues?.get(1)?.toIntOrNull()
+            if (half != null) {
+                ml += (half / 2.0).roundToInt()
+                drinkMinute = times(part).singleOrNull()
+                continue
+            }
+            if (lastDrink != null) {
+                val correction = previousCup.find(part)?.groupValues?.get(1)?.toIntOrNull()
+                if (correction != null && correction > 0) {
+                    revision = lastDrink
+                    ml = correction
                     continue
                 }
             }
@@ -181,6 +246,7 @@ internal object CheckInParser {
                         "水" in prefix.substringBefore(w.value) ||
                         prefix.endsWith("水"))
             ) {
+                drinkMinute = times(part).singleOrNull()
                 val q = w.groupValues[1].toDoubleOrNull() ?: 0.0
                 ml +=
                     (if (w.groupValues[2].lowercase() in listOf("l", "升")) q * 1000 else q)
@@ -234,6 +300,11 @@ internal object CheckInParser {
             marks.values.toList(),
             meal,
             wants.distinct(),
+            drinkUnknown = drank && ml == 0,
+            replacesDrink = revision,
+            offlineMinutes = away,
+            offlineEnd = if (explicit != null && away != null) period.last() else null,
+            drinkMinute = if (revision == null) drinkMinute else null,
         )
     }
 }

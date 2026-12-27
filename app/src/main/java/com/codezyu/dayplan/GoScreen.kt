@@ -94,11 +94,13 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
             RowSwitch("用屏与播放", settings.exposure, "手机、推算的电脑使用和音乐时长") {
                 settings = settings.copy(exposure = it)
             }
-            RowSwitch("体感、饮食与效果", settings.journal, "本人记录、食物、估计摄入和效果反馈") {
+            RowSwitch("体感、饮食与效果", settings.journal, "本人记录、食物、饮水节奏和效果反馈") {
                 settings = settings.copy(journal = it)
             }
         }
-        Label("在「记一下」点 AI 理解时单独确认发送短句。自动分析会使用你勾选的记录。不要把个人身份信息写进提示词。服务方的数据留存规则按所用模型而定。")
+        Label(
+            "三类都开启时，自动分析可参考相似时段的汇总统计。在「记一下」点 AI 理解时单独确认发送短句。自动分析会使用你勾选的记录。不要把个人身份信息写进提示词。服务方的数据留存规则按所用模型而定。"
+        )
         Tile {
             Item("查看综合分析请求", end = if (preview) "收起" else "预览", onClick = { preview = !preview })
         }

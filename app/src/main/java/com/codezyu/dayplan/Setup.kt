@@ -281,7 +281,7 @@ fun Preferences(vm: Assistant, d: Dashboard) {
                     }
                 }
             }
-            RowSwitch("饮水提醒", p.waterAllowed, "确认没有限水要求后开启。根据最近饮水记录和个人习惯，约每 90–120 分钟检查一次。") {
+            RowSwitch("饮水提醒", p.waterAllowed, "确认没有限水要求后开启。按本人饮水节奏复查，记录较少时参考 90–120 分钟。") {
                 p = p.copy(waterAllowed = it)
             }
             RowSwitch("午睡", p.nap, "午休有空时留出最多 20 分钟") { p = p.copy(nap = it) }
