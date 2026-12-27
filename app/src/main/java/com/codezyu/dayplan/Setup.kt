@@ -1,6 +1,7 @@
 package com.codezyu.dayplan
 
-import android.app.TimePickerDialog
+import android.view.ViewGroup
+import android.widget.NumberPicker
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -8,32 +9,79 @@ import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
-import java.time.*
+import androidx.compose.ui.viewinterop.AndroidView
+
+@Composable
+private fun TimeWheel(label: String, last: Int, selected: Int, change: (Int) -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Label(label, color = palette.primary)
+        AndroidView(
+            modifier = Modifier.width(90.dp).height(150.dp),
+            factory = { context ->
+                NumberPicker(context).apply {
+                    contentDescription = label
+                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    minValue = 0
+                    maxValue = last
+                    displayedValues = Array(last + 1) { it.toString().padStart(2, '0') }
+                    wrapSelectorWheel = true
+                    value = selected
+                    setOnValueChangedListener { _, _, next -> change(next) }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ChooseTime(name: String, value: Int, dismiss: () -> Unit, select: (Int) -> Unit) {
+    var hour by rememberSaveable { mutableIntStateOf(value / 60) }
+    var minute by rememberSaveable { mutableIntStateOf(value % 60) }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        containerColor = palette.surface,
+        title = { Text("${name}时间", fontSize = 21.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                TimeWheel("时", 23, hour) { hour = it }
+                Text(":", Modifier.padding(top = 20.dp), fontSize = 25.sp, color = palette.primary)
+                TimeWheel("分", 59, minute) { minute = it }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    select(hour * 60 + minute)
+                    dismiss()
+                }
+            ) {
+                Text("确定")
+            }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
+    )
+}
 
 @Composable
 private fun TimeBox(name: String, value: Int, modifier: Modifier, select: (Int) -> Unit) {
-    val context = LocalContext.current
+    var editing by rememberSaveable { mutableStateOf(false) }
+    if (editing) ChooseTime(name, value, { editing = false }, select)
     Row(
         modifier
             .clip(RoundedCornerShape(13.dp))
             .background(palette.surfaceVariant)
-            .clickable {
-                TimePickerDialog(
-                        context,
-                        { _, h, m -> select(h * 60 + m) },
-                        value / 60,
-                        value % 60,
-                        true,
-                    )
-                    .show()
-            }
+            .clickable { editing = true }
             .padding(horizontal = 10.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -157,15 +205,17 @@ fun Setup(vm: Assistant, activity: MainActivity, original: Profile?) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TimeBox("上班", p.office, Modifier.weight(1f)) { p = p.copy(office = it) }
-                    TimeBox("午休", p.lunch, Modifier.weight(1f)) { p = p.copy(lunch = it) }
+                    TimeBox("下班", p.leave, Modifier.weight(1f)) { p = p.copy(leave = it) }
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TimeBox("复工", p.resume, Modifier.weight(1f)) { p = p.copy(resume = it) }
-                    TimeBox("下班", p.leave, Modifier.weight(1f)) { p = p.copy(leave = it) }
+                    TimeBox("午餐", p.lunch, Modifier.weight(1f)) { p = p.copy(lunch = it) }
+                    TimeBox("午休", p.restStart, Modifier.weight(1f)) { p = p.copy(restStart = it) }
                 }
+                TimeBox("下午复工", p.resume, Modifier.fillMaxWidth()) { p = p.copy(resume = it) }
+                Label("午餐开始后不计工时，午休到复工时结束。")
             }
         }
         Tile {

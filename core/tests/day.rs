@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 
 fn request() -> Value {
     json!({
-        "profile":{"wake":420,"office":540,"lunch":720,"resume":840,"leave":1080,"bed":1380,
+        "profile":{"wake":420,"office":540,"lunch":720,"restStart":780,"resume":840,"leave":1080,"bed":1380,
             "days":[1,2,3,4,5],"commute":30,"short":true,"age":"ADULT","water":true,
             "movement":true,"nap":true,"outdoor":true,"coffee":false,"minutes":25,"personal":0,
             "goal":"个人计划","hasMessages":true},
@@ -53,6 +53,52 @@ fn default_office_day() {
         .map(|it| it["end"].as_i64().unwrap() - it["start"].as_i64().unwrap())
         .sum();
     assert_eq!(morning, 170);
+}
+
+#[test]
+fn lunch_and_quiet_time_follow_separate_clocks() {
+    let mut req = request();
+    req["profile"]["nap"] = json!(false);
+    req["profile"]["lunch"] = json!(703);
+    req["profile"]["restStart"] = json!(763);
+    req["profile"]["resume"] = json!(815);
+    for pace in ["USUAL", "LIGHT", "LONG"] {
+        req["pace"] = json!(pace);
+        let out = plan(&req);
+        check(&out, 420);
+        assert_eq!(item(&out, "lunch")["start"], 703);
+        assert_eq!(item(&out, "lunch")["end"], 738);
+        let quiet = item(&out, "rest-763");
+        assert_eq!(quiet["kind"], "QUIET");
+        assert_eq!(quiet["start"], 763);
+        assert_eq!(quiet["end"], 815);
+        assert_eq!(quiet["notify"], true);
+        assert_eq!(item(&out, "work-815")["start"], 815);
+        assert!(out["items"].as_array().unwrap().iter().all(|b| {
+            b["end"].as_i64().unwrap() <= 703
+                || b["start"].as_i64().unwrap() >= 815
+                || b["work"] == false
+        }));
+    }
+}
+
+#[test]
+fn nap_is_optional_and_does_not_duplicate_the_rest_reminder() {
+    let mut req = request();
+    req["profile"]["restStart"] = json!(737);
+    let out = plan(&req);
+    check(&out, 420);
+    assert_eq!(item(&out, "lunch")["end"], 737);
+    assert_eq!(item(&out, "nap")["start"], 737);
+    assert_eq!(item(&out, "nap")["end"], 757);
+    assert_eq!(item(&out, "rest-757")["notify"], false);
+    assert_eq!(item(&out, "rest-757")["end"], 840);
+    req["changes"] = json!({"events":[{"start":760,"end":790,"name":"会议","working":true}]});
+    let busy = plan(&req);
+    check(&busy, 420);
+    assert_eq!(item(&busy, "rest-757")["end"], 760);
+    assert_eq!(item(&busy, "rest-790")["end"], 840);
+    assert_eq!(item(&busy, "event-760")["kind"], "EVENT");
 }
 
 #[test]

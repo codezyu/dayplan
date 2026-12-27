@@ -54,6 +54,24 @@ class PlannerTest {
     }
 
     @Test
+    fun lunchAndRestAreIndependentAndKeepLegacyWorkHours() {
+        val updated = p.copy(lunch = 701, restStart = 762, resume = 823)
+        assertNull(updated.issue())
+        assertEquals(updated, profileFrom(updated.json()))
+        assertEquals(updated.totalWindow, updated.copy(restStart = 772).totalWindow)
+        assertNotNull(updated.copy(restStart = 701).issue())
+        assertNotNull(updated.copy(restStart = 823).issue())
+
+        val old = updated.json().apply { remove("restStart") }
+        val restored = profileFrom(old)
+        assertEquals(701, restored.lunch)
+        assertEquals(823, restored.resume)
+        assertTrue(restored.restStart in 702..822)
+        assertEquals(780, profileFrom(p.json().apply { remove("restStart") }).restStart)
+        assertEquals(745, defaultRestStart(730, 760))
+    }
+
+    @Test
     fun storageRoundTrip() {
         val profile =
             p.copy(

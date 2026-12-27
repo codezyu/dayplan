@@ -70,6 +70,19 @@ class AndroidContractTest {
     }
 
     @Test
+    fun separateLunchAndRestCues() {
+        val p = Profile(lunch = 713, restStart = 767, resume = 810)
+        val plan = Planner().build(date, p, Changes(), Insight())
+        assertEquals(Kind.LUNCH, plan.current(713)?.kind)
+        assertEquals(Kind.QUIET, plan.current(767)?.kind)
+        assertEquals(Kind.WORK, plan.current(810)?.kind)
+        val cues = plan.cues(p, emptyMap())
+        assertEquals(listOf("午餐"), cues.filter { it.at == 713 }.map { it.title })
+        assertEquals(listOf("午休"), cues.filter { it.at == 767 }.map { it.title })
+        assertEquals(plan, planFrom(plan.json()))
+    }
+
+    @Test
     fun assistantWorkflowOnEmptyInstallation() {
         val app =
             InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as DayApp

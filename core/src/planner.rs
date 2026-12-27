@@ -14,6 +14,7 @@ pub struct Profile {
     wake: Minute,
     office: Minute,
     lunch: Minute,
+    rest_start: Minute,
     resume: Minute,
     leave: Minute,
     bed: Minute,
@@ -532,8 +533,8 @@ pub fn schedule(req: Request) -> Plan {
     day.flex(
         span("lunch", "LUNCH", "午餐", p.lunch, p.lunch + 35, lunch).evidence(&["N01", "S05"]),
         p.lunch,
-        p.resume,
-        10,
+        p.rest_start,
+        (p.rest_start - p.lunch).clamp(1, 10),
     );
     day.flex(
         span(
@@ -580,6 +581,37 @@ pub fn schedule(req: Request) -> Plan {
             p.personal,
         );
     }
+    // Reserve the rest window before placing any optional messages or activity.
+    // An optional nap fits inside it. Never interrupt a meeting or notify twice.
+    if day.eligible.contains("S04") {
+        day.flex(
+            span(
+                "nap",
+                "NAP",
+                "午休 · 午睡",
+                p.rest_start,
+                p.rest_start + 20,
+                "可小睡一会儿，也可以闭目休息。",
+            )
+            .evidence(&["S04"]),
+            p.rest_start,
+            p.resume,
+            10,
+        );
+    }
+    for (start, end) in day.spaces(p.rest_start, p.resume) {
+        let mut rest = span(
+            format!("rest-{start}"),
+            "QUIET",
+            "午休",
+            start,
+            end,
+            format!("放松休息，到 {} 结束。", clock(end)),
+        )
+        .fixed(false);
+        rest.notify = start == p.rest_start;
+        day.place(rest);
+    }
     if p.has_messages {
         day.flex(
             span(
@@ -591,7 +623,7 @@ pub fn schedule(req: Request) -> Plan {
                 "集中查看私人消息，办公应用保持运行。",
             ),
             p.lunch,
-            p.resume,
+            p.rest_start,
             5,
         );
         day.flex(
@@ -606,22 +638,6 @@ pub fn schedule(req: Request) -> Plan {
             evening,
             wind,
             5,
-        );
-    }
-    if day.eligible.contains("S04") {
-        day.flex(
-            span(
-                "nap",
-                "NAP",
-                "午睡",
-                p.lunch + 60,
-                p.lunch + 80,
-                "可小睡一会儿，也可以闭目休息。",
-            )
-            .evidence(&["S04"]),
-            p.lunch,
-            p.resume,
-            10,
         );
     }
     if p.movement && !c.no_exercise && p.minutes > 0 {

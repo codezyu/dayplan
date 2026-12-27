@@ -42,6 +42,9 @@ enum class Age(val label: String) {
     SENIOR("65 岁以上"),
 }
 
+// Older profiles have only the two endpoints of the midday window.
+fun defaultRestStart(lunch: Int, resume: Int) = lunch + minOf(60, (resume - lunch) / 2)
+
 data class Profile(
     val wake: Int = 420,
     val office: Int = 540,
@@ -65,6 +68,7 @@ data class Profile(
     val managed: Set<String> = emptySet(),
     val officeApps: Set<String> = emptySet(),
     val reminders: Boolean = true,
+    val restStart: Int = defaultRestStart(lunch, resume),
 ) {
     val night
         get() = if (bed <= wake) bed + DAY else bed
@@ -77,14 +81,14 @@ data class Profile(
 
     fun issue(): String? =
         when {
-            listOf(wake, office, lunch, resume, leave, bed).any { it !in 0 until DAY } ->
+            listOf(wake, office, lunch, restStart, resume, leave, bed).any { it !in 0 until DAY } ->
                 "请使用 24 小时制"
             wake == bed -> "起床和就寝时间需要分开"
+            lunch >= restStart || restStart >= resume -> "午餐要早于午休，午休要早于复工"
             !(wake <= office - commute &&
                 office < lunch &&
-                lunch < resume &&
                 resume < leave &&
-                leave + commute <= night) -> "请按起床、通勤、上班、午休、下班和就寝的顺序设置"
+                leave + commute <= night) -> "请按起床、通勤、上班、午餐、午休、复工、下班和就寝的顺序设置"
             netMinutes != null && netMinutes !in 1..totalWindow ->
                 "净工时必须在 ${totalWindow.duration()} 的在岗时间内"
             personalMinutes > 0 && personalGoal.isBlank() -> "请为个人计划填写名称"
