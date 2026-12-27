@@ -152,6 +152,9 @@ class Assistant(application: Application) : AndroidViewModel(application) {
     var ready by mutableStateOf(false)
     var tab by mutableIntStateOf(0)
     var panel by mutableStateOf<Panel?>(null)
+    internal var followUp by mutableStateOf<String?>(null)
+        private set
+
     var detail by mutableStateOf<Block?>(null)
     var preview by mutableStateOf(false)
     var now by mutableStateOf(LocalDateTime.now())
@@ -294,7 +297,8 @@ class Assistant(application: Application) : AndroidViewModel(application) {
         toast = message
     }
 
-    fun show(target: Panel?) {
+    fun show(target: Panel?, question: String? = null) {
+        followUp = question
         error = null
         panel = target
     }

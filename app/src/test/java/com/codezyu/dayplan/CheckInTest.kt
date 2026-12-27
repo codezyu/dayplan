@@ -16,6 +16,19 @@ class CheckInTest {
         Journal(events.toList(), date.toLocalDate(), zone)
 
     @Test
+    fun repliesOnlyIncludeTheSelectedQuestionWhenSharingIsEnabled() {
+        val prompt = "可以把晚餐提前吗？"
+        val yes = InputMeaning("可以", journal(), true, prompt)
+        assertEquals(prompt, yes.payload.getString("replyTo"))
+        assertFalse(InputMeaning("可以", journal(), false, prompt).payload.has("replyTo"))
+        assertFalse(InputMeaning("可以", journal(), true).payload.has("replyTo"))
+        val answer = yes.parse(JSONObject("""{"wishes":["想提前吃晚餐"]}"""))!!.data
+        assertEquals("想提前吃晚餐", answer.preferences.single())
+        assertTrue(answer.foods.isEmpty())
+        assertNull(answer.energy)
+    }
+
+    @Test
     fun dinnerIsNotTheCauseOfAFeeling() {
         val entry = CheckInParser.parse(meal)
         assertEquals(listOf("一碗米饭", "两个鸡蛋"), entry.foods)

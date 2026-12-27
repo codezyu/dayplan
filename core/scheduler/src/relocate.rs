@@ -36,7 +36,7 @@ pub fn relocate(mut plan: Plan, id: &str, now: Minute, at: Minute) -> Option<Pla
     item.why = "按本次分析调整到可用时间，保留原时长。".into();
     let mut out = Vec::new();
     for (i, b) in plan.items.into_iter().enumerate() {
-        if i != index && b.kind != Kind::Free {
+        if i != index && (b.kind != Kind::Free || b.end <= at || b.start >= end) {
             out.push(b);
             continue;
         }

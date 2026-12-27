@@ -38,7 +38,9 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
     var preview by remember(text) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val meaning =
-        remember(text, journal.revision, settings) { InputMeaning(text, journal, settings.journal) }
+        remember(text, journal.revision, settings, vm.followUp) {
+            InputMeaning(text, journal, settings.journal, vm.followUp)
+        }
     val client = remember { GoClient() }
     val request =
         remember(meaning) { client.request(settings, PromptTask.UNDERSTAND, meaning.payload) }
@@ -69,7 +71,9 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
             }
         },
     ) {
-        Label("说说当前感受、刚吃喝的东西或日程变化。可以把感受和饮食写在一起。")
+        if (vm.followUp != null)
+            Tile { Item("补充这条信息", vm.followUp.orEmpty(), DayIcons.AutoAwesome) }
+        else Label("说说当前感受、刚吃喝的东西或日程变化。可以把感受和饮食写在一起。")
         OutlinedTextField(
             text,
             {

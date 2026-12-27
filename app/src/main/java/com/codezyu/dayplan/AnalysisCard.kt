@@ -79,7 +79,7 @@ private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) 
             )
             r.question?.let {
                 if (history) Label(it)
-                else TextButton(onClick = { vm.show(Panel.CHECKIN) }) { Text("$it  补充") }
+                else TextButton(onClick = { vm.show(Panel.CHECKIN, it) }) { Text("$it  补充") }
             }
             if (expanded) {
                 HorizontalDivider(color = palette.outlineVariant)
