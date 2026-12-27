@@ -45,6 +45,14 @@ class AssistantScreenTest {
 
     private fun editor() = visible(By.clazz("android.widget.EditText"))
 
+    private fun openPrompt(task: PromptTask, expected: String): UiObject2 {
+        press(task.title)
+        // The API key field on the settings page is also an EditText. Wait for the
+        // dialog and locate its actual contents before editing or reading a prompt.
+        visible(By.text("保存提示词"))
+        return visible(By.clazz("android.widget.EditText").textStartsWith(expected.take(8)))
+    }
+
     @Test
     fun fixedRoutineHasThreeIndependentTimePickers() {
         assumeTrue(app.store.profile() == null && !app.store.hasKey())
@@ -91,8 +99,7 @@ class AssistantScreenTest {
                 openSettings()
                 for ((task, value) in
                     listOf(PromptTask.UNDERSTAND to first, PromptTask.ANALYSE to second)) {
-                    press(task.title)
-                    editor().text = value
+                    openPrompt(task, task.defaults).text = value
                     visible(By.text(value))
                     savePrompt()
                     assertEquals(value, app.store.aiSettings().prompt(task))
@@ -100,14 +107,51 @@ class AssistantScreenTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use {
                 openSettings()
-                press("理解一句话")
-                assertEquals(first, editor().text)
+                assertEquals(first, openPrompt(PromptTask.UNDERSTAND, first).text)
                 press("恢复默认")
                 visible(By.textStartsWith("你为日序"))
                 savePrompt()
                 assertEquals(PromptTask.UNDERSTAND.defaults, app.store.aiSettings().understand)
                 assertEquals(second, app.store.aiSettings().analyse)
                 assertFalse(app.store.aiSettings().enabled)
+            }
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
+    fun drinkCorrectionUpdatesTheOriginalEntryAndCanBeUndone() {
+        assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        try {
+            assertNull(app.engine.setProfile(Profile(reminders = false)).error)
+            ActivityScenario.launch(MainActivity::class.java).use {
+                press("记一下")
+                visible(By.text("确认记录"))
+                editor().text = "刚喝过水"
+                visible(By.text("只更新时间，不增加毫升数"))
+                press("确认记录")
+                visible(By.text("已喝水 · 量未知"))
+                val first = app.store.checkIns(0, Long.MAX_VALUE).single()
+                assertTrue(first.data.drinkUnknown)
+                press("记一下")
+                visible(By.text("确认记录"))
+                editor().text = "那杯是300毫升"
+                visible(By.text("补上一次饮水量"))
+                press("确认记录")
+                visible(By.text("补充水量 · 饮水 300 毫升"))
+                val events = app.store.checkIns(0, Long.MAX_VALUE)
+                assertEquals(2, events.size)
+                val zone = java.time.ZoneId.systemDefault()
+                val day = java.time.Instant.ofEpochMilli(first.ms).atZone(zone).toLocalDate()
+                val drink = Journal(events, day, zone).intake.single()
+                assertEquals(300, drink.amount)
+                assertEquals(first.ms, drink.ms)
+                val undo = device.findObjects(By.text("撤销").pkg(app.packageName))
+                assertEquals(2, undo.size)
+                undo.minBy { it.visibleBounds.top }.click()
+                visible(By.text("已喝水 · 量未知"))
+                assertEquals(first, app.store.checkIns(0, Long.MAX_VALUE).single())
             }
         } finally {
             app.engine.clear()
