@@ -3,6 +3,8 @@ package com.codezyu.dayplan
 import java.io.File
 import java.io.IOException
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
@@ -152,7 +154,7 @@ internal object GitHub {
                 try {
                     fetch(url, part)
                     if (!matches(part, release)) throw IOException("安装包校验失败，请重试")
-                    if (!part.renameTo(dest)) throw IOException("无法保存下载的安装包")
+                    Files.move(part.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
                     return
                 } catch (e: IOException) {
                     if (index == release.downloads.lastIndex) throw e
