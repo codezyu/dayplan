@@ -38,10 +38,13 @@ class Engine(private val app: DayApp) {
     private val db = app.store
     private var readings = BandResult(BandAccess.MISSING)
     private var generation = 0L
+    private var activePolicy: Pair<LocalDate, BodyPolicy>? = null
 
     private fun insight(day: LocalDate): Insight {
         val (later, done) = db.history(day)
-        return app.estimator.estimate(readings, day, later, done)
+        return app.estimator
+            .estimate(readings, day, later, done)
+            .copy(regulation = activePolicy?.takeIf { it.first == day }?.second)
     }
 
     // Only facts that affect a decision invalidate a cached plan.
@@ -54,6 +57,7 @@ class Engine(private val app: DayApp) {
                 info.delta,
                 info.laterBreaks,
                 info.completedBreaks,
+                info.regulation?.scheduleKey,
                 app.knowledge.version,
             )
             .joinToString("|")
@@ -122,17 +126,38 @@ class Engine(private val app: DayApp) {
     }
 
     @Synchronized
-    fun refresh(
+    internal fun refresh(
         now: LocalDateTime = LocalDateTime.now(),
         readBand: Boolean = true,
         forceAI: Boolean = false,
-    ) {
-        val p = db.profile() ?: return
+        observations: BodySources? = null,
+    ): DailyBoard? {
+        val p = db.profile() ?: return null
         val day = planDate(now, p)
         if (readBand) readings = app.band.read(now.toLocalDate())
-        val info = insight(day)
         val old = db.read(day)
+        val today = now.toLocalDate()
+        val data = observations ?: app.body.collect(now)
+        val prior = if (day == today) old else db.read(today)
+        val baseline = insight(today).copy(regulation = null)
+        val seed = prior ?: DayRecord(Changes(), Plan(today, emptyList(), Pace.USUAL), "", "")
+        val frame =
+            BodyFrame(
+                p,
+                seed,
+                if (day != today) old?.plan else null,
+                baseline,
+                readings,
+                db.responses(today),
+            )
+        // Assess observed activity first. The calculator only counts the elapsed part of
+        // yesterday's and today's work. Future blocks cannot create present fatigue.
+        val before = app.body.assess(frame, data)
+        activePolicy = today to before.body.policy
+        val info =
+            if (day == today) baseline.copy(regulation = before.body.policy) else insight(day)
         val current = proposed(day, p, old?.changes ?: Changes(), now, old, info)
+        var changed = false
         if (
             old == null ||
                 old.signature != current.record.signature ||
@@ -142,6 +167,7 @@ class Engine(private val app: DayApp) {
         ) {
             if (old == null || current.invalid == null) {
                 db.write(current.record)
+                changed = true
                 decide(current, info, ++generation)
             }
         }
@@ -158,9 +184,17 @@ class Engine(private val app: DayApp) {
             )
         if (future == null || future.signature != next.record.signature) {
             db.write(next.record.copy(decision = "预排"))
+            changed = true
         }
-        reschedule(now)
-        versions.update { it + 1 }
+        if (observations == null || changed || readBand) {
+            reschedule(now)
+            versions.update { it + 1 }
+        }
+        val selected = db.read(today) ?: return null
+        val board =
+            if (before.plan == selected.plan) before
+            else app.body.assess(frame.copy(record = selected), data)
+        return app.body.keep(board, now, p.reminders)
     }
 
     @Synchronized
@@ -349,6 +383,7 @@ class Engine(private val app: DayApp) {
         app.music.reset()
         db.clear()
         readings = BandResult(BandAccess.MISSING)
+        activePolicy = null
         versions.update { it + 1 }
     }
 }

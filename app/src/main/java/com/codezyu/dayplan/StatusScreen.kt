@@ -40,11 +40,11 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                 Text("数据来源")
             }
         }
-        Recovery(vm, d)
         if (board == null) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             return@Column
         }
+        BodyOverview(vm, d, board)
         if (board.advice.isNotEmpty()) {
             SectionTitle("接下来做什么")
             Tile {
@@ -169,7 +169,12 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
         val band = d.insight.today
         Tile {
             Item("步数", end = board.steps?.let { "$it 步" } ?: "未记录")
-            Item("活动时长", end = band?.activeMinutes?.duration() ?: "设备未提供")
+            Item(
+                "运动时长",
+                if (board.body.workoutMinutes != null) "健康平台运动时段" else "手环活动时长",
+                end = (board.body.workoutMinutes ?: band?.activeMinutes)?.duration() ?: "未记录",
+            )
+            Item("心率采样", board.body.domains.first { it.id == "HEART" }.basis, DayIcons.Heart)
             Item("主睡眠", end = band?.sleepMinutes?.duration() ?: "未记录")
             Item("睡眠中清醒", end = band?.awakeMinutes?.duration() ?: "未记录")
             Item("静息心率", end = band?.restingHr?.let { "$it 次/分" } ?: "未记录")
@@ -182,49 +187,6 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
         IntakeDialog(kind, { entry = null }) { k, n ->
             vm.log(k, n)
             entry = null
-        }
-    }
-}
-
-@Composable
-private fun Recovery(vm: Assistant, d: Dashboard) {
-    val state = d.insight
-    val energy = d.calendarToday.changes.energy
-    Box(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF3342AE))
-            .clickable { vm.show(Panel.BAND) }
-    ) {
-        Sky(vm.now.hour, Modifier.matchParentSize())
-        Column(
-            Modifier.fillMaxWidth().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(DayIcons.Vitality, null, Modifier.size(17.dp), tint = Color(0xFFFFD397))
-                Text("精神与恢复 · 自动估计", fontSize = 14.sp, color = Color.White)
-            }
-            Text(
-                state.status.title,
-                Modifier.fillMaxWidth(.8f),
-                fontWeight = FontWeight.Bold,
-                fontSize = 23.sp,
-                lineHeight = 32.sp,
-                color = Color.White,
-            )
-            Text(
-                state.description,
-                Modifier.fillMaxWidth(.73f),
-                fontSize = 14.sp,
-                lineHeight = 21.sp,
-                color = Color.White,
-            )
-            if (energy != Energy.AUTO)
-                Text("今天已手动修正为“${energy.label}”", color = Color.White, fontSize = 13.sp)
         }
     }
 }

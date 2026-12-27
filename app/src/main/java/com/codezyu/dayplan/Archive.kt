@@ -209,6 +209,15 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
             }
             SectionTitle("心率与活动")
             Tile {
+                if (day.timedAccess) {
+                    Item(
+                        "最近一次心率",
+                        day.latestHrMs?.asClock() ?: "暂无采样时间",
+                        end = day.latestHr?.let { "$it 次/分" } ?: "未记录",
+                    )
+                    Item("最近有步数", end = day.lastStepMs?.asClock() ?: "未记录")
+                    Item("活动采样", end = day.activitySampleMs?.asClock() ?: "未记录")
+                }
                 Item("静息心率", end = day.restingHr?.let { "$it 次/分" } ?: "未记录")
                 Item("睡眠平均心率", end = day.nightHr?.let { "$it 次/分" } ?: "未记录")
                 Item("平均压力", end = day.stress?.toString() ?: "未记录")
@@ -229,6 +238,10 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
         }
         Label("由 Band 提供已同步的每日摘要，可从任一应用撤销授权。首次使用请将 Band 更新至支持统一摘要的版本。")
         if (d.band.access == BandAccess.CONNECTED || d.band.access == BandAccess.UNAVAILABLE) {
+            if (day?.timedAccess == false) {
+                Label("当前可读每日摘要。Band 1.0.6 起可再确认一次，读取最近一次心率及其采样时间、最近有步数的时间和活动采样时间。")
+                WideButton("授权带时间的摘要") { activity.askBand() }
+            }
             WideButton("重新读取") { vm.load() }
             TextButton(
                 onClick = {

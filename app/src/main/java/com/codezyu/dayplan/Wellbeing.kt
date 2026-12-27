@@ -48,6 +48,8 @@ internal data class DailyBoard(
     val screen: ScreenUse,
     val music: MusicTime,
     val platform: PlatformTotals,
+    val body: BodyAssessment,
+    val history: List<BodyPoint> = emptyList(),
 ) {
     fun actions(block: Block) =
         advice.filter { it.id == block.id && it.at in block.start until block.end }
@@ -109,17 +111,42 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         platform: PlatformTotals,
         screen: ScreenUse,
         music: MusicTime,
+    ): DailyBoard =
+        compute(
+            BodyFrame(
+                d.profile,
+                d.calendarToday,
+                d.today.plan.takeIf { it.date < d.calendarToday.plan.date },
+                d.insight,
+                d.band,
+                d.responses,
+            ),
+            now,
+            zone,
+            local,
+            platform,
+            screen,
+            music,
+        )
+
+    fun compute(
+        d: BodyFrame,
+        now: LocalDateTime,
+        zone: ZoneId,
+        local: List<IntakeLog>,
+        platform: PlatformTotals,
+        screen: ScreenUse,
+        music: MusicTime,
     ): DailyBoard {
         val date = now.toLocalDate()
-        val day = d.calendarToday
+        val day = d.record
         val today = d.insight.today
         val intake = DailyIntake(local + platform.entries, now, zone)
         val water = intake.series(IntakeKind.WATER)
         val food = intake.series(IntakeKind.FOOD)
         val offset = now.toLocalTime().minuteOfDay()
         val done =
-            if (day.plan.date == d.today.plan.date)
-                d.responses.filterValues { it == Response.DONE }.keys
+            if (d.previous == null) d.responses.filterValues { it == Response.DONE }.keys
             else emptySet()
         val walked =
             day.plan.blocks.any {
@@ -130,7 +157,8 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
                 put("op", "wellbeing")
                 put("nowSeconds", now.toLocalTime().toSecondOfDay())
                 put("plan", day.plan.json())
-                if (d.today.plan.date == date.minusDays(1)) put("previous", d.today.plan.json())
+                d.previous?.let { put("previous", it.json()) }
+                put("physiology", d.observations(now, zone, platform, music))
                 put("status", d.insight.status.name)
                 put("profile", d.profile.forScheduler())
                 put("noExercise", day.changes.noExercise)
@@ -201,6 +229,7 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
             screen,
             music,
             platform,
+            BodyAssessment.from(result.getJSONObject("body")),
         )
     }
 }

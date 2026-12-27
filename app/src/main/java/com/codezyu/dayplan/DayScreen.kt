@@ -423,6 +423,12 @@ private fun StateSummary(vm: Assistant, d: Dashboard) {
     val energy = record.changes.energy
     val auto = energy == Energy.AUTO
     val estimate = d.insight
+    val priority =
+        vm.board
+            ?.takeIf { it.plan == record.plan }
+            ?.body
+            ?.domains
+            ?.firstOrNull { it.priority == Priority.NOW || it.priority == Priority.NEXT }
     var adjusting by remember(record.plan.date) { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
@@ -430,12 +436,16 @@ private fun StateSummary(vm: Assistant, d: Dashboard) {
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                if (auto) "自动 · ${estimate.status.title}" else "今日修正 · ${energy.label}",
+                if (auto && priority != null) "${priority.name} · ${priority.state}"
+                else if (auto) "自动 · ${estimate.status.title}" else "今日修正 · ${energy.label}",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.primary,
             )
-            Label(if (auto) estimate.description else "仅今天有效。自动估计为“${estimate.status.title}”。")
+            Label(
+                if (auto) priority?.basis ?: estimate.description
+                else "仅今天有效。自动估计为“${estimate.status.title}”。"
+            )
         }
         TextButton(onClick = { adjusting = !adjusting }) { Text(if (adjusting) "收起" else "修正") }
     }

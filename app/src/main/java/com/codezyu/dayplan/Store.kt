@@ -28,7 +28,7 @@ enum class Response {
 }
 
 class Store(ctx: Context, databaseName: String = "dayplan.db") :
-    SQLiteOpenHelper(ctx, databaseName, null, 2) {
+    SQLiteOpenHelper(ctx, databaseName, null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE option (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execSQL(
@@ -38,6 +38,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
             "CREATE TABLE reactions (day TEXT, item TEXT, action TEXT, PRIMARY KEY (day, item))"
         )
         createIntake(db)
+        createBodyHistory(db)
     }
 
     private fun createIntake(db: SQLiteDatabase) {
@@ -48,6 +49,38 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
 
     override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {
         if (from < 2) createIntake(db)
+        if (from < 3) createBodyHistory(db)
+    }
+
+    private fun createBodyHistory(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE body_history(day TEXT NOT NULL, minute INTEGER NOT NULL, state TEXT NOT NULL, PRIMARY KEY(day,minute))"
+        )
+    }
+
+    internal fun recentBody(date: LocalDate): List<BodyPoint> =
+        readableDatabase
+            .rawQuery(
+                "SELECT day,minute,state FROM body_history WHERE day BETWEEN ? AND ? ORDER BY day DESC,minute DESC",
+                arrayOf(date.minusDays(6).toString(), date.toString()),
+            )
+            .use { rows ->
+                buildList {
+                    while (rows.moveToNext()) add(
+                        BodyPoint(
+                            LocalDate.parse(rows.getString(0)),
+                            rows.getInt(1),
+                            rows.getString(2),
+                        )
+                    )
+                }
+            }
+
+    internal fun recordBody(point: BodyPoint) {
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO body_history(day,minute,state) VALUES (?,?,?)",
+            arrayOf(point.date.toString(), point.minute, point.state),
+        )
     }
 
     internal fun logIntake(kind: IntakeKind, amount: Int, time: Long = System.currentTimeMillis()) {
@@ -234,6 +267,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
             try {
                 execSQL("DELETE FROM reactions")
                 execSQL("DELETE FROM intake")
+                execSQL("DELETE FROM body_history")
                 execSQL("DELETE FROM days")
                 execSQL("DELETE FROM option")
                 setTransactionSuccessful()

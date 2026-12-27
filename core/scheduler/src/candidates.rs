@@ -21,7 +21,24 @@ pub fn candidates(req: &Request, knowledge: &Knowledge) -> Options {
     ) {
         let mut plan = build(req, knowledge, pace);
         if let Some(old) = &req.previous {
-            plan = preserve_elapsed(plan, old, req.offset);
+            // Reassessing at the start of an advanced break must not erase that
+            // very break. A new fixed event still takes precedence.
+            let cut = old
+                .items
+                .iter()
+                .find(|b| b.kind == Kind::Pause && b.start <= req.offset && req.offset < b.end)
+                .filter(|pause| {
+                    req.regulation.is_some()
+                        && req.profile.short
+                        && !req.changes.skipped.contains(&pause.id)
+                        && plan
+                            .items
+                            .iter()
+                            .filter(|b| b.end > req.offset && b.start < pause.end)
+                            .all(|b| matches!(b.kind, Kind::Work | Kind::Pause))
+                })
+                .map_or(req.offset, |pause| pause.end);
+            plan = preserve_elapsed(plan, old, cut);
             if let Some(net) = req.changes.net.or(req.profile.net) {
                 let work: i32 = plan
                     .items
@@ -35,6 +52,7 @@ pub fn candidates(req: &Request, knowledge: &Knowledge) -> Options {
                 }
             }
         }
+        crate::body::regulate(req, &mut plan, knowledge);
         if !plan.issues.is_empty() {
             if rejected.is_none() {
                 rejected = Some(plan)
@@ -50,6 +68,14 @@ pub fn candidates(req: &Request, knowledge: &Knowledge) -> Options {
         if seen.insert(key) {
             choices.push(plan)
         }
+    }
+    // If recovery calls for a lighter day and that option is feasible, a remote
+    // choice cannot replace it with longer focus periods.
+    if req.changes.energy == "AUTO"
+        && req.regulation.as_ref().is_some_and(|b| b.light)
+        && choices.iter().any(|p| p.pace == Pace::Light)
+    {
+        choices.retain(|p| p.pace == Pace::Light);
     }
     let local = choices
         .first()

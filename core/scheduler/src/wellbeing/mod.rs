@@ -1,7 +1,7 @@
 //! Daily state for the UI. Health observations, planned work and confirmed actions
 //! retain their distinct meanings. No calorie deficit or medical score is inferred.
-mod exposure;
-mod intake;
+pub(crate) mod exposure;
+pub(crate) mod intake;
 mod suggestions;
 use crate::{
     model::{Plan, Profile},
@@ -16,6 +16,8 @@ use suggestions::Advice;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Input {
+    #[serde(default)]
+    pub physiology: crate::body::Observations,
     pub now_seconds: i32,
     pub plan: Plan,
     pub previous: Option<Plan>,
@@ -40,6 +42,7 @@ pub struct Input {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Board {
+    pub body: crate::body::Assessment,
     pub exposure: Exposure,
     pub water: Amount,
     pub energy: Amount,
@@ -56,20 +59,22 @@ impl Input {
         let exposure = exposure::estimate(self);
         let water = self.water.compare();
         let energy = self.energy.compare();
+        let mut body = crate::body::assess(self, &exposure, &water, &energy);
+        let eligible = knowledge.eligible(&self.profile);
+        for item in &mut body.domains {
+            if !eligible.contains(item.evidence) || self.no_exercise && item.evidence == "M01" {
+                item.evidence = ""
+            }
+        }
         let meals: Vec<_> = self
             .plan
             .items
             .iter()
             .filter(|b| suggestions::is_meal(b.kind) && b.start <= at)
             .collect();
-        let advice = suggestions::assign(
-            self,
-            &exposure,
-            &water,
-            &energy,
-            &knowledge.eligible(&self.profile),
-        );
+        let advice = suggestions::assign(self, &exposure, &water, &energy, &eligible, &body);
         Board {
+            body,
             exposure,
             water,
             energy,

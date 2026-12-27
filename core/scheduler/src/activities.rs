@@ -96,6 +96,13 @@ pub(super) fn movement(day: &mut Slots, working: bool, evening: Minute) {
         } else {
             evening
         };
+        let first = first.max(
+            day.req
+                .regulation
+                .as_ref()
+                .and_then(|body| body.recover_until)
+                .unwrap_or(0),
+        );
         let target = if !working {
             p.office + 30
         } else if p.outdoor && pace != Pace::Long {

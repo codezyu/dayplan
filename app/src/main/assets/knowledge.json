@@ -1,10 +1,22 @@
 {
-  "version": "0.2",
+  "version": "0.3",
   "checked_on": "2026-12-27",
   "status": "reference",
   "scope": "日常生活建议，未经过临床审校。",
   "matching": "when 中各字段均需显式相等。缺失不匹配，具体限制优先。",
   "sources": {
+    "MICROBREAKS": {
+      "publisher": "PLOS ONE · Albulescu 等",
+      "title": "Give me a break! A systematic review and meta-analysis on the efficacy of micro-breaks",
+      "kind": "系统综述与荟萃分析",
+      "url": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0272460"
+    },
+    "RESTING_HR": {
+      "publisher": "PLOS ONE · Quer 等",
+      "title": "Inter- and intraindividual variability in daily resting heart rate",
+      "kind": "纵向观察研究",
+      "url": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0227709"
+    },
     "WHO_LISTEN": {
       "publisher": "世界卫生组织",
       "title": "Deafness and hearing loss: Safe listening",
@@ -45,6 +57,28 @@
     }
   },
   "cards": [
+    {
+      "id": "B01",
+      "revision": 1,
+      "source": "MICROBREAKS",
+      "section": "Results",
+      "when": {"day_schedule": true},
+      "claim": "短休在研究中对疲劳和活力有小幅平均改善，任务表现未见一致提升。",
+      "source_values": {},
+      "action": "连续处理信息时，预留不看手机的恢复机会。",
+      "limit": "用屏时间只是认知负担的线索，不能量化剩余精神或承诺休息效果。"
+    },
+    {
+      "id": "H01",
+      "revision": 1,
+      "source": "RESTING_HR",
+      "section": "Conclusions",
+      "when": {"day_schedule": true},
+      "claim": "个人静息心率的长期变化比与他人的单次比较更有参考价值。",
+      "source_values": {},
+      "action": "将当日静息心率与本人近期静息记录比较。",
+      "limit": "运动、睡眠和静息读数不能互换。日序不判断心律或疾病。"
+    },
     {
       "id": "S01",
       "revision": 1,

@@ -39,6 +39,7 @@ class Planner(private val run: (String) -> String = NativePlan::generate) {
             .put("date", date.toString())
             .put("weekday", date.dayOfWeek.value)
             .put("state", info.status.name)
+            .put("regulation", info.regulation?.let { JSONObject(it.encoded) })
             .put("later", info.laterBreaks)
             .put("done", info.completedBreaks)
     }

@@ -130,6 +130,7 @@ class UpgradeTest {
                     store.saveKey("local-upgrade-fixture")
                     store.logIntake(IntakeKind.WATER, 250, 1000)
                     store.addMusic(date, 60000)
+                    store.recordBody(BodyPoint(date, 600, """{"states":{"EYES":"适合远眺"}}"""))
                     record
                 }
             Store(ctx, name).use { store ->
@@ -141,6 +142,7 @@ class UpgradeTest {
                 assertEquals(250, log.amount)
                 assertEquals(IntakeKind.WATER, log.kind)
                 assertEquals(60000L, store.musicMillis(date))
+                assertEquals("适合远眺", store.recentBody(date).single().labels["EYES"])
                 store.removeIntake(log.id!!)
                 assertTrue(store.intake(0, 2000).isEmpty())
                 assertEquals(history, store.read(date))

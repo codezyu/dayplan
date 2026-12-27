@@ -33,6 +33,8 @@ class BandReader(private val context: Context) {
                 val i = c.getColumnIndexOrThrow(column)
                 return if (c.isNull(i)) null else c.getLong(i)
             }
+            // Band returns the original column set until the user confirms the additional scope.
+            val timed = c.getColumnIndex("latest_hr_ms") >= 0
             return BandDay(
                 expected,
                 value("sleep_start_ms"),
@@ -52,6 +54,11 @@ class BandReader(private val context: Context) {
                 awakeMinutes = value("awake_minutes")?.toInt(),
                 napMinutes = value("nap_minutes")?.toInt(),
                 energyKcal = value("active_energy_kcal")?.toInt(),
+                latestHr = if (timed) value("latest_hr_bpm")?.toInt() else null,
+                latestHrMs = if (timed) value("latest_hr_ms") else null,
+                lastStepMs = if (timed) value("last_step_minute_ms") else null,
+                activitySampleMs = if (timed) value("activity_sample_ms") else null,
+                timedAccess = timed,
             )
         }
     }

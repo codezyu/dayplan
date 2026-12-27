@@ -1,0 +1,213 @@
+package com.codezyu.dayplan
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Scheduling consumes only this policy. The underlying measurements never go to GoDecision. */
+data class BodyPolicy(val encoded: String) {
+    private val values = JSONObject(encoded)
+    val light = values.getBoolean("light")
+    val pauseBy = if (values.isNull("pauseBy")) null else values.getInt("pauseBy")
+    val recoverUntil = if (values.isNull("recoverUntil")) null else values.getInt("recoverUntil")
+    // Avoid invalidating an entire workday for an updated display value.
+    val scheduleKey =
+        listOf(light, pauseBy, recoverUntil, values.getBoolean("offscreen")).joinToString("/")
+}
+
+internal enum class Priority(val label: String) {
+    NOW("优先休息"),
+    NEXT("下一步"),
+    WATCH("留意"),
+    RECORDED("观察中"),
+    UNKNOWN("待补充"),
+}
+
+internal data class BodyDomain(
+    val id: String,
+    val name: String,
+    val priority: Priority,
+    val state: String,
+    val basis: String,
+    val action: String,
+    val evidence: String,
+)
+
+internal data class BodyAssessment(
+    val domains: List<BodyDomain>,
+    val policy: BodyPolicy,
+    val workoutMinutes: Int?,
+    val pulseContext: String,
+) {
+    companion object {
+        fun from(data: JSONObject): BodyAssessment {
+            val list = data.getJSONArray("domains")
+            val domains =
+                List(list.length()) { i ->
+                    with(list.getJSONObject(i)) {
+                        BodyDomain(
+                            getString("id"),
+                            getString("name"),
+                            Priority.valueOf(getString("priority")),
+                            getString("state"),
+                            getString("basis"),
+                            getString("action"),
+                            getString("evidence"),
+                        )
+                    }
+                }
+            return BodyAssessment(
+                domains,
+                BodyPolicy(data.getJSONObject("regulation").toString()),
+                if (data.isNull("workoutMinutes")) null else data.getInt("workoutMinutes"),
+                data.getString("pulseContext"),
+            )
+        }
+    }
+}
+
+/** Only transitions and their local reference values are retained, not app names or tracks. */
+internal data class BodyPoint(val date: LocalDate, val minute: Int, val state: String) {
+    val labels: Map<String, String> by lazy {
+        val values = JSONObject(state).getJSONObject("states")
+        values.keys().asSequence().associateWith { values.getString(it) }
+    }
+
+    companion object {
+        fun from(now: LocalDateTime, b: DailyBoard): BodyPoint {
+            val states = JSONObject()
+            b.body.domains.forEach { states.put(it.id, it.state) }
+            val data =
+                JSONObject()
+                    .put("states", states)
+                    .put("screen", b.screenMinutes)
+                    .put("listening", b.musicMinutes)
+                    .put("activity", b.body.workoutMinutes)
+                    .put("steps", b.steps)
+                    .put("drink", b.water.recorded)
+                    .put("food", b.energy.recorded)
+            return BodyPoint(now.toLocalDate(), now.toLocalTime().minuteOfDay(), data.toString())
+        }
+    }
+}
+
+internal data class BodyFrame(
+    val profile: Profile,
+    val record: DayRecord,
+    val previous: Plan?,
+    val insight: Insight,
+    val band: BandResult,
+    val responses: Map<String, Response>,
+) {
+    fun observations(
+        now: LocalDateTime,
+        zone: ZoneId,
+        platform: PlatformTotals,
+        music: MusicTime,
+    ): JSONObject {
+        val today = insight.today
+        val date = now.toLocalDate()
+        val currentMs = now.atZone(zone).toInstant().toEpochMilli()
+        val first = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        fun seconds(ms: Long?) =
+            ms?.takeIf { it in first..currentMs }
+                ?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalTime().toSecondOfDay() }
+        val bandPulse =
+            if (today?.latestHrMs != null && today.latestHr != null)
+                PulseSample(today.latestHrMs, today.latestHr, "Band")
+            else null
+        val pulse =
+            listOfNotNull(bandPulse, platform.pulse)
+                .filter { seconds(it.ms) != null }
+                .maxByOrNull { it.ms }
+        val rest =
+            band.days
+                .filter { it.date < date && it.date >= date.minusDays(7) }
+                .mapNotNull { it.restingHr }
+        return JSONObject().apply {
+            put("sleepMinutes", today?.sleepMinutes)
+            put("sleepDelta", insight.delta)
+            put("restHr", today?.restingHr)
+            put("restHistory", JSONArray(rest))
+            put("sleepHr", today?.nightHr)
+            put("stress", today?.stress)
+            put("hrv", today?.hrv)
+            put("pulse", pulse?.bpm)
+            put("pulseAt", seconds(pulse?.ms))
+            put("pulseSource", pulse?.source)
+            put("lastStepAt", seconds(today?.lastStepMs))
+            put("activityAt", seconds(today?.activitySampleMs))
+            put("bandActivity", today?.activeMinutes)
+            put("signals", JSONArray(insight.signals.map { it.name }))
+            put("energy", record.changes.energy.name)
+            put("musicActive", music.playingSeconds != null && music.connected)
+            put("musicCovered", music.connected)
+            platform.workouts?.let { sessions ->
+                val windows = JSONArray()
+                for (work in sessions) {
+                    val start = seconds(maxOf(first, work.start)) ?: continue
+                    val end =
+                        if (work.end > currentMs) now.toLocalTime().toSecondOfDay() + 1
+                        else seconds(work.end) ?: continue
+                    if (end > start) windows.put(JSONArray().put(start).put(end))
+                }
+                put("workouts", windows)
+            }
+        }
+    }
+}
+
+internal data class BodySources(
+    val now: LocalDateTime,
+    val zone: ZoneId,
+    val local: List<IntakeLog>,
+    val platform: PlatformTotals,
+    val screen: ScreenUse,
+    val music: MusicTime,
+)
+
+/** Event-driven reads. Existing reminders can assess local signals without waking a sensor. */
+internal class BodyMonitor(private val app: DayApp) {
+    private val calculator = Wellbeing()
+
+    fun collect(now: LocalDateTime, health: PlatformTotals = PlatformTotals()): BodySources {
+        val day = now.toLocalDate()
+        val zone = ZoneId.systemDefault()
+        val instant = now.atZone(zone).toInstant()
+        val screen = ScreenReader.read(app, day, instant, zone)
+        val music = app.music.read(day, instant, zone, MusicListener.authorized(app))
+        val local =
+            app.store.intake(
+                day.minusDays(7).atStartOfDay(zone).toInstant().toEpochMilli(),
+                instant.toEpochMilli(),
+            )
+        return BodySources(now, zone, local, health, screen, music)
+    }
+
+    fun assess(frame: BodyFrame, sources: BodySources) =
+        with(sources) { calculator.compute(frame, now, zone, local, platform, screen, music) }
+
+    fun keep(board: DailyBoard, stamp: LocalDateTime, reminders: Boolean): DailyBoard {
+        val point = BodyPoint.from(stamp, board)
+        val recent = app.store.recentBody(point.date)
+        val last = recent.firstOrNull()
+        val changed =
+            last == null ||
+                last.date != point.date ||
+                last.labels != point.labels ||
+                point.minute - last.minute >= 15 ||
+                point.minute < last.minute
+        if (changed) app.store.recordBody(point)
+        if (reminders) app.store.saveAdvice(board)
+        return board.copy(
+            history =
+                if (changed)
+                    listOf(point) +
+                        recent.filterNot { it.date == point.date && it.minute == point.minute }
+                else recent
+        )
+    }
+}

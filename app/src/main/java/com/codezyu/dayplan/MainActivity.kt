@@ -170,7 +170,6 @@ class Assistant(application: Application) : AndroidViewModel(application) {
     )
 
     private var cachedHealth: HealthCache? = null
-    private val wellbeing by lazy { Wellbeing() }
 
     fun refreshSources() {
         sourceRevision++
@@ -200,15 +199,14 @@ class Assistant(application: Application) : AndroidViewModel(application) {
                         } catch (_: RuntimeException) {
                             PlatformTotals(available = HealthPlatform.available(app))
                         }
-                val usage = ScreenReader.read(app, day, instant, zone)
-                val music = app.music.read(day, instant, zone, MusicListener.authorized(app))
-                val since = day.minusDays(7).atStartOfDay(zone).toInstant().toEpochMilli()
-                val local = app.store.intake(since, instant.toEpochMilli())
-                wellbeing.compute(view, stamp, zone, local, health, usage, music).also {
-                    ensureActive()
-                    if (view.profile.reminders) app.store.saveAdvice(it)
-                }
+                val sources = app.body.collect(stamp, health)
+                ensureActive()
+                app.engine.refresh(stamp, readBand = false, observations = sources)
             }
+        if (result == null) {
+            board = null
+            return
+        }
         if (previous == null) cachedHealth = HealthCache(revision, stamp, result.platform)
         board = result
     }

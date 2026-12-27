@@ -60,6 +60,19 @@ object DayIcons {
     val WbTwilight =
         line("此刻", "M2 16H22 M5 20H19 M6 16A6 6 0 0 1 18 16 M12 3V6 M3 7L5 9 M21 7L19 9")
     val ViewTimeline = line("日程", "M5 4V20 M5 5H7 M5 12H7 M5 19H7 M11 5H20 M11 12H17 M11 19H20")
+    val Eyes =
+        line(
+            "眼睛",
+            "M2 12Q6 5 12 5Q18 5 22 12Q18 19 12 19Q6 19 2 12Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12",
+        )
+    val Mind = line("精神", "M9 21V17A8 8 0 1 1 19 9L21 13H18V17H14V21 M8 10L10 8L12 11L14 8")
+    val Ear =
+        line("耳朵", "M5 10A7 7 0 1 1 18 13L15 16L14 19A4 4 0 0 1 6 18 M9 10A3 3 0 1 1 14 12L12 14")
+    val Heart =
+        line(
+            "心率",
+            "M12 21L3.8 13Q0 8 4 4.5Q8 1 12 5.5Q16 1 20 4.5Q24 8 20.2 13Z M5.5 11H9L10.6 8.4L13 14L15 11H18.5",
+        )
     val Vitality =
         line("状态", "M2 12H7L10 5L14 19L17 12H22 M5 5A10 10 0 0 1 19 5 M5 19A10 10 0 0 0 19 19")
     val Drop =

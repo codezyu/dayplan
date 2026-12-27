@@ -1,8 +1,5 @@
 use super::{Amount, Exposure, Input};
-use crate::{
-    model::{Block, Kind},
-    state::Status,
-};
+use crate::model::{Block, Kind};
 use serde::Serialize;
 
 pub(super) fn is_meal(k: Kind) -> bool {
@@ -27,6 +24,7 @@ pub(super) fn assign(
     water: &Amount,
     energy: &Amount,
     eligible: &std::collections::HashSet<String>,
+    body: &crate::body::Assessment,
 ) -> Vec<Advice> {
     let now = input.now_seconds / 60;
     let mut next = vec![];
@@ -59,37 +57,60 @@ pub(super) fn assign(
             evidence,
         });
     };
-    if let Some(b) = break_slot {
-        if (movement || eligible.contains("W02"))
-            && (exposure.recent_minutes >= 50 || input.status == Status::Ease)
-        {
-            let why = if exposure.recent_minutes >= 50 {
+    let need = &body.regulation;
+    let current = available.iter().copied().find(|b| b.start <= now);
+    let quiet_now =
+        current.filter(|b| matches!(b.kind, Kind::Work | Kind::Free | Kind::Pause | Kind::Move));
+    // A short change of focus does not stand in for a cognitive break.
+    if exposure.visual_minutes >= 20 && !need.offscreen && eligible.contains("W02") {
+        if let Some(b) = quiet_now.filter(|b| b.kind == Kind::Work || b.kind == Kind::Free) {
+            add(
+                &mut next,
+                b,
+                "移开视线，看看远处",
                 format!(
-                    "这一段用屏约 {} 分钟，可能已坐了较久。",
-                    exposure.recent_minutes
+                    "眼睛已连续用屏约 {} 分钟，切换设备也会继续用眼。",
+                    exposure.visual_minutes
+                ),
+                "W02",
+            );
+        }
+    }
+    if let Some(b) = break_slot {
+        if need.mental_rest || need.offscreen || need.move_break {
+            let reason = if body.recent_motion {
+                "近期有活动记录，这一段优先让眼睛和精神休息。".into()
+            } else if need.offscreen {
+                format!(
+                    "本段用屏约 {} 分钟，近两小时共 {} 分钟。",
+                    exposure.recent_minutes, exposure.last_two_hours
                 )
             } else {
-                "今天的恢复信号提示可以放慢节奏。".into()
+                "今天适合短一些的专注时段，休息时先不处理消息。".into()
             };
-            if movement && !input.recent_motion {
-                add(&mut next, b, "起身走两分钟，放松肩背", why, "M01")
-            } else {
-                add(
-                    &mut next,
-                    b,
-                    "暂时离屏，看看远处",
-                    if input.recent_motion {
-                        "近期已有走动记录，可以让眼睛休息一下。".into()
-                    } else {
-                        why
-                    },
-                    "W02",
-                )
+            if movement && need.move_break {
+                add(&mut next, b, "离屏，起身走两分钟", reason, "M01")
+            } else if eligible.contains("W02") {
+                add(&mut next, b, "暂时离屏，看看远处", reason, "W02")
             }
         }
     }
+    if need.offscreen
+        && break_slot.is_none_or(|slot| slot.start > now + 5)
+        && eligible.contains("W02")
+    {
+        if let Some(b) = quiet_now.filter(|b| b.kind == Kind::Work) {
+            add(
+                &mut next,
+                b,
+                "先抬眼远眺，暂停看手机",
+                "固定工时内还没有完整的休息空档。".into(),
+                "W02",
+            )
+        }
+    }
     if let Some(b) = meal {
-        if b.start <= now + 45 || energy.below_usual {
+        if b.start <= now + 45 || need.food {
             let why = if energy.below_usual {
                 "已记摄入低于平常同一时段，可能有漏记。"
             } else {
@@ -104,44 +125,46 @@ pub(super) fn assign(
             )
         }
     }
-    if eligible.contains("N02") {
-        // Two hours is a prompt spacing preference, not a hydration requirement.
-        let since = now - input.water.last_minute.unwrap_or(input.profile.wake);
-        if since >= 120
-            && (water.below_usual || water.recorded.is_none() || input.water.last_minute.is_some())
+    if need.water && eligible.contains("N02") {
+        if let Some(b) = available
+            .iter()
+            .copied()
+            .find(|b| is_meal(b.kind) || matches!(b.kind, Kind::Free | Kind::Pause | Kind::Move))
         {
-            if let Some(b) = available.iter().copied().find(|b| {
-                is_meal(b.kind) || matches!(b.kind, Kind::Free | Kind::Pause | Kind::Move)
-            }) {
-                let why = if water.below_usual {
-                    "已记饮水少于平常同一时段。"
-                } else {
-                    "最近两小时没有新的饮水记录。"
-                };
-                add(&mut next, b, "如果还没喝水，喝几口水", why.into(), "N02")
-            }
+            let why = if water.below_usual {
+                "已记饮水少于平常同一时段。"
+            } else {
+                "最近两小时没有新的饮水记录。"
+            };
+            add(&mut next, b, "如果还没喝水，喝几口水", why.into(), "N02");
         }
     }
-    if exposure.music_bout >= 60 {
-        if let Some(b) = break_slot {
+    if need.quiet {
+        if let Some(b) = quiet_now.or(break_slot) {
             add(
                 &mut next,
                 b,
-                "暂停音乐，安静休息一会儿",
-                format!(
-                    "音乐已连续播放约 {} 分钟，未测量音量。",
-                    exposure.music_bout
-                ),
+                "暂停音乐，安静一会儿",
+                format!("这段已播放约 {} 分钟，没有音量读数。", exposure.music_bout),
                 "A01",
             )
         }
     }
+    if need.protect_sleep && input.profile.night() - now <= 180 {
+        if let Some(b) = available.iter().copied().find(|b| b.kind == Kind::Wind) {
+            add(
+                &mut next,
+                b,
+                "保留睡前放松时间",
+                "昨晚睡眠偏短，今晚减少临睡前的刺激。".into(),
+                "S02",
+            )
+        }
+    }
     if next.is_empty() {
-        if let Some(b) = available
-            .iter()
-            .copied()
-            .find(|b| b.kind == Kind::Pause || (b.kind == Kind::Move && movement))
-        {
+        if let Some(b) = available.iter().copied().find(|b| {
+            b.kind == Kind::Pause || (b.kind == Kind::Move && movement && !body.recent_motion)
+        }) {
             if b.kind == Kind::Pause {
                 add(
                     &mut next,

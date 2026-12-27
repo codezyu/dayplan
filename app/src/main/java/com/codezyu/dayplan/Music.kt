@@ -27,6 +27,8 @@ internal class MusicClock(private val store: Store) {
     private var connected = false
     private var started: Instant? = null
     private var checkpoint: Instant? = null
+    private var accruedMs = 0L
+    private var pausedAt: Instant? = null
 
     @Synchronized
     fun changed(
@@ -37,10 +39,20 @@ internal class MusicClock(private val store: Store) {
     ) {
         connected = available
         if (playing && available && started == null) {
+            if (pausedAt?.plusSeconds(10 * 60)?.isAfter(now) != true) accruedMs = 0L
+            pausedAt = null
             started = now
             checkpoint = now
         } else if (!playing || !available) {
             flush(now, zone)
+            started?.let {
+                accruedMs += (now.toEpochMilli() - it.toEpochMilli()).coerceAtLeast(0)
+                pausedAt = now
+            }
+            if (!available) {
+                pausedAt = null
+                accruedMs = 0
+            }
             started = null
             checkpoint = null
         }
@@ -65,13 +77,17 @@ internal class MusicClock(private val store: Store) {
         val total = if (ms > 0 || connected) (ms / 1000).toInt() else null
         val bout =
             started?.let {
-                ((now.toEpochMilli() - it.toEpochMilli()) / 1000).coerceAtLeast(0).toInt()
+                ((accruedMs + now.toEpochMilli() - it.toEpochMilli()) / 1000)
+                    .coerceAtLeast(0)
+                    .toInt()
             }
         return MusicTime(granted, connected, total, bout)
     }
 
     @Synchronized
     fun reset() {
+        accruedMs = 0
+        pausedAt = null
         started = null
         checkpoint = null
     }

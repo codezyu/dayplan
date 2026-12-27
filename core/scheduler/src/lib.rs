@@ -1,6 +1,7 @@
 //! Standalone planning library. All times and observations are supplied by the
 //! caller; this crate has no Android, database, clock, or network dependencies.
 mod activities;
+pub mod body;
 mod calendar;
 mod candidates;
 mod feedback;
@@ -26,7 +27,9 @@ use slots::Slots;
 
 pub fn schedule(req: &Request, knowledge: &Knowledge) -> Plan {
     let pace = req.pace.unwrap_or_else(|| req.recommended());
-    build(req, knowledge, pace)
+    let mut plan = build(req, knowledge, pace);
+    body::regulate(req, &mut plan, knowledge);
+    plan
 }
 
 fn build(req: &Request, knowledge: &Knowledge, pace: Pace) -> Plan {

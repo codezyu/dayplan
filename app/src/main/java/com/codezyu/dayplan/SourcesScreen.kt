@@ -28,7 +28,10 @@ fun SourcesScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
                 onClick = { vm.show(Panel.BAND) },
             )
         }
-        Label("优先读取 Band 已经同步的睡眠、心率、压力、步数和活动消耗。久坐提醒由手环自行触发，日序无法读取是否已经提醒。")
+        Label(
+            if (d.insight.today?.timedAccess == false) "目前可读每日摘要。点上方 Band，确认授权后可补充最近心率和活动采样时间。"
+            else "优先读取 Band 已同步的睡眠、心率、压力和活动。最近有步数不等于持续走动，日序无法读取手环的久坐提醒事件。"
+        )
         val granted = board?.platform?.granted ?: 0
         val available = HealthPlatform.available(activity)
         Tile {
@@ -60,7 +63,7 @@ fun SourcesScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
                     }
             }
         }
-        Label("授权后，日序在前台读取饮水与食物能量、步数、活动及总消耗。平台需要有其他应用写入的记录。不会把这些信息发给 AI。")
+        Label("授权后，日序在前台读取饮水、食物能量、步数、心率、运动时段及热量消耗。平台需要有其他应用写入的记录。不会把原始记录发给 AI。")
         SectionTitle("用屏与音乐")
         Tile {
             Item(

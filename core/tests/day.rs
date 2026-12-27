@@ -14,6 +14,136 @@ fn plan(req: &Value) -> Value {
     serde_json::from_str(&dayplan::plan(&req.to_string()).unwrap()).unwrap()
 }
 
+fn domain<'a>(out: &'a Value, id: &str) -> &'a Value {
+    out["body"]["domains"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == id)
+        .unwrap()
+}
+
+#[test]
+fn switching_to_a_phone_is_not_an_eye_or_attention_break() {
+    let mut req = request();
+    req["profile"]["office"] = json!(550);
+    let mut input = board(&req, 605);
+    input["plan"]["items"] = json!([{"id":"work","start":550,"end":595,"kind":"WORK","title":"工作","note":"","why":"","ids":[],"fixed":true,"work":true,"notify":true}]);
+    input["phone"] = json!([[595 * 60, 605 * 60]]);
+    input["musicSeconds"] = json!(4200);
+    input["playingSeconds"] = json!(4000);
+    input["physiology"] = json!({"musicActive":true,"musicCovered":true});
+    let active = plan(&input);
+    assert_eq!(active["exposure"]["screenMinutes"], 55);
+    for id in ["EYES", "MIND", "EARS"] {
+        assert_eq!(domain(&active, id)["priority"], "NOW")
+    }
+    input["nowSeconds"] = json!(607 * 60);
+    let looked_away = plan(&input);
+    assert_ne!(domain(&looked_away, "EYES")["priority"], "NOW");
+    assert_eq!(domain(&looked_away, "MIND")["priority"], "NOW");
+    input["nowSeconds"] = json!(611 * 60);
+    let rested = plan(&input);
+    assert_eq!(rested["exposure"]["recentMinutes"], 0);
+    assert_ne!(domain(&rested, "MIND")["priority"], "NOW");
+    assert_eq!(domain(&rested, "EARS")["priority"], "NOW");
+    assert_eq!(rested["exposure"]["lastTwoHours"], 55);
+}
+
+#[test]
+fn a_measured_pulse_is_classified_by_sample_time_not_sync_time() {
+    let mut input = board(&request(), 600);
+    input["physiology"] = json!({"pulse":128,"pulseAt":595*60,"pulseSource":"Band","restHr":55,"restHistory":[55,56,58,59],
+    "workouts":[[570*60,597*60],[580*60,598*60]]});
+    let out = plan(&input);
+    assert_eq!(out["body"]["pulseContext"], "运动时采样");
+    assert_eq!(out["body"]["workoutMinutes"], 28);
+    assert_eq!(out["body"]["regulation"]["recoverUntil"], 613);
+    assert_eq!(out["body"]["regulation"]["moveBreak"], false);
+    assert_eq!(out["body"]["regulation"]["light"], false);
+    assert!(domain(&out, "HEART")["basis"]
+        .as_str()
+        .unwrap()
+        .contains("近期中位数 57"));
+    input["physiology"]["pulseAt"] = json!(599 * 60);
+    assert_eq!(plan(&input)["body"]["pulseContext"], "运动后采样");
+    input["nowSeconds"] = json!(640 * 60);
+    let later = plan(&input);
+    assert_eq!(domain(&later, "HEART")["state"], "仅作历史参考");
+    assert!(later["body"]["regulation"]["recoverUntil"].is_null());
+    input["physiology"] = json!({"pulse":85,"pulseAt":630*60,"lastStepAt":629*60});
+    assert_eq!(plan(&input)["body"]["pulseContext"], "接近步数记录");
+    input["physiology"] = json!({});
+    assert_eq!(domain(&plan(&input), "HEART")["priority"], "UNKNOWN");
+}
+
+#[test]
+fn body_anticipates_rest_before_planning_and_preserves_hours() {
+    let mut req = request();
+    let old = plan(&req);
+    let mut observations = board(&req, 565);
+    observations["phone"] = json!([[520 * 60, 540 * 60]]);
+    let measured = plan(&observations);
+    assert_eq!(measured["body"]["regulation"]["pauseBy"], 570);
+    req["previous"] = old.clone();
+    req["op"] = json!("choices");
+    req["offset"] = json!(565);
+    req["regulation"] = measured["body"]["regulation"].clone();
+    let candidates = plan(&req);
+    let next = &candidates["local"];
+    assert_eq!(item(next, "break-am-0")["start"], 570);
+    assert_eq!(item(next, "break-am-0")["end"], 575);
+    let minutes = |day: &Value| {
+        day["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|b| b["work"] == true)
+            .map(|b| b["end"].as_i64().unwrap() - b["start"].as_i64().unwrap())
+            .sum::<i64>()
+    };
+    assert_eq!(minutes(next), minutes(&old));
+    assert_eq!(item(next, "lunch"), item(&old, "lunch"));
+    check(next, 420);
+    let mut at_break = req.clone();
+    at_break["previous"] = next.clone();
+    at_break["offset"] = json!(570);
+    at_break["regulation"]["offscreen"] = json!(true);
+    let held = plan(&at_break);
+    check(&held["local"], 420);
+    assert_eq!(item(&held["local"], "break-am-0")["start"], 570);
+    assert_eq!(item(&held["local"], "break-am-0")["end"], 575);
+    assert_eq!(minutes(&held["local"]), minutes(&old));
+    req["changes"]["deferred"] = json!({"break-am-0":615});
+    assert_eq!(item(&plan(&req)["local"], "break-am-0")["start"], 615);
+    req["changes"] =
+        json!({"energy":"AUTO","events":[{"start":565,"end":625,"name":"会议","working":true}]});
+    assert_eq!(item(&plan(&req)["local"], "event-565")["end"], 625);
+    req["profile"]["short"] = json!(false);
+    assert!(!plan(&req)["local"].to_string().contains("PAUSE"));
+}
+
+#[test]
+fn no_future_effects_and_no_double_counting_heavy_exercise() {
+    let mut req = request();
+    let mut before = board(&req, 500);
+    let initial = plan(&before);
+    assert_eq!(initial["exposure"]["screenMinutes"], 0);
+    before["physiology"] =
+        json!({"sleepMinutes":325,"restHr":61,"signals":["STEPS","ENERGY_KCAL"]});
+    let sensitive = plan(&before);
+    assert_eq!(sensitive["body"]["regulation"]["light"], true);
+    req["regulation"] = sensitive["body"]["regulation"].clone();
+    req["op"] = json!("choices");
+    let options = plan(&req);
+    assert_eq!(options["local"]["pace"], "LIGHT");
+    assert!(options["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["pace"] == "LIGHT"));
+}
+
 fn board(req: &Value, at: i32) -> Value {
     json!({"op":"wellbeing","nowSeconds":at*60,"plan":plan(req),"profile":req["profile"],"status":"USUAL","noExercise":false})
 }
@@ -47,6 +177,7 @@ fn dashboard_keeps_unknowns_and_respects_rest_and_meal_boundaries() {
     input["activeKcal"] = json!(233);
     input["musicSeconds"] = json!(4600);
     input["playingSeconds"] = json!(3700);
+    input["physiology"] = json!({"musicActive":true,"musicCovered":true});
     let out = plan(&input);
     assert!(out["exposure"]["phoneMinutes"].is_null());
     assert_eq!(out["exposure"]["computerMinutes"], 0);

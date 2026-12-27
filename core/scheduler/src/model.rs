@@ -82,6 +82,7 @@ pub struct Request {
     pub changes: Changes,
     pub pace: Option<Pace>,
     pub state: Option<crate::state::Status>,
+    pub regulation: Option<crate::body::Regulation>,
     pub previous: Option<Plan>,
     #[serde(default)]
     pub offset: Minute,

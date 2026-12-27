@@ -48,6 +48,7 @@ pub fn respond(
         req.changes.skipped.insert(id.into());
     }
     let mut next = build(&req, knowledge, old.pace);
+    crate::body::regulate(&req, &mut next, knowledge);
     if response == Response::Later && !next.items.iter().any(|b| b.id == id && b.start >= now + 10)
     {
         return Err("后面没有足够的空档，原安排已保留");

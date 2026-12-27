@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.health.connect.*
 import android.health.connect.datatypes.ActiveCaloriesBurnedRecord
 import android.health.connect.datatypes.AggregationType
+import android.health.connect.datatypes.ExerciseSessionRecord
+import android.health.connect.datatypes.HeartRateRecord
 import android.health.connect.datatypes.HydrationRecord
 import android.health.connect.datatypes.NutritionRecord
 import android.health.connect.datatypes.StepsRecord
@@ -40,6 +42,10 @@ internal data class IntakeLog(
     val id: Long? = null,
 )
 
+internal data class PulseSample(val ms: Long, val bpm: Int, val source: String)
+
+internal data class Workout(val start: Long, val end: Long)
+
 internal data class PlatformTotals(
     val available: Boolean = false,
     val granted: Int = 0,
@@ -48,6 +54,8 @@ internal data class PlatformTotals(
     val totalKcal: Int? = null,
     val steps: Int? = null,
     val recentSteps: Int? = null,
+    val pulse: PulseSample? = null,
+    val workouts: List<Workout>? = null,
 )
 
 internal object HealthPlatform {
@@ -64,6 +72,8 @@ internal object HealthPlatform {
             HealthPermissions.READ_TOTAL_CALORIES_BURNED,
             HealthPermissions.READ_ACTIVE_CALORIES_BURNED,
             HealthPermissions.READ_STEPS,
+            HealthPermissions.READ_HEART_RATE,
+            HealthPermissions.READ_EXERCISE,
         )
 
     suspend fun read(
@@ -116,12 +126,12 @@ private class PlatformReader(private val context: Context, private val granted: 
         return response?.get(type)
     }
 
-    private suspend fun <T : android.health.connect.datatypes.Record> entries(
+    private suspend fun <T : android.health.connect.datatypes.Record, R : Any> entries(
         type: Class<T>,
         period: TimeRangeFilter,
-        convert: (T) -> IntakeLog?,
-    ): List<IntakeLog> {
-        val result = mutableListOf<IntakeLog>()
+        convert: (T) -> R?,
+    ): List<R> {
+        val result = mutableListOf<R>()
         var token = -1L
         do {
             val query = ReadRecordsRequestUsingFilters.Builder(type).setTimeRangeFilter(period)
@@ -165,10 +175,34 @@ private class PlatformReader(private val context: Context, private val granted: 
                 }
         }
         val steps = HealthPermissions.READ_STEPS in granted
+        val pulse =
+            if (HealthPermissions.READ_HEART_RATE in granted)
+                entries(HeartRateRecord::class.java, day) { r ->
+                        r.samples
+                            .filter { it.time in midnight..now }
+                            .maxByOrNull { it.time }
+                            ?.let {
+                                PulseSample(
+                                    it.time.toEpochMilli(),
+                                    it.beatsPerMinute.toInt(),
+                                    "健康平台",
+                                )
+                            }
+                    }
+                    .maxByOrNull { it.ms }
+            else null
+        val workouts =
+            if (HealthPermissions.READ_EXERCISE in granted)
+                entries(ExerciseSessionRecord::class.java, day) { r ->
+                    Workout(maxOf(r.startTime, midnight).toEpochMilli(), r.endTime.toEpochMilli())
+                }
+            else null
         return PlatformTotals(
             true,
             granted.size,
             intake,
+            pulse = pulse,
+            workouts = workouts,
             activeKcal =
                 if (HealthPermissions.READ_ACTIVE_CALORIES_BURNED in granted)
                     total(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, day)
@@ -209,7 +243,7 @@ class HealthPolicyActivity : ComponentActivity() {
                         Logo()
                         Text("健康数据用途", style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            "在你授权后，日序会在前台读取 Android 健康平台的饮水、营养能量、步数、活动消耗与总消耗。用于展示当日记录、对比此前 7 天的同一时段，并结合日程安排休息和用餐。"
+                            "在你授权后，日序会在前台读取 Android 健康平台的饮水、营养能量、步数、心率、运动时段、活动消耗与总消耗。用于区分运动与休息、对比近期记录，安排休息和用餐。"
                         )
                         Text("健康平台数据只在本机处理，不写回健康平台，不上传给 AI。你可以随时在 Android 健康平台撤销权限。本机手动记录可在日序中删除。")
                         WideButton("知道了") { finish() }

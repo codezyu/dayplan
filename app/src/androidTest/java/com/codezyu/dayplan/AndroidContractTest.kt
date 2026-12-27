@@ -35,6 +35,85 @@ class AndroidContractTest {
         )
 
     @Test
+    fun timedBandGrantIsDifferentFromAnEmptyTimedSample() {
+        val columns =
+            readerColumns +
+                arrayOf(
+                    "latest_hr_bpm",
+                    "latest_hr_ms",
+                    "last_step_minute_ms",
+                    "activity_sample_ms",
+                )
+        fun row(times: Boolean): BandDay {
+            return MatrixCursor(columns).use { cursor ->
+                cursor.addRow(
+                    arrayOfNulls<Any>(columns.size).apply {
+                        this[0] = date.toString()
+                        this[6] = 1798298099000L
+                        if (times) {
+                            this[18] = 83L
+                            this[19] = 1798297920000L
+                            this[20] = 1798297620000L
+                            this[21] = 1798298040000L
+                        }
+                    }
+                )
+                BandReader.decode(cursor, date)!!
+            }
+        }
+        assertTrue(row(false).timedAccess)
+        assertNull(row(false).latestHrMs)
+        val sample = row(true)
+        assertEquals(83, sample.latestHr)
+        assertEquals(1798297920000L, sample.latestHrMs)
+        assertEquals(1798297620000L, sample.lastStepMs)
+        assertEquals(1798298040000L, sample.activitySampleMs)
+        assertNotEquals(sample.latestHrMs, sample.lastSync)
+    }
+
+    @Test
+    fun bodySignalsChangeFutureWorkAndAreRemembered() {
+        val app =
+            InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as DayApp
+        org.junit.Assume.assumeTrue(app.store.profile() == null)
+        val now = LocalDateTime.of(2026, 12, 28, 9, 25)
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val profile = Profile(age = Age.ADULT, reminders = false)
+        try {
+            assertNull(app.engine.setProfile(profile, now).error)
+            val original = app.engine.snapshot(now)!!.today.plan
+            val sources =
+                BodySources(
+                    now,
+                    zone,
+                    emptyList(),
+                    PlatformTotals(),
+                    ScreenUse(true, listOf(520 * 60 to 540 * 60)),
+                    MusicTime(true, true, 3900, 3900),
+                )
+            val report = app.engine.refresh(now, false, observations = sources)!!
+            assertEquals(45, report.screenMinutes)
+            assertEquals(570, report.body.policy.pauseBy)
+            assertEquals(570, report.plan.blocks.first { it.kind == Kind.PAUSE }.start)
+            assertEquals(original.workMinutes, report.plan.workMinutes)
+            assertEquals("NOW", report.body.domains.first { it.id == "EARS" }.priority.name)
+            assertEquals("NEXT", report.body.domains.first { it.id == "EYES" }.priority.name)
+            val first = app.store.recentBody(date)
+            assertTrue(first.first().labels.containsKey("MIND"))
+            val again = app.engine.refresh(now, false, observations = sources)!!
+            assertEquals(report.plan, again.plan)
+            assertEquals(first, app.store.recentBody(date))
+            val during = now.plusMinutes(5)
+            val rest =
+                app.engine.refresh(during, false, observations = sources.copy(now = during))!!
+            assertEquals(Kind.PAUSE, rest.plan.current(570)?.kind)
+            assertEquals(575, rest.plan.current(570)?.end)
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
     fun daySummaryDistinguishesNullsAndZero() {
         MatrixCursor(readerColumns).use { cursor ->
             cursor.addRow(
@@ -60,6 +139,7 @@ class AndroidContractTest {
                 )
             )
             val result = BandReader.decode(cursor, date)!!
+            assertFalse(result.timedAccess)
             assertNull(result.sleepMinutes)
             assertNull(result.activeMinutes)
             assertEquals(0, result.steps)

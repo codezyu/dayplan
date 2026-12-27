@@ -156,13 +156,14 @@ class PlannerReceiver : BroadcastReceiver() {
                                 }
                                 app.alarms.schedule(p, record.plan, responses, now)
                                 if (
-                                    slot in
-                                        setOf(
-                                            "lunch",
-                                            "dinner",
-                                            "work-${p.office}",
-                                            "work-${p.resume}",
-                                        )
+                                    slot.startsWith("break-") ||
+                                        slot in
+                                            setOf(
+                                                "lunch",
+                                                "dinner",
+                                                "work-${p.office}",
+                                                "work-${p.resume}",
+                                            )
                                 )
                                     app.engine.refresh(now)
                                 return@launch

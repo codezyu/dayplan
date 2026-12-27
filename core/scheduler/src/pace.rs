@@ -21,7 +21,12 @@ impl Request {
         match self.changes.energy.as_str() {
             "TIRED" => Pace::Light,
             "GOOD" => Pace::Long,
-            "AUTO" if self.state == Some(crate::state::Status::Ease) => Pace::Light,
+            "AUTO"
+                if self.state == Some(crate::state::Status::Ease)
+                    || self.regulation.as_ref().is_some_and(|body| body.light) =>
+            {
+                Pace::Light
+            }
             _ if self.later >= 3 && self.later > self.done => Pace::Long,
             _ => Pace::Usual,
         }

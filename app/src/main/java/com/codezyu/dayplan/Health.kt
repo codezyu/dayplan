@@ -24,6 +24,11 @@ data class BandDay(
     val awakeMinutes: Int? = null,
     val napMinutes: Int? = null,
     val energyKcal: Int? = null,
+    val latestHr: Int? = null,
+    val latestHrMs: Long? = null,
+    val lastStepMs: Long? = null,
+    val activitySampleMs: Long? = null,
+    val timedAccess: Boolean = false,
 )
 
 enum class Status(val title: String) {
@@ -54,6 +59,7 @@ data class Insight(
     val status: Status = Status.UNKNOWN,
     val signals: List<Signal> = emptyList(),
     val delta: Int? = null,
+    val regulation: BodyPolicy? = null,
 ) {
     val description: String
         get() =
