@@ -27,7 +27,8 @@ enum class Response {
     LATER,
 }
 
-class Store(ctx: Context) : SQLiteOpenHelper(ctx, "dayplan.db", null, 1) {
+class Store(ctx: Context, databaseName: String = "dayplan.db") :
+    SQLiteOpenHelper(ctx, databaseName, null, 1) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE option (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execSQL(

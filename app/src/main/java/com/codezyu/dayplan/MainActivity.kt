@@ -32,7 +32,10 @@ class MainActivity : ComponentActivity() {
                 vm.load()
                 vm.say("已获得 Band 每日摘要读取权限")
             } else
-                vm.say(if (result.resultCode == Activity.RESULT_CANCELED) "已取消授权" else "未能保留读取权限")
+                vm.say(
+                    if (result.resultCode == Activity.RESULT_CANCELED) "已取消授权"
+                    else "请先更新 Band，再授权读取完整的每日摘要"
+                )
         }
     private val permission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
@@ -153,9 +156,11 @@ class Assistant(application: Application) : AndroidViewModel(application) {
     }
 
     fun tick() {
+        val before = now.toLocalDate()
         now = LocalDateTime.now()
         val saved = data ?: return
-        if (planDate(now, saved.profile) != saved.today.plan.date) load()
+        if (now.toLocalDate() != before || planDate(now, saved.profile) != saved.today.plan.date)
+            load()
     }
 
     fun load() {

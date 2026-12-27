@@ -11,24 +11,91 @@ internal object NativePlan {
     external fun generate(request: String): String
 }
 
-class Planner {
-    fun build(date: LocalDate, p: Profile, c: Changes, info: Insight, pace: Pace? = null): Plan {
+data class Options(val local: Plan, val choices: List<Plan>)
+
+data class Revision(val plan: Plan, val changes: Changes)
+
+/** Android-to-engine adapter. The scheduler never receives app names or a model key. */
+class Planner(private val run: (String) -> String = NativePlan::generate) {
+    private fun request(date: LocalDate, p: Profile, c: Changes, info: Insight): JSONObject {
         val schedule =
             p.json().apply {
                 remove("officeApps")
                 remove("managed")
                 put("hasMessages", p.privateApps.isNotEmpty())
             }
-        val request =
-            JSONObject()
-                .put("profile", schedule)
-                .put("changes", c.json())
-                .put("date", date.toString())
-                .put("weekday", date.dayOfWeek.value)
-                .put("pace", pace?.name)
-                .put("delta", info.delta)
-                .put("later", info.laterBreaks)
-                .put("done", info.completedBreaks)
-        return planFrom(JSONObject(NativePlan.generate(request.toString())))
+        return JSONObject()
+            .put("profile", schedule)
+            .put("changes", c.json())
+            .put("date", date.toString())
+            .put("weekday", date.dayOfWeek.value)
+            .put("state", info.status.name)
+            .put("later", info.laterBreaks)
+            .put("done", info.completedBreaks)
+    }
+
+    private fun evaluate(payload: JSONObject) = JSONObject(run(payload.toString()))
+
+    fun build(date: LocalDate, p: Profile, c: Changes, info: Insight, pace: Pace? = null): Plan =
+        planFrom(evaluate(request(date, p, c, info).put("pace", pace?.name)))
+
+    fun candidates(
+        date: LocalDate,
+        p: Profile,
+        c: Changes,
+        info: Insight,
+        previous: Plan?,
+        offset: Int,
+    ): Options {
+        val answer =
+            evaluate(
+                request(date, p, c, info)
+                    .put("op", "choices")
+                    .put("previous", previous?.json())
+                    .put("offset", offset)
+            )
+        val choices = answer.getJSONArray("choices")
+        return Options(
+            planFrom(answer.getJSONObject("local")),
+            List(choices.length()) { planFrom(choices.getJSONObject(it)) },
+        )
+    }
+
+    fun merge(plan: Plan, previous: Plan, now: Int): Plan =
+        planFrom(
+            evaluate(
+                JSONObject()
+                    .put("op", "merge")
+                    .put("plan", plan.json())
+                    .put("previous", previous.json())
+                    .put("offset", now)
+            )
+        )
+
+    fun respond(
+        p: Profile,
+        saved: DayRecord,
+        info: Insight,
+        id: String,
+        response: Response,
+        offset: Int,
+    ): Result<Revision> {
+        val data =
+            evaluate(
+                request(saved.plan.date, p, saved.changes, info)
+                    .put("op", "respond")
+                    .put("previous", saved.plan.json())
+                    .put("itemId", id)
+                    .put("response", response.name)
+                    .put("offset", offset)
+            )
+        if (data.has("error"))
+            return Result.failure(IllegalArgumentException(data.getString("error")))
+        return Result.success(
+            Revision(
+                planFrom(data.getJSONObject("plan")),
+                changesFrom(data.getJSONObject("changes")),
+            )
+        )
     }
 }

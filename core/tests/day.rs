@@ -117,12 +117,67 @@ fn no_water_advice_if_unknown() {
 #[test]
 fn sleep_bias_and_report_override() {
     let mut req = request();
-    req["delta"] = json!(-40);
+    let estimate = plan(&json!({
+        "op":"estimate", "today":{"sleepMinutes":410},
+        "history":[{"sleepMinutes":450},{"sleepMinutes":440},{"sleepMinutes":460}]
+    }));
+    assert_eq!(estimate["sleepDelta"], -40);
+    assert_eq!(estimate["signals"], json!(["SHORT_SLEEP"]));
+    req["state"] = estimate["status"].clone();
     assert_eq!(plan(&req)["pace"], "LIGHT");
     req["changes"]["energy"] = json!("NORMAL");
     assert_eq!(plan(&req)["pace"], "USUAL");
     req["later"] = json!(4);
     assert_eq!(plan(&req)["pace"], "LONG");
+}
+
+#[test]
+fn candidates_are_distinct_and_keep_the_best_feasible_pace() {
+    let mut req = request();
+    req["op"] = json!("choices");
+    req["state"] = json!("EASE");
+    let options = plan(&req);
+    assert_eq!(options["local"]["pace"], "LIGHT");
+    assert_eq!(options["local"], options["choices"][0]);
+    assert_eq!(options["choices"].as_array().unwrap().len(), 3);
+    for candidate in options["choices"].as_array().unwrap() {
+        assert_eq!(candidate["issues"], json!([]));
+        check(candidate, 420);
+    }
+    req["profile"]["short"] = json!(false);
+    req["profile"]["movement"] = json!(false);
+    assert_eq!(plan(&req)["choices"].as_array().unwrap().len(), 1);
+    req["changes"]["overtime"] = json!(1380);
+    let no_options = plan(&req);
+    assert_eq!(no_options["choices"], json!([]));
+    assert_ne!(no_options["local"]["issues"], json!([]));
+}
+
+#[test]
+fn feedback_keeps_history_and_respects_fixed_blocks() {
+    let mut req = request();
+    req["previous"] = plan(&req);
+    req["op"] = json!("respond");
+    req["offset"] = json!(597);
+    req["itemId"] = json!("break-am-0");
+    req["response"] = json!("DONE");
+    let done = plan(&req);
+    check(&done["plan"], 420);
+    assert_eq!(item(&done["plan"], "break-am-0")["end"], 597);
+    assert_eq!(item(&done["plan"], "work-600")["start"], 597);
+    req["response"] = json!("LATER");
+    let late = plan(&req);
+    assert_eq!(late["changes"]["deferred"]["break-am-0"], 607);
+    assert_eq!(item(&late["plan"], "break-am-0")["start"], 607);
+    check(&late["plan"], 420);
+    req["response"] = json!("SKIP");
+    let skip = plan(&req);
+    assert_eq!(skip["changes"]["skipped"], json!(["break-am-0"]));
+    check(&skip["plan"], 420);
+    req["itemId"] = json!("night");
+    assert_eq!(plan(&req)["error"], "当前时段不能改动");
+    req["itemId"] = json!("missing");
+    assert_eq!(plan(&req)["error"], "日程已更新");
 }
 
 #[test]

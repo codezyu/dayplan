@@ -53,10 +53,13 @@ object GoDecision {
             val sleep =
                 when {
                     insight.delta == null -> "unknown"
-                    insight.delta!! < -30 -> "shorter than usual"
+                    Signal.SHORT_SLEEP in insight.signals -> "shorter than usual"
                     else -> "near or above usual"
                 }
             appendLine("Estimated sleep vs recent baseline: $sleep.")
+            appendLine(
+                "Local pacing estimate: ${insight.status.name}. Prefer shorter focus blocks for EASE. Honor explicit user preferences."
+            )
             appendLine(
                 "Explicit recent break deferrals: ${insight.laterBreaks}. Confirmed breaks: ${insight.completedBreaks}."
             )

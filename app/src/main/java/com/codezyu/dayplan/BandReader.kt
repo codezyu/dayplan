@@ -13,26 +13,12 @@ enum class BandAccess(val label: String) {
     UNAVAILABLE("暂时无法读取"),
 }
 
-data class BandResult(val access: BandAccess, val days: List<BandDay> = emptyList()) {
-    fun insight(date: LocalDate, later: Int = 0, completed: Int = 0): Insight {
-        val history =
-            days
-                .filter { it.date < date && it.date >= date.minusDays(7) }
-                .mapNotNull { it.sleepMinutes }
-        return Insight(
-            days.firstOrNull { it.date == date },
-            history.takeIf { it.size >= 3 }?.average()?.toInt(),
-            history.size,
-            later,
-            completed,
-        )
-    }
-}
+data class BandResult(val access: BandAccess, val days: List<BandDay> = emptyList())
 
 /** Band's read-only, user-granted provider. Never starts Bluetooth or asks Band to synchronize. */
 class BandReader(private val context: Context) {
     companion object {
-        val uri: Uri = Uri.parse("content://com.codezyu.band.health/days")
+        val uri: Uri = Uri.parse("content://com.codezyu.band.health/summary")
 
         fun request() =
             Intent().setClassName("com.codezyu.band", "com.codezyu.band.data.GrantActivity")
@@ -55,6 +41,17 @@ class BandReader(private val context: Context) {
                 value("steps")?.toInt(),
                 value("active_minutes")?.toInt(),
                 value("last_sync_ms"),
+                restingHr = value("resting_hr_bpm")?.toInt(),
+                nightHr = value("sleep_avg_hr_bpm")?.toInt(),
+                stress = value("stress_avg")?.toInt(),
+                hrv = value("hrv_avg_ms")?.toInt(),
+                spo2 = value("spo2_avg_pct")?.toInt(),
+                deepMinutes = value("deep_sleep_minutes")?.toInt(),
+                lightMinutes = value("light_sleep_minutes")?.toInt(),
+                remMinutes = value("rem_sleep_minutes")?.toInt(),
+                awakeMinutes = value("awake_minutes")?.toInt(),
+                napMinutes = value("nap_minutes")?.toInt(),
+                energyKcal = value("active_energy_kcal")?.toInt(),
             )
         }
     }

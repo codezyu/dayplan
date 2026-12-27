@@ -96,27 +96,6 @@ data class Profile(
         }
 }
 
-data class BandDay(
-    val date: LocalDate,
-    val sleepStart: Long? = null,
-    val sleepEnd: Long? = null,
-    val sleepMinutes: Int? = null,
-    val steps: Int? = null,
-    val activeMinutes: Int? = null,
-    val lastSync: Long? = null,
-)
-
-data class Insight(
-    val today: BandDay? = null,
-    val baselineMinutes: Int? = null,
-    val baselineCount: Int = 0,
-    val laterBreaks: Int = 0,
-    val completedBreaks: Int = 0,
-) {
-    val delta: Int?
-        get() = today?.sleepMinutes?.let { slept -> baselineMinutes?.let { slept - it } }
-}
-
 data class Appointment(
     val start: Int,
     val end: Int,

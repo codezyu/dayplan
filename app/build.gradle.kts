@@ -11,8 +11,8 @@ android {
         applicationId = "com.codezyu.dayplan"
         minSdk = 26
         targetSdk = 35
-        versionCode = 202
-        versionName = "0.2.2"
+        versionCode = 300
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }
@@ -48,6 +48,8 @@ val buildNative by
         workingDir(rootDir)
         inputs.files(
             fileTree("../core/src"),
+            fileTree("../core/scheduler/src"),
+            file("../core/scheduler/Cargo.toml"),
             file("../core/Cargo.toml"),
             file("../core/Cargo.lock"),
             file("../tools/native.py"),

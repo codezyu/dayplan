@@ -210,13 +210,11 @@ fun Detail(block: Block, vm: Assistant, activity: MainActivity) {
             val d = vm.data
             if (block.kind == Kind.PAUSE || block.kind == Kind.MOVE) {
                 if (d != null && d.today.plan.blocks.any { it === block }) {
-                    val delta = d.insight.delta
                     val context =
                         when {
                             d.today.changes.energy != Energy.AUTO ->
-                                "你反馈的状态为“${d.today.changes.energy.label}”。"
-                            delta != null && delta < -30 ->
-                                "昨晚手环记录的睡眠比近期均值少 ${(-delta).duration()}。"
+                                "今天的手动修正为“${d.today.changes.energy.label}”。"
+                            d.insight.signals.isNotEmpty() -> d.insight.description + "。"
                             d.insight.laterBreaks >= 3 ->
                                 "过去两周，你有 ${d.insight.laterBreaks} 次短休延后记录。"
                             else -> "参考了你设置的可用时段。"

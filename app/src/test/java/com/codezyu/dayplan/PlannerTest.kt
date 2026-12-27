@@ -101,15 +101,48 @@ class PlannerTest {
             BandResult(
                 BandAccess.CONNECTED,
                 listOf(
-                    BandDay(date, 5, 6, null, 0, null, 123456789),
+                    BandDay(
+                        date,
+                        5,
+                        6,
+                        null,
+                        0,
+                        null,
+                        123456789,
+                        restingHr = 63,
+                        energyKcal = 12345,
+                    ),
                     BandDay(date.minusDays(1), sleepMinutes = 420),
                     BandDay(date.minusDays(2), sleepMinutes = 430),
                     BandDay(date.minusDays(3), sleepMinutes = 425),
+                    BandDay(date.minusDays(8), sleepMinutes = 300),
+                    BandDay(date.plusDays(1), sleepMinutes = 510),
                 ),
             )
-        assertEquals(null, data.insight(date).delta)
-        assertEquals(0, data.insight(date).today!!.steps)
-        assertEquals(425, data.insight(date).baselineMinutes)
+        val estimator = DailyEstimator { payload ->
+            val request = JSONObject(payload)
+            assertEquals("estimate", request.getString("op"))
+            val today = request.getJSONObject("today")
+            assertTrue(today.isNull("sleepMinutes"))
+            assertEquals(0, today.getInt("steps"))
+            assertEquals(63, today.getInt("restingHr"))
+            assertEquals(3, request.getJSONArray("history").length())
+            assertEquals(
+                420,
+                request.getJSONArray("history").getJSONObject(0).getInt("sleepMinutes"),
+            )
+            """{"status":"UNKNOWN","signals":[],"sleepMean":425,"sleepCount":3,"sleepDelta":null}"""
+        }
+        val info = estimator.estimate(data, date)
+        assertNull(info.delta)
+        assertEquals(Status.UNKNOWN, info.status)
+        assertEquals(0, info.today!!.steps)
+        assertEquals(425, info.baselineMinutes)
+        assertEquals(3, info.baselineCount)
+        assertEquals(
+            Insight(laterBreaks = 2),
+            estimator.estimate(BandResult(BandAccess.READY), date, later = 2),
+        )
         val sensitive =
             plan.copy(
                 blocks =
@@ -119,13 +152,21 @@ class PlannerTest {
             GoDecision.request(
                 listOf(sensitive, plan.copy(pace = Pace.LONG)),
                 Changes(events = listOf(Appointment(720, 760, "医院", false))),
-                data.insight(date),
+                info,
                 Knowledge(File("src/main/assets/knowledge.json").readText()),
             )
         val body = json.toString()
-        listOf("个人隐私", "123456789", "医院", date.toString(), "secret").forEach {
-            assertFalse(body.contains(it))
-        }
+        listOf(
+                "个人隐私",
+                "123456789",
+                "医院",
+                date.toString(),
+                "secret",
+                "restingHr",
+                "energyKcal",
+                "12345",
+            )
+            .forEach { assertFalse(body.contains(it)) }
         assertEquals(
             2,
             json
@@ -165,14 +206,25 @@ class PlannerTest {
     }
 
     @Test
-    fun changedPlanRetainsHistory() {
-        val revised = plan.copy(blocks = listOf(work.copy(end = 720))).preserveElapsed(plan, 640)
-        assertEquals(5, revised.restMinutes)
-        assertEquals(work, revised.blocks.first())
-        assertEquals(175, revised.workMinutes)
-        assertEquals(5, plan.restMinutes)
-        val finished = plan.finished(pause, 597)
-        assertEquals(2, finished.restMinutes)
-        assertEquals(178, finished.workMinutes)
+    fun choicesPassStateAndPreviousPlanWithoutAppNames() {
+        val planner = Planner { payload ->
+            val request = JSONObject(payload)
+            assertEquals("choices", request.getString("op"))
+            assertEquals("EASE", request.getString("state"))
+            assertEquals(640, request.getInt("offset"))
+            assertEquals(plan, planFrom(request.getJSONObject("previous")))
+            assertTrue(request.getJSONObject("profile").getBoolean("hasMessages"))
+            assertFalse(payload.contains("private.chat"))
+            assertFalse(payload.contains("office.chat"))
+            JSONObject()
+                .put("local", plan.json())
+                .put("choices", org.json.JSONArray().put(plan.json()))
+                .toString()
+        }
+        val profile = p.copy(managed = setOf("private.chat"), officeApps = setOf("office.chat"))
+        val options =
+            planner.candidates(date, profile, Changes(), Insight(status = Status.EASE), plan, 640)
+        assertEquals(plan, options.local)
+        assertEquals(listOf(plan), options.choices)
     }
 }

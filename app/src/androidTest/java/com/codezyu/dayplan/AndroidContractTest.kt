@@ -21,22 +21,103 @@ class AndroidContractTest {
             "steps",
             "active_minutes",
             "last_sync_ms",
+            "resting_hr_bpm",
+            "sleep_avg_hr_bpm",
+            "stress_avg",
+            "hrv_avg_ms",
+            "spo2_avg_pct",
+            "deep_sleep_minutes",
+            "light_sleep_minutes",
+            "rem_sleep_minutes",
+            "awake_minutes",
+            "nap_minutes",
+            "active_energy_kcal",
         )
 
     @Test
     fun daySummaryDistinguishesNullsAndZero() {
         MatrixCursor(readerColumns).use { cursor ->
-            cursor.addRow(arrayOf<Any?>("$date", 1000L, 20000L, null, 0L, null, 1234L))
+            cursor.addRow(
+                arrayOf<Any?>(
+                    "$date",
+                    1000L,
+                    20000L,
+                    null,
+                    0L,
+                    null,
+                    1234L,
+                    56L,
+                    61L,
+                    41L,
+                    48L,
+                    97L,
+                    null,
+                    null,
+                    null,
+                    0L,
+                    15L,
+                    210L,
+                )
+            )
             val result = BandReader.decode(cursor, date)!!
             assertNull(result.sleepMinutes)
             assertNull(result.activeMinutes)
             assertEquals(0, result.steps)
             assertEquals(1234L, result.lastSync)
+            assertEquals(0, result.awakeMinutes)
+            assertEquals(48, result.hrv)
             assertNull(BandReader.decode(cursor, date.plusDays(1)))
         }
         MatrixCursor(readerColumns).use { cursor ->
-            cursor.addRow(arrayOf<Any?>("$date", null, null, null, null, null, null))
+            cursor.addRow(arrayOfNulls<Any>(readerColumns.size).apply { this[0] = date.toString() })
             assertEquals(BandDay(date), BandReader.decode(cursor, date))
+        }
+        MatrixCursor(readerColumns).use { cursor ->
+            cursor.addRow(
+                arrayOf<Any?>(
+                    "$date",
+                    1000L,
+                    20000L,
+                    438L,
+                    7809L,
+                    null,
+                    1234L,
+                    56L,
+                    61L,
+                    41L,
+                    48L,
+                    97L,
+                    90L,
+                    267L,
+                    81L,
+                    12L,
+                    15L,
+                    210L,
+                )
+            )
+            assertEquals(
+                BandDay(
+                    date,
+                    1000L,
+                    20000L,
+                    438,
+                    7809,
+                    null,
+                    1234L,
+                    56,
+                    61,
+                    41,
+                    48,
+                    97,
+                    90,
+                    267,
+                    81,
+                    12,
+                    15,
+                    210,
+                ),
+                BandReader.decode(cursor, date),
+            )
         }
     }
 
@@ -58,15 +139,29 @@ class AndroidContractTest {
             next.blocks.first { it.id == "wind" },
         )
         assertEquals(next, planFrom(next.json()))
-        val tired =
-            planner.build(
-                date,
-                p,
-                Changes(),
-                Insight(today = BandDay(date, sleepMinutes = 370), baselineMinutes = 438),
-            )
+        val previous =
+            (1L..3L).map {
+                BandDay(date.minusDays(it), sleepMinutes = 438, restingHr = 56, stress = 41)
+            }
+        fun estimate(today: BandDay) =
+            DailyEstimator().estimate(BandResult(BandAccess.CONNECTED, previous + today), date)
+        val info = estimate(BandDay(date, sleepMinutes = 370))
+        assertEquals(Status.EASE, info.status)
+        assertEquals(-68, info.delta)
+        assertEquals(listOf(Signal.SHORT_SLEEP), info.signals)
+        val tired = planner.build(date, p, Changes(), info)
         assertEquals(Pace.LIGHT, tired.pace)
         assertEquals(Kind.SLEEP, tired.current(1440)!!.kind)
+        val multi = estimate(BandDay(date, restingHr = 60, stress = 45))
+        assertEquals(Status.EASE, multi.status)
+        assertEquals(listOf(Signal.RESTING_HR, Signal.STRESS), multi.signals)
+        val options = planner.candidates(date, p, Changes(), multi, null, 0)
+        assertEquals(tired, options.local)
+        assertEquals(options.local, options.choices.first())
+        assertTrue(options.choices.all { it.conflicts.isEmpty() })
+        assertEquals(options.choices.size, options.choices.map { it.pace }.distinct().size)
+        val merged = planner.merge(tired, initial, 640)
+        assertEquals(initial.current(595), merged.current(595))
     }
 
     @Test

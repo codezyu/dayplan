@@ -322,20 +322,7 @@ fun Home(vm: Assistant, d: Dashboard) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionTitle("今日状态") { Label(calendar.plan.pace.label + "节奏 · " + calendar.decision) }
             Tile {
-                Box(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                    Segments(Energy.entries.map { it.label }, calendar.changes.energy.ordinal) {
-                        val level = Energy.entries[it]
-                        vm.run {
-                            vm.app.engine.change(
-                                Edit(
-                                    calendar.plan.date,
-                                    calendar.changes.copy(energy = level),
-                                    "今日节奏已更新",
-                                )
-                            )
-                        }
-                    }
-                }
+                StateSummary(vm, d)
                 val day = d.insight.today
                 Row(
                     Modifier.fillMaxWidth()
@@ -348,7 +335,7 @@ fun Home(vm: Assistant, d: Dashboard) {
                         Icon(DayIcons.Watch, null, Modifier.size(21.dp), tint = palette.primary)
                         Text("连接 Band", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
-                        Label("读取睡眠与步数")
+                        Label("授权每日健康摘要")
                     } else {
                         Icon(DayIcons.Bedtime, null, Modifier.size(20.dp), tint = palette.primary)
                         Text(
@@ -387,4 +374,41 @@ fun Home(vm: Assistant, d: Dashboard) {
         }
         Spacer(Modifier.height(2.dp))
     }
+}
+
+@Composable
+private fun StateSummary(vm: Assistant, d: Dashboard) {
+    val record = d.calendarToday
+    val energy = record.changes.energy
+    val auto = energy == Energy.AUTO
+    val estimate = d.insight
+    var adjusting by remember(record.plan.date) { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                if (auto) "自动 · ${estimate.status.title}" else "今日修正 · ${energy.label}",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.primary,
+            )
+            Label(if (auto) estimate.description else "仅今天有效。自动估计为“${estimate.status.title}”。")
+        }
+        TextButton(onClick = { adjusting = !adjusting }) { Text(if (adjusting) "收起" else "修正") }
+    }
+    if (adjusting) {
+        Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Segments(Energy.entries.map { it.label }, energy.ordinal) {
+                val selected = Energy.entries[it]
+                vm.run(onSaved = { adjusting = false }) {
+                    vm.app.engine.change(
+                        Edit(record.plan.date, record.changes.copy(energy = selected), "今日节奏已更新")
+                    )
+                }
+            }
+        }
+    }
+    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = palette.outlineVariant)
 }

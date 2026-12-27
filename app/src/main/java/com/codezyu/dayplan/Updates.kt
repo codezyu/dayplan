@@ -135,10 +135,10 @@ fun UpdateScreen(vm: Assistant, activity: MainActivity) {
             else vm.say("尚未允许安装，已保留下载的安装包")
         }
     PanelPage("检查更新", vm) {
-        Tile { Item("日序  ${BuildConfig.VERSION_NAME}", "当前版本", DayIcons.WbTwilight) }
+        Tile { Item("日序  ${BuildConfig.VERSION_NAME} 测试版", "当前版本", DayIcons.WbTwilight) }
         when {
             state.checking -> {
-                Label("正在检查 GitHub 上的最新正式版…")
+                Label("正在检查 GitHub 上的最新测试版…")
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             release == null -> {
@@ -147,7 +147,7 @@ fun UpdateScreen(vm: Assistant, activity: MainActivity) {
                 WideButton("重新检查") { vm.updates.check() }
             }
             else -> {
-                SectionTitle("发现新版本  ${release.version}") {
+                SectionTitle("发现新版本  ${release.version} 测试版") {
                     Label(String.format(Locale.ROOT, "%.1f MB", release.bytes / 1048576.0))
                 }
                 if (release.notes.isNotBlank()) {

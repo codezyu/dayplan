@@ -155,7 +155,15 @@ class PlannerReceiver : BroadcastReceiver() {
                                     app.alarms.post(day, it)
                                 }
                                 app.alarms.schedule(p, record.plan, responses, now)
-                                if (slot == "lunch" || slot == "work-${p.office}")
+                                if (
+                                    slot in
+                                        setOf(
+                                            "lunch",
+                                            "dinner",
+                                            "work-${p.office}",
+                                            "work-${p.resume}",
+                                        )
+                                )
                                     app.engine.refresh(now)
                                 return@launch
                             }

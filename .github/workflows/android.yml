@@ -30,7 +30,7 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --target aarch64-linux-android,x86_64-linux-android
           echo "RUSTUP_TOOLCHAIN=1.88.0" >> "$GITHUB_ENV"
       - name: Test Rust scheduler
-        run: cargo test --locked --manifest-path core/Cargo.toml
+        run: cargo test --workspace --locked --manifest-path core/Cargo.toml
       - name: Check Android and build release
         run: |
           ./gradlew --console=plain :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest

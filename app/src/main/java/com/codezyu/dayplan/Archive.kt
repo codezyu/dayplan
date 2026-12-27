@@ -193,17 +193,33 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
                     else "暂无记录",
                 )
 
+                Item("深睡", end = day.deepMinutes?.duration() ?: "未记录")
+                Item("浅睡", end = day.lightMinutes?.duration() ?: "未记录")
+                Item("快速眼动（REM）", end = day.remMinutes?.duration() ?: "未记录")
+                Item("清醒", end = day.awakeMinutes?.duration() ?: "未记录")
+                Item("午睡", end = day.napMinutes?.duration() ?: "未记录")
+            }
+            SectionTitle("心率与活动")
+            Tile {
+                Item("静息心率", end = day.restingHr?.let { "$it 次/分" } ?: "未记录")
+                Item("睡眠平均心率", end = day.nightHr?.let { "$it 次/分" } ?: "未记录")
+                Item("平均压力", end = day.stress?.toString() ?: "未记录")
+                Item("心率变异性（HRV）", end = day.hrv?.let { "$it 毫秒" } ?: "未记录")
+                Item("平均血氧", end = day.spo2?.let { "$it%" } ?: "未记录")
                 Item("活动时间", end = day.activeMinutes?.duration() ?: "设备未提供")
+                Item("活动消耗", end = day.energyKcal?.let { "$it 千卡" } ?: "未记录")
             }
             val info = d.insight
+            SectionTitle("自动估计 · ${info.status.title}")
+            Label(info.description)
             Label(
                 info.baselineMinutes?.let {
                     "此前 7 天有 ${info.baselineCount} 晚有效记录，平均睡眠 ${it.duration()}。"
                 } ?: "此前 7 天有效记录不足 3 晚，暂不比较睡眠变化。"
             )
-            Label("只比较手环记录的睡眠时长，睡眠区间可能包含清醒时间。")
+            Label("分项对比过去 7 天，每项至少需 3 天有效记录。睡眠不足或多类数据变化时建议放慢节奏。血氧只展示。估计用于安排时间，不代表医学结论。")
         }
-        Label("只读取 Band 已同步的本机摘要。可随时从任一应用撤销授权。")
+        Label("由 Band 提供已同步的每日摘要，可从任一应用撤销授权。首次使用请将 Band 更新至支持统一摘要的版本。")
         if (d.band.access == BandAccess.CONNECTED || d.band.access == BandAccess.UNAVAILABLE) {
             WideButton("重新读取") { vm.load() }
             TextButton(
