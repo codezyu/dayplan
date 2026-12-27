@@ -48,55 +48,66 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
         if (board.advice.isNotEmpty()) {
             SectionTitle("接下来做什么")
             Tile {
-                board.advice.forEachIndexed { index, tip ->
-                    val block = board.plan.blocks.first { it.id == tip.id }
-                    if (index > 0)
-                        HorizontalDivider(
-                            Modifier.padding(horizontal = 16.dp),
-                            color = palette.outlineVariant,
-                        )
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clickable { vm.detail = block }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.widthIn(min = 50.dp),
-                        ) {
-                            Text(
-                                if (block.covers(vm.now.offsetFrom(board.plan.date))) "现在"
-                                else tip.at.clock(),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.primary,
+                board.advice
+                    .groupBy { it.id }
+                    .values
+                    .forEachIndexed { index, tips ->
+                        val tip = tips.first()
+                        val block = board.plan.blocks.first { it.id == tip.id }
+                        if (index > 0)
+                            HorizontalDivider(
+                                Modifier.padding(horizontal = 16.dp),
+                                color = palette.outlineVariant,
                             )
-                            Label(
-                                when (block.kind) {
-                                    Kind.PAUSE -> "短休"
-                                    Kind.FREE -> "空档"
-                                    else -> block.title
-                                },
-                                Modifier.widthIn(max = 70.dp),
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { vm.detail = block }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.widthIn(min = 50.dp),
+                            ) {
+                                Text(
+                                    if (block.covers(vm.now.offsetFrom(board.plan.date))) "现在"
+                                    else tip.at.clock(),
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.primary,
+                                )
+                                Label(
+                                    when (block.kind) {
+                                        Kind.PAUSE -> "短休"
+                                        Kind.FREE -> "空档"
+                                        else -> block.title
+                                    },
+                                    Modifier.widthIn(max = 70.dp),
+                                )
+                            }
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                tips.forEachIndexed { i, action ->
+                                    if (i > 0) Spacer(Modifier.height(5.dp))
+                                    Text(
+                                        action.title,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 16.sp,
+                                    )
+                                    Label(action.reason)
+                                }
+                            }
+                            Icon(
+                                DayIcons.ChevronRight,
+                                null,
+                                Modifier.size(16.dp),
+                                tint = palette.onSurfaceVariant,
                             )
                         }
-                        Column(
-                            Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(tip.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                            Label(tip.reason)
-                        }
-                        Icon(
-                            DayIcons.ChevronRight,
-                            null,
-                            Modifier.size(16.dp),
-                            tint = palette.onSurfaceVariant,
-                        )
                     }
-                }
             }
         }
         ScreenTime(vm, board)
@@ -117,7 +128,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
             )
             Item(
                 "总消耗",
-                "健康平台 · 含静息消耗",
+                "健康平台估算 · 含静息消耗",
                 DayIcons.Vitality,
                 end = board.totalKcal?.let { "$it 千卡" } ?: "未记录",
             )
@@ -128,7 +139,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                 end = "已确认 ${board.mealsDone} 餐",
             )
         }
-        Label("计划吃饭不代表实际摄入。没有当天记录时，参考过去 7 天同一时刻前的记录中位数，至少需要 3 天。两个来源同项取较大值。")
+        Label("计划吃饭不代表实际摄入。没有当天记录时，参考过去 7 天同一时刻前的记录中位数，至少需要 3 天。两处记录数量相同且相差不超过 5 分钟时合并。")
         if (!d.profile.waterAllowed || d.profile.age == Age.UNKNOWN) {
             Tile {
                 Item(

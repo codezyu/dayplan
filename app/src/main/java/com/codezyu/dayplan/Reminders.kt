@@ -152,7 +152,7 @@ class PlannerReceiver : BroadcastReceiver() {
                             val responses = app.store.responses(day)
                             if (record != null) {
                                 record.plan.due(p, responses, now.offsetFrom(day), slot)?.let {
-                                    app.alarms.post(day, it)
+                                    app.alarms.post(day, app.store.applyAdvice(day, it))
                                 }
                                 app.alarms.schedule(p, record.plan, responses, now)
                                 if (

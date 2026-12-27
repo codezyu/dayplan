@@ -40,8 +40,9 @@ internal class ScreenIntervals(private val start: Long, private val until: Long)
                 locked = false
                 lit = true
             }
-            Event.DEVICE_SHUTDOWN,
-            Event.DEVICE_STARTUP -> {
+            // Android can deliver SCREEN_INTERACTIVE just before DEVICE_STARTUP.
+            // Close the old interval at shutdown and keep the new screen-on event.
+            Event.DEVICE_SHUTDOWN -> {
                 lit = false
                 locked = false
             }

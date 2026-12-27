@@ -134,6 +134,7 @@ fun CalendarScreen(vm: Assistant, d: Dashboard) {
         }
     }
     val base = remember(first, p) { vm.app.planner.dayLabel(first, p) }
+    val holidays = remember(today, p) { vm.app.planner.upcoming(today, p) }
     PanelPage(
         "休假与加班",
         vm,
@@ -193,6 +194,27 @@ fun CalendarScreen(vm: Assistant, d: Dashboard) {
                 DayMode.AUTO -> "撤销所选日期的申报，恢复节假日、调休和每周作息。"
             } + " 已过去的时段不变。"
         )
+        if (holidays.isNotEmpty()) {
+            SectionTitle("近期放假与调休") { Label("点选填入日期") }
+            Tile {
+                holidays.take(3).forEach { day ->
+                    val span =
+                        if (day.first == day.last) day.first.format(dayFormat)
+                        else day.first.format(dayFormat) + " – " + day.last.format(dayFormat)
+                    Item(
+                        day.name + " · " + if (day.working) "调休上班" else "放假",
+                        span,
+                        DayIcons.Event,
+                        onClick = {
+                            val start = maxOf(today, day.first)
+                            first = start
+                            last = day.last
+                            vm.error = null
+                        },
+                    )
+                }
+            }
+        }
         if (entries.isNotEmpty()) {
             SectionTitle("已申报")
             Tile {

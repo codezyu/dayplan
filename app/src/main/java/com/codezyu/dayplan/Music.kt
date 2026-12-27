@@ -48,6 +48,7 @@ internal class MusicClock(private val store: Store) {
 
     private fun flush(now: Instant, zone: ZoneId) {
         var at = checkpoint ?: return
+        if (now <= at) return
         while (at < now) {
             val date = at.atZone(zone).toLocalDate()
             val end = minOf(now, date.plusDays(1).atStartOfDay(zone).toInstant())

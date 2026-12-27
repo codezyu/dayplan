@@ -12,6 +12,32 @@ import org.junit.runner.RunWith
 /** Keep this fixture independent of the current serializers and schema. */
 @RunWith(AndroidJUnit4::class)
 class UpgradeTest {
+    @Test
+    fun musicSessionsSplitAtMidnightAndDoNotDoubleCount() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "music-${UUID.randomUUID()}.db"
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val date = LocalDate.parse("2026-12-24")
+        val tomorrow = date.plusDays(1)
+        val start = tomorrow.atStartOfDay(zone).toInstant().minusSeconds(75)
+        try {
+            Store(ctx, name).use { store ->
+                val clock = MusicClock(store)
+                clock.changed(true, true, start, zone)
+                clock.changed(true, true, start.plusSeconds(15), zone)
+                val snapshot = clock.read(date, start.plusSeconds(60), zone, true)
+                assertEquals(60, snapshot.seconds)
+                clock.changed(true, false, start.plusSeconds(190), zone)
+                assertEquals(75000L, store.musicMillis(date))
+                assertEquals(115, clock.read(tomorrow, start.plusSeconds(420), zone, true).seconds)
+                assertNull(clock.read(tomorrow, start.plusSeconds(430), zone, true).playingSeconds)
+            }
+            Store(ctx, name).use { store -> assertEquals(115000L, store.musicMillis(tomorrow)) }
+        } finally {
+            ctx.deleteDatabase(name)
+        }
+    }
+
     private val previousProfile =
         """
         {"wake":400,"office":510,"lunch":710,"resume":820,"leave":1085,"bed":1390,

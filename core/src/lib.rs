@@ -21,7 +21,9 @@ pub fn plan(input: &str) -> Result<String, serde_json::Error> {
         }
         Some("calendar") => {
             let req: engine::model::Request = serde_json::from_value(body)?;
-            serde_json::to_string(&json!({"label":req.day_label()}))
+            serde_json::to_string(
+                &json!({"label":req.day_label(),"upcoming":engine::upcoming(&req.date)}),
+            )
         }
         Some("estimate") => {
             serde_json::to_string(&serde_json::from_value::<Window>(body)?.estimate())

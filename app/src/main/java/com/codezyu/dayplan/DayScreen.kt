@@ -62,6 +62,7 @@ fun DayScreen(vm: Assistant, activity: MainActivity) {
                             onClick = {
                                 vm.tab = i
                                 vm.preview = false
+                                if (i == 2) vm.refreshSources()
                             },
                             label = { Text(pair.first) },
                             icon = { Icon(pair.second, null) },

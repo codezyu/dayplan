@@ -15,6 +15,7 @@ pub mod state;
 pub mod wellbeing;
 mod work;
 
+pub use calendar::upcoming;
 pub use candidates::{candidates, Options};
 pub use feedback::{respond, Feedback, Response};
 pub use knowledge::Knowledge;

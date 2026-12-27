@@ -15,6 +15,13 @@ data class Options(val local: Plan, val choices: List<Plan>)
 
 data class Revision(val plan: Plan, val changes: Changes)
 
+data class Holiday(
+    val name: String,
+    val first: LocalDate,
+    val last: LocalDate,
+    val working: Boolean,
+)
+
 internal fun Profile.forScheduler() =
     json().apply {
         remove("officeApps")
@@ -40,6 +47,22 @@ class Planner(private val run: (String) -> String = NativePlan::generate) {
 
     fun dayLabel(date: LocalDate, p: Profile, changes: Changes = Changes()): String =
         evaluate(request(date, p, changes, Insight()).put("op", "calendar")).getString("label")
+
+    fun upcoming(date: LocalDate, p: Profile): List<Holiday> {
+        val data =
+            evaluate(request(date, p, Changes(), Insight()).put("op", "calendar"))
+                .getJSONArray("upcoming")
+        return List(data.length()) { i ->
+            with(data.getJSONObject(i)) {
+                Holiday(
+                    getString("name"),
+                    LocalDate.parse(getString("first")),
+                    LocalDate.parse(getString("last")),
+                    getBoolean("working"),
+                )
+            }
+        }
+    }
 
     fun build(date: LocalDate, p: Profile, c: Changes, info: Insight, pace: Pace? = null): Plan =
         planFrom(evaluate(request(date, p, c, info).put("pace", pace?.name)))

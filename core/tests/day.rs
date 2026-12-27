@@ -67,6 +67,36 @@ fn dashboard_keeps_unknowns_and_respects_rest_and_meal_boundaries() {
     input["nowSeconds"] = json!(0);
     assert_eq!(plan(&input)["advice"], json!([]));
 }
+
+#[test]
+fn drinks_match_by_time_not_daily_total_and_recent_water_cancels_advice() {
+    let mut input = board(&request(), 14 * 60 + 30);
+    input["water"] = json!({"days":[[
+        {"amount":250,"manual":false,"minute":495},
+        {"amount":250,"manual":true,"minute":840}
+    ],[{"amount":600,"manual":false,"minute":495}],[{"amount":650,"manual":false,"minute":495}],[{"amount":700,"manual":false,"minute":495}]],"lastMinute":840});
+    let result = plan(&input);
+    assert_eq!(result["water"]["recorded"], 500);
+    assert_eq!(result["water"]["typical"], 650);
+    assert!(!result["advice"].to_string().contains("N02"));
+    input["water"]["days"][0][1]["minute"] = json!(496);
+    input["water"]["lastMinute"] = json!(496);
+    let same = plan(&input);
+    assert_eq!(same["water"]["recorded"], 250);
+    assert!(same["advice"].to_string().contains("N02"));
+}
+
+#[test]
+fn after_midnight_counts_only_the_tail_of_yesterdays_work() {
+    let mut r = request();
+    r["profile"]["bed"] = json!(90);
+    r["changes"]["events"] = json!([{"start":1430,"end":1470,"working":true,"name":"工作"}]);
+    let mut input = board(&request(), 25);
+    input["previous"] = plan(&r);
+    let out = plan(&input);
+    assert_eq!(out["exposure"]["computerMinutes"], 25);
+    assert_eq!(out["advice"], json!([]));
+}
 fn item<'a>(result: &'a Value, id: &str) -> &'a Value {
     result["items"]
         .as_array()

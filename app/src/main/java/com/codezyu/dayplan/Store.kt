@@ -85,6 +85,30 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
     internal fun addMusic(date: LocalDate, millis: Long) =
         put("music/$date", (musicMillis(date) + millis).toString())
 
+    // Keep only action text for existing reminders. Measurements stay off the lock screen.
+    internal fun saveAdvice(board: DailyBoard) {
+        val upcoming = JSONObject()
+        for (block in board.plan.blocks) {
+            if (!block.notify) continue
+            val text = board.actions(block).joinToString("，") { it.title }
+            if (text.isNotEmpty()) upcoming.put(block.cueKey(board.plan.date), text)
+        }
+        val serialized = upcoming.toString()
+        if (get("next_advice") != serialized) put("next_advice", serialized)
+    }
+
+    private fun Block.cueKey(date: LocalDate) = "$date/$id/$start/$end"
+
+    internal fun applyAdvice(date: LocalDate, cue: Cue): Cue {
+        val block = cue.item ?: return cue
+        val saved = get("next_advice") ?: return cue
+        val hint = JSONObject(saved).optString(block.cueKey(date))
+        if (hint.isEmpty()) return cue
+        return cue.copy(
+            body = if (block.kind == Kind.PAUSE) "$hint。${block.end.clock()} 继续工作。" else "$hint。"
+        )
+    }
+
     private fun get(name: String) =
         readableDatabase.rawQuery("SELECT value FROM option WHERE name=?", arrayOf(name)).use {
             if (it.moveToFirst()) it.getString(0) else null

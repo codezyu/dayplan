@@ -73,6 +73,40 @@ fn official(date: &str) -> Option<(&'static str, bool)> {
     })
 }
 
+#[derive(serde::Serialize)]
+pub struct CalendarRange {
+    name: &'static str,
+    first: &'static str,
+    last: &'static str,
+    working: bool,
+}
+
+pub fn upcoming(date: &str) -> Vec<CalendarRange> {
+    let mut entries = Vec::new();
+    for h in HOLIDAYS {
+        if h.last >= date {
+            entries.push(CalendarRange {
+                name: h.name,
+                first: h.first,
+                last: h.last,
+                working: false,
+            });
+        }
+        for &day in h.makeup {
+            if day >= date {
+                entries.push(CalendarRange {
+                    name: h.name,
+                    first: day,
+                    last: day,
+                    working: true,
+                });
+            }
+        }
+    }
+    entries.sort_by_key(|e| e.first);
+    entries
+}
+
 impl Request {
     /// A custom shift occupies only its chosen window, never a whole office day.
     pub(crate) fn office_day(&self) -> bool {
@@ -124,5 +158,9 @@ mod tests {
         assert_eq!(official("2027-06-09"), Some(("端午节", false)));
         assert_eq!(official("2027-06-10"), None);
         assert_eq!(official("2028-02-05"), None);
+        let next = upcoming("2026-12-27");
+        assert_eq!(next[0].first, "2027-01-01");
+        assert!(next[1].working);
+        assert_eq!(next[1].first, "2027-01-31");
     }
 }

@@ -1,7 +1,6 @@
 package com.codezyu.dayplan
 
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.json.JSONArray
@@ -69,21 +68,31 @@ internal class DailyIntake(logs: List<IntakeLog>, now: LocalDateTime, zone: Zone
     private val timeZone = zone
 
     fun series(kind: IntakeKind): JSONObject {
-        fun sum(d: LocalDate, manual: Boolean) =
-            byDay[d]
-                ?.filter { it.kind == kind && (it.id != null) == manual }
-                ?.takeIf { it.isNotEmpty() }
-                ?.sumOf { it.amount }
-        val history = JSONArray()
-        for (i in 1L..7L) {
-            val day = date.minusDays(i)
-            listOfNotNull(sum(day, true), sum(day, false)).maxOrNull()?.let { history.put(it) }
+        val days = JSONArray()
+        for (n in 0L..7L) {
+            val entries = JSONArray()
+            byDay[date.minusDays(n)]
+                .orEmpty()
+                .filter { it.kind == kind }
+                .forEach { entry ->
+                    entries.put(
+                        JSONObject()
+                            .put(
+                                "minute",
+                                Instant.ofEpochMilli(entry.ms)
+                                    .atZone(timeZone)
+                                    .toLocalTime()
+                                    .minuteOfDay(),
+                            )
+                            .put("amount", entry.amount)
+                            .put("manual", entry.id != null)
+                    )
+                }
+            days.put(entries)
         }
         val last = today.filter { it.kind == kind && it.amount > 0 }.maxOfOrNull { it.ms }
         return JSONObject()
-            .put("history", history)
-            .put("local", sum(date, true))
-            .put("health", sum(date, false))
+            .put("days", days)
             .put(
                 "lastMinute",
                 last?.let { Instant.ofEpochMilli(it).atZone(timeZone).toLocalTime().minuteOfDay() },
@@ -140,13 +149,16 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
             }
         val result = JSONObject(run(request.toString()))
         val use = result.getJSONObject("exposure")
-        fun amount(key: String, input: JSONObject): Amount {
+        fun amount(key: String, kind: IntakeKind): Amount {
+            val entries = intake.today.filter { it.kind == kind }
+            val local = entries.any { it.id != null }
+            val synced = entries.any { it.id == null }
             val item = result.getJSONObject(key)
             val source =
                 when {
-                    input.has("health") && input.has("local") -> "两处记录取较大值"
-                    input.has("health") -> "健康平台"
-                    input.has("local") -> "本机记录"
+                    synced && local -> "两处记录已合并"
+                    synced -> "健康平台"
+                    local -> "本机记录"
                     !item.isNull("typical") -> "按近期同期估计"
                     else -> "暂无记录"
                 }
@@ -161,8 +173,8 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         val actions = result.getJSONArray("advice")
         return DailyBoard(
             day.plan,
-            amount("water", water),
-            amount("energy", food),
+            amount("water", IntakeKind.WATER),
+            amount("energy", IntakeKind.FOOD),
             result.getInt("mealsDue"),
             result.getInt("mealsDone"),
             result.numberOrNull("activeKcal"),

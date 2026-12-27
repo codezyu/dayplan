@@ -8,6 +8,17 @@ import org.junit.Test
 
 class DailyStateTest {
     @Test
+    fun firstScreenAfterBootCanPrecedeStartupMarker() {
+        val window = ScreenIntervals(0, 600000)
+        window.accept(Event.SCREEN_INTERACTIVE, 0)
+        window.accept(Event.DEVICE_SHUTDOWN, 60000)
+        window.accept(Event.SCREEN_INTERACTIVE, 400000)
+        window.accept(Event.DEVICE_STARTUP, 401000)
+        window.accept(Event.SCREEN_NON_INTERACTIVE, 520000)
+        assertEquals(listOf(0 to 60, 400 to 520), window.finish())
+    }
+
+    @Test
     fun phoneUnlocksExcludeLockscreenAndSleep() {
         val window = ScreenIntervals(10000L, 120000L)
         window.accept(Event.SCREEN_INTERACTIVE, 2000L)
@@ -51,16 +62,17 @@ class DailyStateTest {
                 zone,
             )
         val water = data.series(IntakeKind.WATER)
-        assertEquals(250, water.getInt("local"))
-        assertEquals(200, water.getInt("health"))
+        val days = water.getJSONArray("days")
+        assertEquals(8, days.length())
+        assertEquals(2, days.getJSONArray(0).length())
         assertEquals(690, water.getInt("lastMinute"))
-        val prior = water.getJSONArray("history")
-        assertEquals(3, prior.length())
-        assertEquals(220, prior.getInt(0))
+        assertEquals(2, days.getJSONArray(1).length())
+        assertEquals(180, days.getJSONArray(1).getJSONObject(0).getInt("amount"))
+        assertEquals(1, days.getJSONArray(3).length())
+        assertEquals(0, days.getJSONArray(4).length())
         val food = data.series(IntakeKind.FOOD)
-        assertTrue(food.isNull("local"))
-        assertTrue(food.isNull("health"))
-        assertEquals(0, food.getJSONArray("history").length())
+        assertTrue(food.isNull("lastMinute"))
+        assertEquals(0, food.getJSONArray("days").getJSONArray(0).length())
     }
 
     @Test
@@ -75,5 +87,9 @@ class DailyStateTest {
         val date = LocalDateTime.of(2027, 1, 1, 9, 0).toLocalDate()
         val parsed = IntentParser.parse("假期下午两点到五点加班", date, Profile(), Changes())
         assertEquals(Shift(840, 1020), parsed?.changes?.shift)
+        assertEquals(
+            Shift(840, 1080),
+            IntentParser.parse("加班到下午六点", date, Profile(), custom)?.changes?.shift,
+        )
     }
 }

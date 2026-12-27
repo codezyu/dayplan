@@ -163,7 +163,13 @@ class Assistant(application: Application) : AndroidViewModel(application) {
     internal var sourceRevision by mutableIntStateOf(0)
         private set
 
-    private var cachedHealth: Pair<Int, PlatformTotals>? = null
+    private data class HealthCache(
+        val revision: Int,
+        val at: LocalDateTime,
+        val data: PlatformTotals,
+    )
+
+    private var cachedHealth: HealthCache? = null
     private val wellbeing by lazy { Wellbeing() }
 
     fun refreshSources() {
@@ -176,11 +182,17 @@ class Assistant(application: Application) : AndroidViewModel(application) {
         if (view.calendarToday.plan.date != day) return
         val zone = ZoneId.systemDefault()
         val instant = stamp.atZone(zone).toInstant()
-        val previous = cachedHealth?.takeIf { it.first == revision }?.second
+        val previous =
+            cachedHealth?.takeIf {
+                it.revision == revision &&
+                    it.at.toLocalDate() == day &&
+                    stamp >= it.at &&
+                    stamp < it.at.plusMinutes(15)
+            }
         val result =
             withContext(Dispatchers.IO) {
                 val health =
-                    previous
+                    previous?.data
                         ?: try {
                             HealthPlatform.read(app, day, instant, zone)
                         } catch (e: CancellationException) {
@@ -192,9 +204,12 @@ class Assistant(application: Application) : AndroidViewModel(application) {
                 val music = app.music.read(day, instant, zone, MusicListener.authorized(app))
                 val since = day.minusDays(7).atStartOfDay(zone).toInstant().toEpochMilli()
                 val local = app.store.intake(since, instant.toEpochMilli())
-                wellbeing.compute(view, stamp, zone, local, health, usage, music)
+                wellbeing.compute(view, stamp, zone, local, health, usage, music).also {
+                    ensureActive()
+                    if (view.profile.reminders) app.store.saveAdvice(it)
+                }
             }
-        cachedHealth = revision to result.platform
+        if (previous == null) cachedHealth = HealthCache(revision, stamp, result.platform)
         board = result
     }
 

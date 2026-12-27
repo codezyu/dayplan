@@ -99,6 +99,8 @@ object IntentParser {
         }
         if ("加班" in s && times.size == 1) {
             val end = clock(times.first()) ?: return null
+            if (old.shift != null)
+                return edit(old.copy(shift = old.shift.copy(end = end)), "加班到 ${end.clock()}")
             return edit(old.copy(overtimeEnd = end, extraWork = 0), "加班到 ${end.clock()}")
         }
         val match = duration.find(s)
