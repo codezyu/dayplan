@@ -11,6 +11,15 @@ import org.json.JSONObject
 
 private const val PROJECT = "codezyu/dayplan"
 private const val API = "https://api.github.com/repos/$PROJECT/releases"
+private const val ACCELERATOR = "gh-proxy.org"
+
+internal enum class DownloadSource(val label: String) {
+    ACCELERATED("加速线路"),
+    GITHUB_API("GitHub 接口"),
+    GITHUB_DIRECT("GitHub 直连"),
+}
+
+internal data class DownloadRoute(val source: DownloadSource, val url: String)
 
 internal data class Release(
     val version: String,
@@ -18,7 +27,7 @@ internal data class Release(
     val notes: String,
     val bytes: Long,
     val sha256: String,
-    val downloads: List<String>,
+    val downloads: List<DownloadRoute>,
 )
 
 internal object GitHub {
@@ -49,7 +58,11 @@ internal object GitHub {
         )
             throw IOException("GitHub 上的安装包信息不完整")
         val id = asset.optLong("id")
-        val routes = if (id > 0) listOf("$API/assets/$id", direct) else listOf(direct)
+        val routes = buildList {
+            add(DownloadRoute(DownloadSource.ACCELERATED, "https://$ACCELERATOR/$direct"))
+            if (id > 0) add(DownloadRoute(DownloadSource.GITHUB_API, "$API/assets/$id"))
+            add(DownloadRoute(DownloadSource.GITHUB_DIRECT, direct))
+        }
         return Release(
             version,
             code,
@@ -60,25 +73,32 @@ internal object GitHub {
         )
     }
 
-    // This client only requests public release metadata and files. It has no account or schedule
-    // access.
-    private fun <T> get(url: String, consume: (HttpsURLConnection) -> T): T {
+    // Only the accelerated APK request may reach the proxy, including on redirects.
+    // Version metadata and the expected digest always come from GitHub.
+    internal fun allowed(target: URL, source: DownloadSource?): Boolean {
+        val host = target.host.lowercase()
+        return target.protocol == "https" &&
+            (host == "api.github.com" ||
+                host == "github.com" ||
+                host.endsWith(".githubusercontent.com") ||
+                (source == DownloadSource.ACCELERATED && host == ACCELERATOR))
+    }
+
+    private fun <T> get(
+        url: String,
+        source: DownloadSource? = null,
+        consume: (HttpsURLConnection) -> T,
+    ): T {
+        val accelerated = source == DownloadSource.ACCELERATED
         var target = URL(url)
         repeat(6) {
-            val host = target.host.lowercase()
-            if (
-                target.protocol != "https" ||
-                    !(host == "api.github.com" ||
-                        host == "github.com" ||
-                        host.endsWith(".githubusercontent.com"))
-            )
-                throw IOException("安装包下载地址无效")
+            if (!allowed(target, source)) throw IOException("安装包下载地址无效")
             val http = target.openConnection() as HttpsURLConnection
             try {
                 http.instanceFollowRedirects = false
                 http.useCaches = false
-                http.connectTimeout = 15000
-                http.readTimeout = 30000
+                http.connectTimeout = if (accelerated) 5000 else 15000
+                http.readTimeout = if (accelerated) 10000 else 30000
                 http.setRequestProperty("User-Agent", "Dayplan-Android")
                 if (target.toString().startsWith("$API/assets/"))
                     http.setRequestProperty("Accept", "application/octet-stream")
@@ -125,10 +145,10 @@ internal object GitHub {
         return hasher.digest().joinToString("") { "%02x".format(it) } == release.sha256
     }
 
-    fun download(release: Release, dest: File, progress: (Int) -> Unit) {
-        fetchVerified(release, dest) { url, part ->
-            progress(0)
-            get(url) { connection ->
+    fun download(release: Release, dest: File, progress: (DownloadSource, Int) -> Unit) {
+        fetchVerified(release, dest) { route, part ->
+            progress(route.source, 0)
+            get(route.url, route.source) { connection ->
                 connection.inputStream.use { input ->
                     part.outputStream().buffered().use { out ->
                         val buffer = ByteArray(64 * 1024)
@@ -138,7 +158,10 @@ internal object GitHub {
                             if (n < 0) break
                             out.write(buffer, 0, n)
                             copied += n
-                            progress((copied * 100 / release.bytes).coerceAtMost(100).toInt())
+                            progress(
+                                route.source,
+                                (copied * 100 / release.bytes).coerceAtMost(100).toInt(),
+                            )
                         }
                     }
                 }
@@ -146,13 +169,13 @@ internal object GitHub {
         }
     }
 
-    internal fun fetchVerified(release: Release, dest: File, fetch: (String, File) -> Unit) {
+    internal fun fetchVerified(release: Release, dest: File, fetch: (DownloadRoute, File) -> Unit) {
         dest.parentFile?.mkdirs()
         val part = File.createTempFile("dayplan-", ".part", dest.parentFile)
         try {
-            for ((index, url) in release.downloads.withIndex()) {
+            for ((index, route) in release.downloads.withIndex()) {
                 try {
-                    fetch(url, part)
+                    fetch(route, part)
                     if (!matches(part, release)) throw IOException("安装包校验失败，请重试")
                     Files.move(part.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
                     return

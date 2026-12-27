@@ -28,6 +28,7 @@ internal data class UpdateState(
     val release: Release? = null,
     val checking: Boolean = false,
     val progress: Int? = null,
+    val source: DownloadSource? = null,
     val ready: Boolean = false,
     val error: String? = null,
 )
@@ -85,16 +86,16 @@ class Updates(private val app: Context, private val scope: CoroutineScope) {
     internal fun download(release: Release) {
         if (job?.isActive == true) return
         val item = UpdateState(release)
-        state.value = item.copy(progress = 0)
+        state.value = item.copy(progress = 0, source = release.downloads.first().source)
         job =
             scope.launch(Dispatchers.IO) {
                 try {
-                    GitHub.download(release, apk) { percent ->
+                    GitHub.download(release, apk) { source, percent ->
                         ensureActive()
-                        state.value = item.copy(progress = percent)
+                        state.value = item.copy(progress = percent, source = source)
                     }
                     verifyInstaller(app, apk, release)
-                    state.value = item.copy(ready = true)
+                    state.value = state.value.copy(progress = null, ready = true)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -126,6 +127,7 @@ fun UpdateScreen(vm: Assistant, activity: MainActivity) {
     val state by vm.updates.state.collectAsState()
     val release = state.release
     val progress = state.progress
+    val source = state.source
     val scope = rememberCoroutineScope()
     fun install() {
         if (release == null) return
@@ -170,15 +172,18 @@ fun UpdateScreen(vm: Assistant, activity: MainActivity) {
                 }
                 state.error?.let { Label(it, color = palette.error) }
                 when {
-                    progress != null -> {
-                        Label(if (progress == 100) "正在校验安装包…" else "下载中  $progress%")
+                    progress != null && source != null -> {
+                        Label(
+                            if (progress == 100) "正在校验安装包…" else "${source.label} · 下载中  $progress%"
+                        )
                         LinearProgressIndicator(
                             progress = { progress / 100f },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     state.ready -> {
-                        Label("安装包已校验。请在系统安装界面确认更新。")
+                        val prefix = source?.let { "${it.label} · " }.orEmpty()
+                        Label("${prefix}安装包已校验。请在系统安装界面确认更新。")
                         WideButton("安装更新") {
                             if (activity.packageManager.canRequestPackageInstalls()) install()
                             else
@@ -194,12 +199,12 @@ fun UpdateScreen(vm: Assistant, activity: MainActivity) {
                         }
                     }
                     else ->
-                        WideButton(if (state.error == null) "下载更新" else "重新下载") {
+                        WideButton(if (state.error == null) "加速下载更新" else "重新下载") {
                             vm.updates.download(release)
                         }
                 }
             }
         }
-        Label("仅在你检查或下载更新时访问 GitHub。更新请求不包含日程、健康记录或 AI 密钥。")
+        Label("检查更新只访问 GitHub。下载优先使用 gh-proxy.org 加速，失败时自动切换到 GitHub。更新请求不包含日程、健康记录或 AI 密钥。")
     }
 }
