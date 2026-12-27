@@ -24,7 +24,7 @@ internal fun fingerprint(value: String): String =
  * series, absolute dates or journal IDs are serialised into the request.
  */
 internal object AnalysisInput {
-    private val flexible = setOf(Kind.DINNER, Kind.MOVE, Kind.GOAL, Kind.INBOX)
+    private val flexible = setOf(Kind.MOVE, Kind.GOAL, Kind.INBOX)
 
     fun build(
         settings: AiSettings,
@@ -53,7 +53,7 @@ internal object AnalysisInput {
                 minute < p.lunch -> "上午"
                 minute < p.restStart -> "午餐时段"
                 minute < p.resume -> "午休时段"
-                minute < p.leave -> "下午"
+                minute < p.dinner -> "下午"
                 else -> "晚间"
             }
         val current = board.plan.current(minute)
@@ -68,6 +68,7 @@ internal object AnalysisInput {
             "本人偏好",
             "短休${if(p.shortBreaks)"开启" else "关闭"}，可选活动${if(p.movement && !c.noExercise)"开启" else "关闭"}，午睡${if(p.nap)"开启" else "关闭"}。",
         )
+        fact("MEALS", "日常作息", "早餐、午餐和晚餐由本人设置。用餐不计工时，不能自动改期，安排不等于已吃。")
         val i = frame.insight
         fact("REST", "执行反馈", "前 14 天短休确认完成 ${i.completedBreaks} 次、延后 ${i.laterBreaks} 次。未回应不视为完成。")
         val replied =
@@ -224,6 +225,15 @@ internal object AnalysisInput {
                     "今日$name 已知部分 $recorded$typical${if(x.unquantified)"，还有未估算食物" else ""}。记录可能不完整。",
                 )
             }
+            fact(
+                "DRINK",
+                "饮水条件",
+                if (p.waterAllowed && p.age != Age.UNKNOWN)
+                    "允许提醒。" +
+                        (board.lastDrinkMinute?.let { "距上次饮水记录或确认 ${minute-it} 分钟，确认不代表已知饮水量。" }
+                            ?: "今天暂无饮水记录，不能认定未喝水。")
+                else "不安排饮水提醒。",
+            )
             amount("WATER", "饮水", board.water, "毫升")
             amount("FOOD", "摄入", board.energy, "千卡")
             experience.forEachIndexed { n, text -> fact("FEEDBACK$n", "过去 7 天本人反馈", text) }
@@ -237,6 +247,52 @@ internal object AnalysisInput {
                 )
             )
         }
+        val visibleChecks =
+            board.body.checks.filter {
+                when (it.kind) {
+                    ActionKind.WATER -> settings.journal
+                    ActionKind.SCREEN,
+                    ActionKind.QUIET -> settings.exposure
+                    ActionKind.MOVEMENT -> settings.exposure && settings.health
+                    ActionKind.REST -> settings.health
+                    else -> false
+                }
+            }
+        val pending =
+            visibleChecks.map { check ->
+                JSONObject()
+                    .put("kind", check.kind.name)
+                    .put("inMinutes", (check.at - minute).coerceAtLeast(0))
+                    .put("condition", check.reason)
+            }
+        val acknowledged =
+            frame.responses
+                .filterKeys { it.startsWith("care-") }
+                .toList()
+                .sortedBy { it.first.split('-')[1].toIntOrNull() }
+                .takeLast(4)
+        val feedback =
+            acknowledged.mapNotNull { (id, response) ->
+                val types =
+                    id.substringAfterLast('-').split('+').filter { name ->
+                        when (name) {
+                            "WATER",
+                            "MEAL" -> settings.journal
+                            "SCREEN",
+                            "QUIET" -> settings.exposure
+                            "MOVEMENT" -> settings.exposure && settings.health
+                            else -> settings.health && settings.journal
+                        }
+                    }
+                if (types.isEmpty()) null else types.joinToString("+") + " · " + response.name
+            }
+        if (feedback.isNotEmpty()) fact("CARE", "今日提醒反馈", feedback.joinToString("，"))
+        markers.addAll(
+            listOf(
+                board.lastDrinkMinute.takeIf { settings.journal },
+                visibleChecks.filter { it.at <= minute }.map { it.kind.name },
+            )
+        )
         val personal = labels.keys.toSet()
         val schedule = JSONArray()
         val movable = linkedMapOf<String, String>()
@@ -300,6 +356,7 @@ internal object AnalysisInput {
                 .put("period", period)
                 .put("facts", facts)
                 .put("schedule", schedule)
+                .put("rechecks", JSONArray(pending))
                 .put("knowledge", JSONArray(cards)),
             labels,
             personal,

@@ -35,9 +35,6 @@ impl Slots<'_> {
             actions.push("起身走动")
         }
         actions.push("看看远处");
-        if !hold && self.eligible.contains("N02") {
-            actions.push("喝点水")
-        }
         // Anchor each break to its shift. A meeting or a snooze must not ripple
         // through the remainder of the day or change later notification IDs.
         for (left, right) in self.spaces(a, b) {
@@ -63,7 +60,7 @@ impl Slots<'_> {
                         at + rest,
                         format!("{}。{} 继续工作。", actions.join("、"), clock(at + rest)),
                     )
-                    .evidence(&["W01", "W02", "M01", "N02"]);
+                    .evidence(&["W01", "W02", "M01"]);
                     block.why =
                         format!("按{}节奏安排短休，间隔按习惯调整。", self.plan.pace.label());
                     block.notify =
@@ -136,6 +133,7 @@ pub(super) fn schedule(day: &mut Slots, working: bool) -> Minute {
             );
         }
     }
+    crate::routine::meals(day);
     if working {
         day.shift(p.office, p.lunch, "am");
         day.shift(p.resume, leave, "pm");

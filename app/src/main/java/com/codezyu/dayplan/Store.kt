@@ -245,7 +245,11 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         val upcoming = JSONObject()
         for (block in board.plan.blocks) {
             if (!block.notify) continue
-            val text = board.actions(block).joinToString("，") { it.title }
+            val text =
+                board
+                    .actions(block)
+                    .filterNot { it.evidence == "N02" }
+                    .joinToString("，") { it.title }
             if (text.isNotEmpty()) upcoming.put(block.cueKey(board.plan.date), text)
         }
         val serialized = upcoming.toString()
@@ -262,6 +266,21 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         return cue.copy(
             body = if (block.kind == Kind.PAUSE) "$hint。${block.end.clock()} 继续工作。" else "$hint。"
         )
+    }
+
+    internal fun clearModelNotice() {
+        val value = get("body_notices") ?: return
+        val state = JSONObject(value)
+        if (!state.has("model") && !state.has("lastModel") && !state.has("paused")) return
+        for (key in listOf("model", "made", "due", "lastModel", "paused")) state.remove(key)
+        put("body_notices", state.toString())
+    }
+
+    internal fun notificationState(date: LocalDate) = NoticeState.read(date, get("body_notices"))
+
+    internal fun saveNotificationState(state: NoticeState) {
+        val value = state.encode()
+        if (value != get("body_notices")) put("body_notices", value)
     }
 
     private fun get(name: String) =

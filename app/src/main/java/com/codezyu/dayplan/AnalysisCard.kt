@@ -73,6 +73,8 @@ private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) 
             }
             Text(r.action.label, fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 27.sp)
             Label(r.applied, color = palette.primary)
+            if (r.delivery == Delivery.NOTIFY && r.remindInMinutes > 0)
+                Label("建议在 ${(review.minute+r.remindInMinutes).clock()} 提醒，到时根据最新状态复核。")
             for (f in r.findings) Text(f.label, fontSize = 15.sp, lineHeight = 22.sp)
             for (h in r.hold) Label(
                 listOf(h.label, h.detail).filter { it.isNotEmpty() }.joinToString(" · ")

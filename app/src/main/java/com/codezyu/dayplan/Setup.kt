@@ -211,11 +211,18 @@ fun Setup(vm: Assistant, activity: MainActivity, original: Profile?) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    TimeBox("早餐", p.breakfast, Modifier.weight(1f)) { p = p.copy(breakfast = it) }
                     TimeBox("午餐", p.lunch, Modifier.weight(1f)) { p = p.copy(lunch = it) }
-                    TimeBox("午休", p.restStart, Modifier.weight(1f)) { p = p.copy(restStart = it) }
                 }
-                TimeBox("下午复工", p.resume, Modifier.fillMaxWidth()) { p = p.copy(resume = it) }
-                Label("午餐开始后不计工时，午休到复工时结束。")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TimeBox("午休", p.restStart, Modifier.weight(1f)) { p = p.copy(restStart = it) }
+                    TimeBox("下午复工", p.resume, Modifier.weight(1f)) { p = p.copy(resume = it) }
+                }
+                TimeBox("晚餐", p.dinner, Modifier.fillMaxWidth()) { p = p.copy(dinner = it) }
+                Label("工作日和休息日共用三餐时间。用餐和午休不计工时，晚餐后可继续工作。")
             }
         }
         Tile {
@@ -274,11 +281,14 @@ fun Preferences(vm: Assistant, d: Dashboard) {
                     }
                 }
             }
-            RowSwitch("饮水提醒", p.waterAllowed, "确认没有限水要求后开启") { p = p.copy(waterAllowed = it) }
+            RowSwitch("饮水提醒", p.waterAllowed, "确认没有限水要求后开启。根据最近饮水记录和个人习惯，约每 90–120 分钟检查一次。") {
+                p = p.copy(waterAllowed = it)
+            }
             RowSwitch("午睡", p.nap, "午休有空时留出最多 20 分钟") { p = p.copy(nap = it) }
             RowSwitch("留意咖啡因", p.caffeine, "并入午餐提示") { p = p.copy(caffeine = it) }
         }
         if (p.age == Age.UNKNOWN) Label("设置适用的年龄范围后，才会匹配成人饮水、午睡和咖啡因建议。")
+        if (!p.reminders) Label("日程与状态提醒已关闭，可在档案中开启。")
         SectionTitle("身体活动")
         Tile {
             RowSwitch("可以起身活动", p.movement) { p = p.copy(movement = it) }

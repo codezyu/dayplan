@@ -1,0 +1,124 @@
+package com.codezyu.dayplan
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.SystemClock
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import java.time.LocalDate
+import java.time.ZoneId
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class StateReminderTest {
+    private val instrumentation
+        get() = InstrumentationRegistry.getInstrumentation()
+
+    private val app
+        get() = instrumentation.targetContext.applicationContext as DayApp
+
+    private val sunday = LocalDate.of(2026, 12, 27)
+    private val profile =
+        Profile(
+            wake = 480,
+            office = 630,
+            lunch = 780,
+            restStart = 810,
+            resume = 840,
+            leave = 1260,
+            bed = 1410,
+            movement = false,
+            age = Age.ADULT,
+            waterAllowed = true,
+            reminders = true,
+            shortBreaks = false,
+        )
+
+    @Test
+    fun reportedScheduleSurvivesDatabaseRoundTrip() {
+        assumeTrue(app.store.profile() == null)
+        try {
+            val p = profile.copy(breakfast = 505, dinner = 1125, reminders = false)
+            assertNull(app.engine.setProfile(p, sunday.atMinute(500)).error)
+            val view = app.engine.snapshot(sunday.atMinute(500))!!
+            assertEquals(p, app.store.profile())
+            for (plan in listOf(view.today.plan, view.tomorrow.plan)) {
+                assertEquals(505, plan.blocks.single { it.kind == Kind.BREAKFAST }.start)
+                assertEquals(780, plan.blocks.single { it.kind == Kind.LUNCH }.start)
+                assertEquals(810, plan.blocks.single { it.kind == Kind.QUIET }.start)
+                assertEquals(1125, plan.blocks.single { it.kind == Kind.DINNER }.start)
+                for (at in listOf(505, 780, 1125)) {
+                    assertTrue(plan.cues(p, emptyMap()).any { it.at == at })
+                }
+            }
+            assertEquals(0, view.today.plan.workMinutes)
+            assertEquals(535, view.tomorrow.plan.workMinutes)
+            assertEquals(Kind.WORK, view.tomorrow.plan.current(1160)?.kind)
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 33)
+    fun freeTimePostsARealNotificationAndAcknowledgementDoesNotGuessMillilitres() {
+        assumeTrue(app.store.profile() == null)
+        // Keep alarms off the wall clock. Drive the same output at deterministic virtual minutes.
+        try {
+            instrumentation.uiAutomation.grantRuntimePermission(
+                app.packageName,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val engine = app.engine
+            val p = profile.copy(reminders = false)
+            assertNull(engine.setProfile(p, sunday.atMinute(590)).error)
+            val runner = ActionOutput(app)
+            fun at(minute: Int): DailyBoard = engine.refresh(sunday.atMinute(minute), false)!!
+            val early = at(598)
+            assertEquals(Kind.FREE, early.plan.current(600)?.kind)
+            assertEquals(600, runner.update(profile, early, 598, null)!!.at)
+            val due = at(600)
+            assertEquals(720, runner.update(profile, due, 600, null)!!.at)
+            val cutoff = SystemClock.elapsedRealtime() + 5000
+            while (
+                manager.activeNotifications.none { it.id == 1 } &&
+                    SystemClock.elapsedRealtime() < cutoff
+            ) SystemClock.sleep(50)
+            val notice = manager.activeNotifications.single { it.id == 1 }.notification
+            assertTrue(notice.extras.getString(Notification.EXTRA_TITLE)!!.contains("喝水"))
+            assertEquals(listOf("已喝水", "10 分钟后", "跳过"), notice.actions.map { it.title.toString() })
+            val first = app.store.notificationState(sunday).lastId!!
+            assertNull(engine.respond(sunday, first, Response.LATER, sunday.atMinute(601)).error)
+            assertEquals(611, runner.update(profile, at(610), 610, null)!!.at)
+            runner.update(profile, at(611), 611, null)
+            val later = app.store.notificationState(sunday).lastId!!
+            assertNotEquals(first, later)
+            assertNull(engine.respond(sunday, later, Response.DONE, sunday.atMinute(612)).error)
+            val saved = at(613)
+            assertEquals(612, saved.lastDrinkMinute)
+            assertNull(saved.water.recorded)
+            assertEquals(732, runner.update(profile, saved, 613, null)!!.at)
+            val zone = ZoneId.systemDefault()
+            engine.changeFacts {
+                logIntake(
+                    IntakeKind.WATER,
+                    200,
+                    sunday.atMinute(727).atZone(zone).toInstant().toEpochMilli(),
+                )
+            }
+            val updated = at(732)
+            assertEquals(200, updated.water.recorded)
+            assertEquals(847, runner.update(profile, updated, 732, null)!!.at)
+            assertNull(runner.update(profile.copy(reminders = false), updated, 732, null))
+            assertNull(app.store.notificationState(sunday).next)
+        } finally {
+            app.engine.clear()
+        }
+    }
+}

@@ -55,7 +55,7 @@ fn build(req: &Request, knowledge: &Knowledge, pace: Pace) -> Plan {
     let working = req.office_day();
     let evening = work::schedule(&mut day, working);
     activities::extra_work(&mut day, evening);
-    routine::schedule(&mut day, working, evening);
+    routine::schedule(&mut day, working);
     midday::reserve_rest(&mut day);
     activities::personal(&mut day, working, evening);
     activities::messages(&mut day, evening);

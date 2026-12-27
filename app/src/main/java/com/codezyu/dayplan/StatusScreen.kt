@@ -49,6 +49,18 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
         }
         AnalysisStatus(vm, board)
         if (board.journal.today.isNotEmpty()) JournalRows(vm, board.journal)
+        board.nextAction
+            ?.takeIf { d.profile.reminders }
+            ?.let { next ->
+                SectionTitle("下一次状态提醒") { Label("预计 ${next.at.clock()}", color = palette.primary) }
+                Tile {
+                    Item(
+                        next.text,
+                        if (vm.notifications) next.reason else "系统通知未开启，可在档案中开启。",
+                        DayIcons.Vitality,
+                    )
+                }
+            }
         if (vm.ai.review == null) BodyOverview(vm, d, board)
         else {
             var expanded by remember { mutableStateOf(false) }

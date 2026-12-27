@@ -103,7 +103,7 @@ class AiWorkflowTest {
         )
 
     @Test
-    fun aSingleFeasiblePlanStillGetsAnalysisAndAValidatedDinnerChange() {
+    fun aSingleFeasiblePlanStillGetsAnalysisAndKeepsDinner() {
         val app = ctx.applicationContext as DayApp
         org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())
         val calls = AtomicInteger()
@@ -116,20 +116,8 @@ class AiWorkflowTest {
                     .getJSONObject("data")
             val dinner =
                 payload.getJSONArray("schedule").objects().single { it.getString("kind") == "晚餐" }
-            envelope(
-                response()
-                    .put(
-                        "plan",
-                        JSONObject()
-                            .put(
-                                "move",
-                                JSONObject()
-                                    .put("target", dinner.getString("id"))
-                                    .put("startInMinutes", 0),
-                            )
-                            .put("basis", JSONArray().put("R0")),
-                    )
-            )
+            assertFalse(dinner.getBoolean("movable"))
+            envelope(response())
         }
         val engine = Engine(app, fake) { now }
         try {
@@ -157,7 +145,7 @@ class AiWorkflowTest {
             )
             val moved = engine.snapshot(now)!!.today.plan
             assertTrue(moved.ai)
-            assertEquals(1090, moved.blocks.single { it.kind == Kind.DINNER }.start)
+            assertEquals(1110, moved.blocks.single { it.kind == Kind.DINNER }.start)
             assertEquals(0, moved.workMinutes)
             engine.refresh(now, false)
             assertEquals(1, calls.get())

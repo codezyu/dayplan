@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 
 fn request() -> Value {
     json!({
-        "profile":{"wake":420,"office":540,"lunch":720,"restStart":780,"resume":840,"leave":1080,"bed":1380,
+        "profile":{"wake":420,"breakfast":450,"office":540,"lunch":720,"restStart":780,"resume":840,"leave":1080,"dinner":1110,"bed":1380,
             "days":[1,2,3,4,5],"commute":30,"short":true,"age":"ADULT","water":true,
             "movement":true,"nap":true,"outdoor":true,"coffee":false,"minutes":25,"personal":0,
             "goal":"个人计划","hasMessages":true},
@@ -219,6 +219,63 @@ fn no_future_effects_and_no_double_counting_heavy_exercise() {
 fn board(req: &Value, at: i32) -> Value {
     json!({"op":"wellbeing","nowSeconds":at*60,"plan":plan(req),"profile":req["profile"],"status":"USUAL","noExercise":false})
 }
+
+fn checkpoint(reply: &Value, name: &str) -> Option<i64> {
+    reply["body"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == name)
+        .and_then(|item| item["at"].as_i64())
+}
+
+#[test]
+fn drink_checks_follow_last_drink_and_skip_unconfirmed_eligibility() {
+    let mut r = request();
+    r["changes"]["workday"] = json!(false);
+    let mut input = board(&r, 496);
+    assert_eq!(checkpoint(&plan(&input), "WATER"), Some(540));
+    input["water"] = json!({"lastMinute":495,"days":[[{"amount":120,"manual":true,"minute":495}]]});
+    assert_eq!(checkpoint(&plan(&input), "WATER"), Some(615));
+    for count in [330, 490, 500] {
+        input["water"]["days"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([{"amount":count,"manual":true,"minute":450}]));
+    }
+    assert_eq!(checkpoint(&plan(&input), "WATER"), Some(585));
+    input["water"] = json!({"lastMinute":494,"days":[[]]});
+    let ack = plan(&input);
+    assert_eq!(checkpoint(&ack, "WATER"), Some(614));
+    assert!(ack["water"]["recorded"].is_null());
+    input["profile"]["age"] = json!("UNKNOWN");
+    assert!(checkpoint(&plan(&input), "WATER").is_none());
+    input["profile"]["age"] = json!("ADULT");
+    input["profile"]["water"] = json!(false);
+    assert!(checkpoint(&plan(&input), "WATER").is_none());
+}
+
+#[test]
+fn recheck_cancels_unneeded_screen_walk_and_music_prompts() {
+    let mut r = request();
+    r["changes"]["workday"] = json!(false);
+    let mut input = board(&r, 600);
+    input["phone"] = json!([[550 * 60, 600 * 60]]);
+    input["physiology"] = json!({"musicActive":true});
+    input["playingSeconds"] = json!(3600);
+    let first = plan(&input);
+    for k in ["SCREEN", "MOVEMENT", "QUIET"] {
+        assert_eq!(checkpoint(&first, k), Some(600));
+    }
+    input["recentMotion"] = json!(true);
+    assert!(checkpoint(&plan(&input), "MOVEMENT").is_none());
+    input["nowSeconds"] = json!(610 * 60);
+    input["physiology"]["musicActive"] = json!(false);
+    let later = plan(&input);
+    for k in ["SCREEN", "MOVEMENT", "QUIET"] {
+        assert!(checkpoint(&later, k).is_none());
+    }
+}
 #[test]
 fn dashboard_counts_only_elapsed_work_and_takes_a_union() {
     let req = request();
@@ -320,6 +377,89 @@ fn check(result: &Value, wake: i64) {
 }
 
 #[test]
+fn meals_keep_their_clocks_on_a_late_shift_and_on_sunday() {
+    let mut r = request();
+    let p = &mut r["profile"];
+    for (field, minute) in [
+        ("wake", 480),
+        ("breakfast", 510),
+        ("office", 630),
+        ("lunch", 780),
+        ("restStart", 810),
+        ("resume", 840),
+        ("dinner", 1110),
+        ("leave", 1260),
+        ("bed", 1410),
+    ] {
+        p[field] = json!(minute);
+    }
+    p["nap"] = json!(false);
+    p["short"] = json!(false);
+    for (day, weekday, work) in [("2026-12-27", 7, 0), ("2026-12-28", 1, 535)] {
+        r["date"] = json!(day);
+        r["weekday"] = json!(weekday);
+        let out = plan(&r);
+        check(&out, 480);
+        assert_eq!(out["issues"], json!([]));
+        for (id, start, end) in [
+            ("breakfast", 510, 535),
+            ("lunch", 780, 810),
+            ("rest-810", 810, 840),
+            ("dinner", 1110, 1145),
+        ] {
+            assert_eq!(item(&out, id)["start"], start);
+            assert_eq!(item(&out, id)["end"], end);
+            assert_eq!(item(&out, id)["work"], false);
+        }
+        assert_eq!(
+            out["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|b| b["work"] == true)
+                .map(|b| b["end"].as_i64().unwrap() - b["start"].as_i64().unwrap())
+                .sum::<i64>(),
+            work
+        );
+        if work > 0 {
+            assert_eq!(item(&out, "work-1145")["end"], 1260);
+        }
+    }
+    r["changes"] = json!({"net":536});
+    assert_ne!(plan(&r)["issues"], json!([]));
+    r["changes"] = json!({"shift":{"start":900,"end":1200}});
+    let shift = plan(&r);
+    check(&shift, 480);
+    assert_eq!(item(&shift, "dinner")["start"], 1110);
+    assert_eq!(item(&shift, "work-1145")["end"], 1200);
+}
+
+#[test]
+fn meals_respect_appointments_commutes_feedback_and_custom_times() {
+    let mut r = request();
+    r["profile"]["breakfast"] = json!(558);
+    r["profile"]["dinner"] = json!(1090);
+    let p = plan(&r);
+    check(&p, 420);
+    assert_eq!(item(&p, "breakfast")["start"], 558);
+    assert_eq!(item(&p, "home")["end"], 1110);
+    assert_eq!(item(&p, "dinner")["start"], 1110);
+    r["profile"]["dinner"] = json!(1121);
+    r["changes"] = json!({"events":[{"name":"会议","start":1120,"end":1135,"working":false}]});
+    let conflict = plan(&r);
+    assert_eq!(item(&conflict, "dinner")["start"], 1135);
+    assert_eq!(item(&conflict, "event-1120")["end"], 1135);
+    r["changes"] = json!({"workday":false,"deferred":{"dinner":1141},"skipped":["breakfast"]});
+    let adjusted = plan(&r);
+    assert_eq!(item(&adjusted, "dinner")["start"], 1141);
+    assert!(adjusted["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b["kind"] != "BREAKFAST"));
+}
+
+#[test]
 fn default_office_day() {
     let out = plan(&request());
     check(&out, 420);
@@ -330,7 +470,7 @@ fn default_office_day() {
     assert_eq!(item(&out, "wind")["start"], 1350);
     assert_eq!(
         item(&out, "break-am-0")["ids"],
-        json!(["W01", "W02", "M01", "N02"])
+        json!(["W01", "W02", "M01"])
     );
     let morning: i64 = out["items"]
         .as_array()

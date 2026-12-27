@@ -65,14 +65,30 @@ impl Slots<'_> {
             .filter(|(l, r)| r - l >= min)
             .min_by_key(|&(l, r)| {
                 let duration = length.min(r - l);
-                (
-                    length - duration,
-                    (slot.start.clamp(l, r - duration) - slot.start).abs(),
-                )
+                let distance = (slot.start.clamp(l, r - duration) - slot.start).abs();
+                if matches!(slot.kind, Kind::Breakfast | Kind::Lunch | Kind::Dinner) {
+                    (distance, length - duration)
+                } else {
+                    (length - duration, distance)
+                }
             });
         if let Some((left, right)) = best {
             let duration = length.min(right - left);
+            let preferred = slot.start;
             slot.start = slot.start.clamp(left, right - duration);
+            if matches!(slot.kind, Kind::Breakfast | Kind::Lunch | Kind::Dinner) {
+                slot.why = if slot.start == preferred {
+                    format!("按固定作息在 {} 用餐，这段时间不计工时。", clock(preferred))
+                } else if self.req.changes.deferred.contains_key(&slot.id) {
+                    format!("按你的选择延后到 {}。", clock(slot.start))
+                } else {
+                    format!(
+                        "原定 {}，为避开通勤或固定事项顺延到 {}。",
+                        clock(preferred),
+                        clock(slot.start)
+                    )
+                };
+            }
             slot.end = slot.start + duration;
             self.place(slot);
         } else if slot.fixed {

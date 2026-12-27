@@ -34,6 +34,7 @@ internal constructor(
     clock: () -> LocalDateTime = { LocalDateTime.now() },
 ) {
     internal val analysis = DailyAnalysis(app, this, client, clock)
+    private val output = ActionOutput(app)
     val versions = MutableStateFlow(0)
     private val db = app.store
     private var readings = BandResult(BandAccess.MISSING)
@@ -79,7 +80,14 @@ internal constructor(
         return Draft(DayRecord(c, pick, signature, "本地排程"), pick.conflicts.firstOrNull())
     }
 
-    internal fun analysisApplied(now: LocalDateTime) {
+    internal fun analysisApplied(now: LocalDateTime, input: AnalysisFrame, report: AnalysisResult) {
+        output.update(
+            input.frame.profile,
+            input.board,
+            now.offsetFrom(input.board.plan.date),
+            null,
+            report,
+        )
         reschedule(now)
         versions.update { it + 1 }
     }
@@ -88,6 +96,7 @@ internal constructor(
     internal fun configure(settings: AiSettings, key: String? = null): Outcome {
         if (key != null) db.saveKey(key)
         db.saveAiSettings(settings)
+        db.clearModelNotice()
         analysis.invalidate()
         versions.update { it + 1 }
         return Outcome(summary = "AI 设置已保存")
@@ -97,6 +106,7 @@ internal constructor(
     internal fun changeFacts(write: Store.() -> Unit) {
         db.updateRange {
             write(db)
+            db.clearModelNotice()
             Outcome()
         }
         analysis.invalidate()
@@ -106,7 +116,13 @@ internal constructor(
         val profile = db.profile() ?: return app.alarms.cancel()
         val day = planDate(now, profile)
         val record = db.read(day) ?: return
-        app.alarms.schedule(profile, record.plan, db.responses(day), now)
+        app.alarms.schedule(
+            profile,
+            record.plan,
+            db.responses(day),
+            now,
+            db.notificationState(day).next,
+        )
     }
 
     @Synchronized
@@ -115,13 +131,43 @@ internal constructor(
         readBand: Boolean = true,
         forceAI: Boolean = false,
         observations: BodySources? = null,
+        alarmId: String? = null,
     ): DailyBoard? {
         val p = db.profile() ?: return null
         val day = planDate(now, p)
         if (readBand) readings = app.band.read(now.toLocalDate())
         val old = db.read(day)
         val today = now.toLocalDate()
-        val data = observations ?: app.body.collect(now)
+        val noticeState = db.notificationState(today)
+        val observed = observations ?: app.body.collect(now)
+        if (observations != null && observed.platform.available) {
+            val last =
+                observed.platform.entries
+                    .filter { it.kind == IntakeKind.WATER && it.amount > 0 }
+                    .map { java.time.Instant.ofEpochMilli(it.ms).atZone(observed.zone) }
+                    .filter { it.toLocalDate() == today && it.toLocalDateTime() <= now }
+                    .maxOrNull()
+            noticeState.platformDrink = last?.toLocalTime()?.minuteOfDay()
+            db.saveNotificationState(noticeState)
+        }
+        if (
+            !db.aiSettings().enabled &&
+                (noticeState.model != null || noticeState.paused.isNotEmpty())
+        ) {
+            noticeState.paused = emptySet()
+            noticeState.model = null
+            db.saveNotificationState(noticeState)
+        }
+        val data =
+            observed.copy(
+                knownDrinkMinute =
+                    listOfNotNull(
+                            observed.knownDrinkMinute,
+                            noticeState.confirmedDrink,
+                            noticeState.platformDrink,
+                        )
+                        .maxOrNull()
+            )
         val prior = if (day == today) old else db.read(today)
         val baseline = insight(today).copy(regulation = null)
         val seed = prior ?: DayRecord(Changes(), Plan(today, emptyList(), Pace.USUAL), "", "")
@@ -163,15 +209,20 @@ internal constructor(
             db.write(next.record.copy(decision = "预排"))
             changed = true
         }
-        if (observations == null || changed || readBand) {
-            reschedule(now)
-            versions.update { it + 1 }
-        }
         val selected = db.read(today) ?: return null
         val board =
             if (before.plan == selected.plan) before
             else app.body.assess(frame.copy(record = selected), data)
-        val live = app.body.keep(board, now, p.reminders)
+        val measured = app.body.keep(board, now, p.reminders)
+        val minute = now.offsetFrom(today)
+        val regular =
+            if (day == today && alarmId != null) old?.plan?.due(p, frame.responses, minute, alarmId)
+            else null
+        val nextAction = if (day == today) output.update(p, measured, minute, regular) else null
+        val live = measured.copy(nextAction = nextAction)
+        if (observations == null || changed || readBand || nextAction?.at != noticeState.next)
+            reschedule(now)
+        if (observations == null || changed || readBand) versions.update { it + 1 }
         analysis.update(AnalysisFrame(frame.copy(record = selected), data, live), forceAI)
         return live
     }
@@ -310,6 +361,22 @@ internal constructor(
         if (planDate(now, p) != date) return Outcome("这条提醒已过期")
         val saved = db.read(date) ?: return Outcome("日程已更新")
         val offset = now.offsetFrom(date)
+        if (id.startsWith("care-")) {
+            val state = db.notificationState(date)
+            if (!state.answer(id, response, offset)) return Outcome("这条提醒已过期")
+            db.saveNotificationState(state)
+            db.react(date, id, response)
+            app.alarms.dismiss()
+            refresh(now, readBand = false)
+            return Outcome(
+                summary =
+                    when (response) {
+                        Response.DONE -> "已确认"
+                        Response.LATER -> "10 分钟后重新检查"
+                        Response.SKIP -> "本次已跳过"
+                    }
+            )
+        }
         val info = insight(date)
         val (modified, changes) =
             app.planner.respond(p, saved, info, id, response, offset).getOrElse {

@@ -71,6 +71,39 @@ class PlannerTest {
     }
 
     @Test
+    fun regularMealsRoundTripAndReduceOnlyTheirWorkingMinutes() {
+        val p =
+            Profile(
+                wake = 480,
+                office = 630,
+                lunch = 780,
+                restStart = 810,
+                resume = 840,
+                leave = 1260,
+                bed = 1410,
+            )
+        assertEquals(510, p.breakfast)
+        assertEquals(1110, p.dinner)
+        assertEquals(535, p.totalWindow)
+        assertEquals(
+            p,
+            profileFrom(
+                p.json().apply {
+                    remove("breakfast")
+                    remove("dinner")
+                }
+            ),
+        )
+        val custom = p.copy(breakfast = 505, dinner = 1105)
+        assertEquals(custom, profileFrom(custom.json()))
+        assertEquals(535, custom.totalWindow)
+        assertEquals(570, p.copy(dinner = 1300).totalWindow)
+        assertNotNull(p.copy(netMinutes = 536).issue())
+        assertNotNull(p.copy(breakfast = 800).issue())
+        assertNotNull(p.copy(dinner = 785).issue())
+    }
+
+    @Test
     fun storageRoundTrip() {
         val profile =
             p.copy(

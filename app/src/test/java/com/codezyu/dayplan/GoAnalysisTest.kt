@@ -52,6 +52,7 @@ class GoAnalysisTest {
                         Block("privateId", Kind.FREE, 1080, 1110),
                         Block("dinner", Kind.DINNER, 1110, 1140),
                         Block("meeting", Kind.EVENT, 1200, 1230, title = "保密会议", fixed = true),
+                        Block("walk", Kind.MOVE, 1230, 1250),
                     ),
                     Pace.USUAL,
                 ),
@@ -104,7 +105,7 @@ class GoAnalysisTest {
 
     private fun answer() =
         JSONObject(
-            """{"assessments":[{"state":"轻微饥饿","basis":["R0"],"unknown":"上一餐摄入未知"}],"action":{"text":"先离屏","kind":"SCREEN","basis":["EYES","W01","T0"]},"hold":[{"what":"无需额外提醒","basis":["WISH","T1"],"release":"感受变化"}],"plan":{"move":{"target":"T1","startInMinutes":0},"basis":["WISH","T1"]},"delivery":"in_app","reviewOn":["晚餐变化"]}"""
+            """{"assessments":[{"state":"轻微饥饿","basis":["R0"],"unknown":"上一餐摄入未知"}],"action":{"text":"先离屏","kind":"SCREEN","basis":["EYES","W01","T0"]},"hold":[{"what":"无需额外提醒","basis":["WISH","T1"],"release":"感受变化"}],"plan":{"move":{"target":"T3","startInMinutes":0},"basis":["WISH","T1"]},"delivery":"in_app","reviewOn":["晚餐变化"]}"""
         )
 
     @Test
@@ -160,6 +161,24 @@ class GoAnalysisTest {
     }
 
     @Test
+    fun scheduledAdviceUsesOnlyOpenScopesAndCannotMoveMeals() {
+        val ctx = turn()
+        assertFalse(ctx.movable.containsKey("T1"))
+        val mealMove = answer()
+        mealMove.getJSONObject("plan").getJSONObject("move").put("target", "T1")
+        assertNull(AnalysisResult.parse(mealMove, ctx))
+        val future = answer().put("delivery", "notify").put("remindInMinutes", 18)
+        future.getJSONArray("hold").getJSONObject(0).put("kind", "MOVEMENT")
+        val result = AnalysisResult.parse(future, ctx)!!
+        assertEquals(ActionKind.MOVEMENT, AnalysisResult.decode(result.encode()).hold.single().kind)
+        assertEquals(18, result.remindInMinutes)
+        assertEquals(18, AnalysisResult.decode(result.encode()).remindInMinutes)
+        val restricted = turn(options.copy(health = false, exposure = false, journal = false))
+        assertEquals(0, restricted.payload.getJSONArray("rechecks").length())
+        assertFalse(restricted.payload.toString().contains("最近饮水"))
+    }
+
+    @Test
     fun httpShapeAndCitationValidation() {
         val ctx = turn()
         val model = GoClient { key, body ->
@@ -180,7 +199,8 @@ class GoAnalysisTest {
             model.complete("dummy", model.request(options, PromptTask.ANALYSE, ctx.payload))
         val review = AnalysisResult.parse(result!!, ctx)!!
         assertEquals(ActionKind.SCREEN, review.kind)
-        assertEquals("dinner", review.intent.moveId)
+        assertEquals("walk", review.intent.moveId)
+        assertFalse("T1" in ctx.movable)
         assertEquals("先离屏", AnalysisResult.decode(review.encode()).action.label)
         assertFalse(AnalysisResult.decode(review.encode()).intent.adjusts)
         for (id in listOf("W01", "MISSING", "T2")) {

@@ -154,15 +154,17 @@ pub(super) fn assign(
         }
     }
     if need.water && eligible.contains("N02") {
-        if let Some(b) = available
-            .iter()
-            .copied()
-            .find(|b| is_meal(b.kind) || matches!(b.kind, Kind::Free | Kind::Pause | Kind::Move))
-        {
+        if let Some(b) = available.iter().copied().find(|b| {
+            is_meal(b.kind)
+                || matches!(
+                    b.kind,
+                    Kind::Free | Kind::Pause | Kind::Move | Kind::Work | Kind::Extra | Kind::Goal
+                )
+        }) {
             let why = if water.below_usual {
                 "已记饮水少于平常同一时段。"
             } else {
-                "最近两小时没有新的饮水记录。"
+                "距离上次记录或起床已满两小时。"
             };
             add(&mut next, b, "如果还没喝水，喝几口水", why.into(), "N02");
         }

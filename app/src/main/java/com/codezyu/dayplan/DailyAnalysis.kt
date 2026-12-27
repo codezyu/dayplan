@@ -151,26 +151,7 @@ internal class DailyAnalysis(
                 last = revised
                 attempted = key
                 state.value = AnalysisView(options, saved)
-                owner.analysisApplied(now)
-                val urgent = report.delivery == Delivery.URGENT
-                val quiet =
-                    applied.plan.current(now.offsetFrom(day))?.kind in
-                        setOf(Kind.SLEEP, Kind.NAP, Kind.EVENT, Kind.QUIET)
-                if (
-                    input.frame.profile.reminders &&
-                        (urgent || report.delivery == Delivery.NOTIFY && !quiet)
-                ) {
-                    // Only fixed action labels reach the phone lock screen or Band.
-                    app.alarms.post(
-                        day,
-                        Cue(
-                            now.offsetFrom(day),
-                            "analysis",
-                            if (urgent) ActionKind.HELP.title else report.kind.title,
-                            "打开日序查看安排。",
-                        ),
-                    )
-                }
+                owner.analysisApplied(now, revised, accepted)
             }
         }
     }

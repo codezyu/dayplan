@@ -49,6 +49,8 @@ internal data class BodyAssessment(
     val policy: BodyPolicy,
     val workoutMinutes: Int?,
     val pulseContext: String,
+    val checks: List<ActionCheck> = emptyList(),
+    val recentMotion: Boolean = false,
 ) {
     companion object {
         fun from(data: JSONObject): BodyAssessment {
@@ -72,6 +74,15 @@ internal data class BodyAssessment(
                 BodyPolicy(data.getJSONObject("regulation").toString()),
                 if (data.isNull("workoutMinutes")) null else data.getInt("workoutMinutes"),
                 data.getString("pulseContext"),
+                data.optJSONArray("checks").objects().map { c ->
+                    ActionCheck(
+                        ActionKind.valueOf(c.getString("kind")),
+                        c.getInt("at"),
+                        c.getInt("repeat"),
+                        c.getString("reason"),
+                    )
+                },
+                data.optBoolean("recentMotion"),
             )
         }
     }
@@ -181,6 +192,7 @@ internal data class BodySources(
     val screen: ScreenUse,
     val music: MusicTime,
     val checkIns: List<CheckInEvent> = emptyList(),
+    val knownDrinkMinute: Int? = null,
 )
 
 /** Event-driven reads. Existing reminders can assess local signals without waking a sensor. */
@@ -208,7 +220,17 @@ internal class BodyMonitor(private val app: DayApp) {
 
     fun assess(frame: BodyFrame, sources: BodySources) =
         with(sources) {
-            calculator.compute(frame, now, zone, local, platform, screen, music, checkIns)
+            calculator.compute(
+                frame,
+                now,
+                zone,
+                local,
+                platform,
+                screen,
+                music,
+                checkIns,
+                knownDrinkMinute,
+            )
         }
 
     fun keep(board: DailyBoard, stamp: LocalDateTime, reminders: Boolean): DailyBoard {

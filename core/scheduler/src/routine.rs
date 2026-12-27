@@ -1,7 +1,42 @@
 use crate::model::*;
 use crate::slots::Slots;
 
-pub(super) fn schedule(day: &mut Slots, working: bool, evening: Minute) {
+// Commutes and appointments are already occupied. Reserve regular meals before
+// work, so a long shift spans both sides of dinner without counting it as work.
+pub(super) fn meals(day: &mut Slots) {
+    let p = &day.req.profile;
+    day.flex(
+        span(
+            "breakfast",
+            Kind::Breakfast,
+            "早餐",
+            p.breakfast,
+            p.breakfast + 25,
+            "留出时间吃早餐。",
+        )
+        .evidence(&["N01"]),
+        p.breakfast,
+        p.lunch,
+        (p.lunch - p.breakfast).clamp(1, 10),
+    );
+    crate::midday::lunch(day);
+    day.flex(
+        span(
+            "dinner",
+            Kind::Dinner,
+            "晚餐",
+            p.dinner,
+            p.dinner + 35,
+            "晚餐时间，留点空闲慢慢吃。",
+        )
+        .evidence(&["N01", "N03"]),
+        p.dinner,
+        p.night(),
+        (p.night() - p.dinner).clamp(1, 10),
+    );
+}
+
+pub(super) fn schedule(day: &mut Slots, working: bool) {
     let p = &day.req.profile;
     let night = p.night();
     let wind = night - 30;
@@ -28,36 +63,6 @@ pub(super) fn schedule(day: &mut Slots, working: bool, evening: Minute) {
         p.wake,
         morning_end,
         5,
-    );
-    day.flex(
-        span(
-            "breakfast",
-            Kind::Breakfast,
-            "早餐",
-            p.wake + 15,
-            p.wake + 40,
-            "留出时间吃早餐。",
-        )
-        .quiet()
-        .evidence(&["N01"]),
-        p.wake,
-        morning_end,
-        10,
-    );
-    crate::midday::lunch(day);
-    day.flex(
-        span(
-            "dinner",
-            Kind::Dinner,
-            "晚餐",
-            evening,
-            evening + 35,
-            "晚餐时间，留点空闲慢慢吃。",
-        )
-        .evidence(&["N01", "N03"]),
-        p.leave,
-        night,
-        10,
     );
     day.flex(
         span(

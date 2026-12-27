@@ -14,6 +14,7 @@ import android.service.notification.NotificationListenerService
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.launch
 
 internal data class MusicTime(
     val granted: Boolean,
@@ -134,11 +135,15 @@ class MusicListener : NotificationListenerService() {
             .getOrDefault(false)
     }
 
+    private var wasPlaying = false
+
     private fun update() {
-        app.music.changed(
-            true,
-            controllers.any { it.playingMusic() } && app.store.profile() != null,
-        )
+        val playing = controllers.any { it.playingMusic() } && app.store.profile() != null
+        app.music.changed(true, playing)
+        if (playing != wasPlaying) {
+            wasPlaying = playing
+            app.scope.launch { app.engine.refresh(readBand = false) }
+        }
     }
 
     private fun reload() {
@@ -167,6 +172,10 @@ class MusicListener : NotificationListenerService() {
         controllers.forEach { it.unregisterCallback(callback) }
         controllers.clear()
         app.music.changed(false, false)
+        if (wasPlaying) {
+            wasPlaying = false
+            app.scope.launch { app.engine.refresh(readBand = false) }
+        }
     }
 
     override fun onListenerDisconnected() {

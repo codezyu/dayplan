@@ -166,7 +166,14 @@ private fun NowPanel(vm: Assistant, d: Dashboard, block: Block, next: Block, min
                         else -> block.note
                     }
                 Text(
-                    vm.ai.review?.takeIf { it.day == d.today.plan.date }?.result?.action?.label
+                    vm.ai.review
+                        ?.takeIf {
+                            it.day == d.today.plan.date &&
+                                minute >= it.minute + it.result.remindInMinutes
+                        }
+                        ?.result
+                        ?.action
+                        ?.label
                         ?: vm.board
                             ?.takeIf { it.plan == d.today.plan }
                             ?.actions(block)
@@ -300,37 +307,41 @@ fun Home(vm: Assistant, d: Dashboard) {
             )
         }
         NowPanel(vm, d, block, next, offset)
-        vm.board
-            ?.takeIf { it.plan == plan && vm.ai.review == null && !vm.ai.pending }
-            ?.advice
-            ?.firstOrNull()
-            ?.takeIf { it.id != block.id && it.at >= offset }
-            ?.let { tip ->
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surface)
-                        .clickable { vm.tab = 2 }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(DayIcons.Vitality, null, Modifier.size(19.dp), tint = palette.primary)
-                    Text(
-                        tip.at.clock(),
-                        fontSize = 14.sp,
-                        color = palette.primary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(tip.title, Modifier.weight(1f), fontSize = 14.sp)
-                    Icon(
-                        DayIcons.ChevronRight,
-                        null,
-                        Modifier.size(15.dp),
-                        tint = palette.onSurfaceVariant,
-                    )
+        val measured = vm.board?.takeIf { it.plan == plan }
+        val upcoming =
+            measured
+                ?.nextAction
+                ?.takeIf { it.at >= offset }
+                ?.let { Advice("", it.at, it.text, it.reason, "") }
+                ?: measured?.advice?.firstOrNull()?.takeIf {
+                    it.id != block.id && it.at >= offset && vm.ai.review == null && !vm.ai.pending
                 }
+        upcoming?.let { tip ->
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.surface)
+                    .clickable { vm.tab = 2 }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(DayIcons.Vitality, null, Modifier.size(19.dp), tint = palette.primary)
+                Text(
+                    tip.at.clock(),
+                    fontSize = 14.sp,
+                    color = palette.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(tip.title, Modifier.weight(1f), fontSize = 14.sp)
+                Icon(
+                    DayIcons.ChevronRight,
+                    null,
+                    Modifier.size(15.dp),
+                    tint = palette.onSurfaceVariant,
+                )
             }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = { vm.show(Panel.CHECKIN) },

@@ -29,10 +29,7 @@ pub(super) fn evaluate(
 ) -> [Domain; 3] {
     let bio = &input.physiology;
     let minute = input.now_seconds / 60;
-    let water_due = input.profile.water
-        && input.profile.age != "UNKNOWN"
-        && minute >= input.profile.wake
-        && minute - input.water.last_minute.unwrap_or(input.profile.wake) >= 120;
+    let water_due = super::reminders::drink(input, water).is_some_and(|c| minute >= c.at);
     let mut sleep = match (bio.sleep_minutes, bio.sleep_delta) {
         (Some(n), Some(0)) => format!("主睡眠 {} 小时 {} 分钟，与近期中位数相同。", n / 60, n % 60),
         (Some(n), Some(delta)) => format!(

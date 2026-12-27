@@ -88,7 +88,7 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
         }
         SectionTitle("提醒")
         Tile {
-            RowSwitch("日程提醒", p.reminders, "仅在需要时通知，不监控屏幕") {
+            RowSwitch("日程与状态提醒", p.reminders, "按日程和身体需要提醒，睡眠与午休期间保持安静") {
                 vm.run(onSaved = { if (it && !vm.notifications) activity.askNotices(true) }) {
                     vm.app.engine.setProfile(p.copy(reminders = it))
                 }

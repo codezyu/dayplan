@@ -46,6 +46,41 @@ class AssistantScreenTest {
     private fun editor() = visible(By.clazz("android.widget.EditText"))
 
     @Test
+    fun fixedRoutineHasThreeIndependentTimePickers() {
+        assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        try {
+            val p =
+                Profile(
+                    wake = 480,
+                    office = 630,
+                    lunch = 780,
+                    restStart = 810,
+                    resume = 840,
+                    leave = 1260,
+                    bed = 1410,
+                    reminders = false,
+                )
+            assertNull(app.engine.setProfile(p).error)
+            ActivityScenario.launch(MainActivity::class.java).use {
+                press("档案")
+                press("固定作息")
+                for ((name, time) in listOf("早餐" to "08:30", "午餐" to "13:00", "晚餐" to "18:30")) {
+                    visible(By.text(time))
+                    press(name)
+                    visible(By.text(name + "时间"))
+                    press("确定")
+                    visible(By.text("保存作息"))
+                }
+                press("保存作息")
+                visible(By.text("固定作息"))
+                assertEquals(p, app.store.profile())
+            }
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
     fun editBothPromptsReopenAndResetOnlyOne() {
         assumeTrue(app.store.profile() == null && !app.store.hasKey())
         try {

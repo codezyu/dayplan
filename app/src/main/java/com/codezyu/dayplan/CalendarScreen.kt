@@ -189,7 +189,7 @@ fun CalendarScreen(vm: Assistant, d: Dashboard) {
             when (mode) {
                 DayMode.LEAVE -> "取消这几天的固定工作、通勤和加班。单独预留的会议和其他安排保留。"
                 DayMode.SHIFT ->
-                    "只在所选时段安排工作与短休，不排通勤。${p.lunch.clock()} – ${p.resume.clock()} 留给午餐和午休。"
+                    "只在所选时段安排工作与短休，不排通勤。保留 ${p.breakfast.clock()} 早餐、${p.lunch.clock()} – ${p.resume.clock()} 午餐与午休、${p.dinner.clock()} 晚餐。"
                 DayMode.OFFICE -> "即使是假期，也按平常的上下班和通勤时间安排。"
                 DayMode.AUTO -> "撤销所选日期的申报，恢复节假日、调休和每周作息。"
             } + " 已过去的时段不变。"

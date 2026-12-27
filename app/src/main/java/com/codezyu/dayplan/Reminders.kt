@@ -43,12 +43,19 @@ class Reminders(private val context: Context) {
         plan: Plan,
         responses: Map<String, Response>,
         now: LocalDateTime,
+        checkAt: Int? = null,
     ) {
         if (!profile.reminders) return cancel()
         val cue = plan.cues(profile, responses).firstOrNull { plan.date.atMinute(it.at) > now }
-        val target = plan.date.atMinute(cue?.at ?: (profile.wake + DAY))
+        val bodyFirst =
+            checkAt != null &&
+                checkAt > now.offsetFrom(plan.date) &&
+                checkAt < (cue?.at ?: profile.wake + DAY)
+        val target =
+            plan.date.atMinute(if (bodyFirst) checkAt!! else cue?.at ?: (profile.wake + DAY))
         val time = target.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val intent = pending(plan.date.toString(), cue?.id ?: "morning")
+        val intent =
+            pending(plan.date.toString(), if (bodyFirst) "body-check" else cue?.id ?: "morning")
         if (precise()) {
             try {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
@@ -97,7 +104,8 @@ class Reminders(private val context: Context) {
                 .setAutoCancel(true)
                 .setTimeoutAfter(600_000)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
-        if (cue.item?.fixed == false) {
+        val care = cue.id.startsWith("care-")
+        if (cue.item?.fixed == false || care) {
             fun button(response: Response, text: String) {
                 val cmd =
                     Intent(context, PlannerReceiver::class.java)
@@ -114,8 +122,11 @@ class Reminders(private val context: Context) {
                         .build()
                 )
             }
-            button(Response.DONE, "完成")
-            button(Response.LATER, "延后 10 分钟")
+            button(
+                Response.DONE,
+                if (care && "WATER" in cue.id) "已喝水" else if (care) "已处理" else "完成",
+            )
+            button(Response.LATER, if (care) "10 分钟后" else "延后 10 分钟")
             button(Response.SKIP, "跳过")
         }
         notifications.notify(1, builder.build())
@@ -148,26 +159,8 @@ class PlannerReceiver : BroadcastReceiver() {
                     REMIND -> {
                         if (!p.reminders) return@launch
                         if (date == day.toString() && slot != "morning") {
-                            val record = app.store.read(day)
-                            val responses = app.store.responses(day)
-                            if (record != null) {
-                                record.plan.due(p, responses, now.offsetFrom(day), slot)?.let {
-                                    app.alarms.post(day, app.store.applyAdvice(day, it))
-                                }
-                                app.alarms.schedule(p, record.plan, responses, now)
-                                if (
-                                    slot.startsWith("break-") ||
-                                        slot in
-                                            setOf(
-                                                "lunch",
-                                                "dinner",
-                                                "work-${p.office}",
-                                                "work-${p.resume}",
-                                            )
-                                )
-                                    app.engine.refresh(now)
-                                return@launch
-                            }
+                            app.engine.refresh(now, alarmId = slot)
+                            return@launch
                         }
                         app.engine.refresh(now)
                         if (slot == "morning" && now.offsetFrom(day) in p.wake until p.wake + 10) {

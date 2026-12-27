@@ -45,6 +45,13 @@ enum class Age(val label: String) {
 // Older profiles have only the two endpoints of the midday window.
 fun defaultRestStart(lunch: Int, resume: Int) = lunch + minOf(60, (resume - lunch) / 2)
 
+fun defaultBreakfast(wake: Int, lunch: Int) = minOf(wake + 30, maxOf(wake, lunch - 25))
+
+fun defaultDinner(wake: Int, resume: Int, bed: Int): Int {
+    val night = if (bed <= wake) bed + DAY else bed
+    return (18 * 60 + 30).coerceIn(resume, maxOf(resume, night - 35))
+}
+
 data class Profile(
     val wake: Int = 420,
     val office: Int = 540,
@@ -69,6 +76,8 @@ data class Profile(
     val officeApps: Set<String> = emptySet(),
     val reminders: Boolean = true,
     val restStart: Int = defaultRestStart(lunch, resume),
+    val breakfast: Int = defaultBreakfast(wake, lunch),
+    val dinner: Int = defaultDinner(wake, resume, bed),
 ) {
     val night
         get() = if (bed <= wake) bed + DAY else bed
@@ -76,21 +85,32 @@ data class Profile(
     val privateApps
         get() = managed - officeApps
 
-    val totalWindow
-        get() = lunch - office + leave - resume
+    val totalWindow: Int
+        get() {
+            val morning =
+                if (commute > 0 && breakfast < office && breakfast + 10 > office - commute) office
+                else breakfast
+            val breakfastWork =
+                (minOf(morning + 25, lunch) - maxOf(morning, office)).coerceAtLeast(0)
+            val dinnerWork = (minOf(dinner + 35, leave) - maxOf(dinner, resume)).coerceAtLeast(0)
+            return lunch - office + leave - resume - breakfastWork - dinnerWork
+        }
 
     fun issue(): String? =
         when {
-            listOf(wake, office, lunch, restStart, resume, leave, bed).any { it !in 0 until DAY } ->
-                "请使用 24 小时制"
+            listOf(wake, breakfast, office, lunch, restStart, resume, dinner, leave, bed).any {
+                it !in 0 until DAY
+            } -> "请使用 24 小时制"
             wake == bed -> "起床和就寝时间需要分开"
+            breakfast !in wake until lunch -> "早餐应在起床后、午餐前"
             lunch >= restStart || restStart >= resume -> "午餐要早于午休，午休要早于复工"
+            dinner !in resume until night -> "晚餐应在午休结束后、就寝前"
             !(wake <= office - commute &&
                 office < lunch &&
                 resume < leave &&
                 leave + commute <= night) -> "请按起床、通勤、上班、午餐、午休、复工、下班和就寝的顺序设置"
             netMinutes != null && netMinutes !in 1..totalWindow ->
-                "净工时必须在 ${totalWindow.duration()} 的在岗时间内"
+                "扣除用餐和午休后，最多可安排 ${totalWindow.duration()} 工作"
             personalMinutes > 0 && personalGoal.isBlank() -> "请为个人计划填写名称"
             else -> null
         }

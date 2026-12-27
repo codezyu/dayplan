@@ -60,6 +60,8 @@ internal data class DailyBoard(
     val journal: Journal,
     val history: List<BodyPoint> = emptyList(),
     val knowledgeIds: List<String> = emptyList(),
+    val lastDrinkMinute: Int? = null,
+    val nextAction: TimedAction? = null,
 ) {
     fun actions(block: Block) =
         advice.filter { it.id == block.id && it.at in block.start until block.end }
@@ -150,6 +152,7 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         screen: ScreenUse,
         music: MusicTime,
         checkIns: List<CheckInEvent> = emptyList(),
+        knownDrinkMinute: Int? = null,
     ): DailyBoard {
         val date = now.toLocalDate()
         val day = d.record
@@ -157,6 +160,9 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         val journal = Journal(checkIns, date, zone)
         val intake = DailyIntake(local + platform.entries + journal.intake, now, zone)
         val water = intake.series(IntakeKind.WATER)
+        val lastDrink =
+            listOfNotNull(water.numberOrNull("lastMinute"), knownDrinkMinute).maxOrNull()
+        water.put("lastMinute", lastDrink)
         val food = intake.series(IntakeKind.FOOD)
         val offset = now.toLocalTime().minuteOfDay()
         val done =
@@ -251,6 +257,7 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
             BodyAssessment.from(result.getJSONObject("body")),
             journal,
             knowledgeIds = result.optJSONArray("knowledgeIds").strings(),
+            lastDrinkMinute = lastDrink,
         )
     }
 }

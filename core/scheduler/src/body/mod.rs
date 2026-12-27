@@ -4,6 +4,7 @@ mod activity;
 mod attention;
 mod heart;
 mod recovery;
+mod reminders;
 mod schedule;
 use crate::{
     state::{Signal, Status},
@@ -87,6 +88,7 @@ pub struct Assessment {
     pub workout_minutes: Option<i32>,
     pub pulse_context: &'static str,
     pub recent_motion: bool,
+    pub checks: Vec<reminders::Check>,
 }
 
 fn clock(sec: i32) -> String {
@@ -138,7 +140,9 @@ pub fn assess(input: &Input, x: &Exposure, water: &Amount, food: &Amount) -> Ass
     domains.extend(activity.domains);
     domains.extend(recovery);
     domains.sort_by_key(|d| d.priority);
+    let checks = reminders::next(input, x, water, &regulation, activity.recent);
     Assessment {
+        checks,
         domains,
         regulation,
         workout_minutes: activity.minutes,

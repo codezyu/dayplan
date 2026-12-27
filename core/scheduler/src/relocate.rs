@@ -9,10 +9,7 @@ pub fn relocate(mut plan: Plan, id: &str, now: Minute, at: Minute) -> Option<Pla
         || item.work
         || item.start < now
         || at < now
-        || !matches!(
-            item.kind,
-            Kind::Dinner | Kind::Move | Kind::Goal | Kind::Inbox
-        )
+        || !matches!(item.kind, Kind::Move | Kind::Goal | Kind::Inbox)
     {
         return None;
     }
@@ -94,16 +91,16 @@ mod tests {
             items: vec![
                 span("office", Kind::Work, "工作", 900, 1080, "").fixed(true),
                 span("free-1080", Kind::Free, "自由时间", 1080, 1110, "").quiet(),
-                span("dinner", Kind::Dinner, "晚餐", 1110, 1140, ""),
+                span("walk", Kind::Move, "轻松活动", 1110, 1140, ""),
                 span("free-1140", Kind::Free, "自由时间", 1140, 1200, "").quiet(),
                 span("call", Kind::Event, "会议", 1200, 1230, "").fixed(false),
             ],
         }
     }
     #[test]
-    fn dinner_can_use_the_adjacent_free_space() {
-        let new = relocate(plan(), "dinner", 1095, 1095).unwrap();
-        assert_eq!(new.items[2].id, "dinner");
+    fn activity_can_use_the_adjacent_free_space() {
+        let new = relocate(plan(), "walk", 1095, 1095).unwrap();
+        assert_eq!(new.items[2].id, "walk");
         assert_eq!((new.items[2].start, new.items[2].end), (1095, 1125));
         assert_eq!(new.items[4], plan().items[4]);
         for pair in new.items.windows(2) {
@@ -112,12 +109,17 @@ mod tests {
     }
     #[test]
     fn refuse_to_steal_time() {
+        for meal in [Kind::Breakfast, Kind::Lunch, Kind::Dinner] {
+            let mut schedule = plan();
+            schedule.items[2].kind = meal;
+            assert!(relocate(schedule, "walk", 1095, 1095).is_none());
+        }
         for (id, now, at) in [
             ("call", 1090, 1095),
             ("office", 900, 900),
-            ("dinner", 1120, 1150),
-            ("dinner", 1090, 1080),
-            ("dinner", 1080, 1180),
+            ("walk", 1120, 1150),
+            ("walk", 1090, 1080),
+            ("walk", 1080, 1180),
         ] {
             assert!(relocate(plan(), id, now, at).is_none())
         }

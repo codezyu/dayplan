@@ -7,6 +7,8 @@ pub type Minute = i32;
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub wake: Minute,
+    pub breakfast: Minute,
+    pub dinner: Minute,
     pub office: Minute,
     pub lunch: Minute,
     pub rest_start: Minute,

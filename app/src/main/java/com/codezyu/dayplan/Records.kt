@@ -13,6 +13,8 @@ private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 fun Profile.json() =
     JSONObject().apply {
         put("wake", wake)
+        put("breakfast", breakfast)
+        put("dinner", dinner)
         put("office", office)
         put("lunch", lunch)
         put("restStart", restStart)
@@ -40,15 +42,17 @@ fun Profile.json() =
 fun profileFrom(json: JSONObject) =
     with(json) {
         val days = getJSONArray("days")
+        val wake = getInt("wake")
+        val bed = getInt("bed")
         val lunch = getInt("lunch")
         val resume = getInt("resume")
         Profile(
-            getInt("wake"),
+            wake,
             getInt("office"),
             lunch,
             resume,
             getInt("leave"),
-            getInt("bed"),
+            bed,
             (0 until days.length()).map { days.getInt(it) }.toSet(),
             getInt("commute"),
             getBoolean("short"),
@@ -66,6 +70,8 @@ fun profileFrom(json: JSONObject) =
             getJSONArray("officeApps").strings().toSet(),
             getBoolean("reminders"),
             restStart = number("restStart") ?: defaultRestStart(lunch, resume),
+            breakfast = number("breakfast") ?: defaultBreakfast(wake, lunch),
+            dinner = number("dinner") ?: defaultDinner(wake, resume, bed),
         )
     }
 
