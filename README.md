@@ -4,7 +4,7 @@
 
 ## 安装与更新
 
-从 [GitHub Releases](https://github.com/codezyu/dayplan/releases/latest) 下载名称为 `Dayplan-v版本号.apk` 的安装包。适用于 Android 8.0 以上的 ARM64 和 x86_64 设备。已有本项目 0.1.1 测试版时，直接打开新包覆盖安装，保留作息、记录和 Band 授权。
+从 [GitHub Releases](https://github.com/codezyu/dayplan/releases/latest) 下载名称为 `Dayplan-v版本号.apk` 的安装包。适用于 Android 8.0 及以上的 ARM64 和 x86_64 设备。已有本项目 0.1.1 测试版时，请直接安装 0.2.1 或更高版本，跳过 0.2.0，无需卸载。
 
 从 0.2.0 起，进入“档案 → 检查更新”查看最新正式版。确认下载后，应用核对 GitHub 提供的 SHA-256、包名、版本和签名，再交给 Android 系统安装。首次安装更新时，按系统提示允许日序安装应用。检查和下载只在手动操作时访问 GitHub，不上传个人档案、健康数据或 API Key。
 
@@ -53,3 +53,5 @@ cargo test --manifest-path core/Cargo.toml --locked
 ## 发布约定
 
 Android 版本名使用 `主版本.次版本.修订号`，后两段各为 0–99。自 0.2.0 起版本代码为 `主版本 × 10000 + 次版本 × 100 + 修订号`。GitHub Actions 在 main 上运行 Rust、Android 单元测试、Lint 和模拟器测试，并构建未签名的 Release APK。签名密钥保留在发布者本机。发布者在本地签名后将 APK 与对应的 SHA-256 文件上传至同一提交的正式版，例如 `v0.2.0` 和 `Dayplan-v0.2.0.apk`。草稿和预发布版本不会触发应用内更新。
+
+维护发布签名时保留原签名谱系中的已安装数据和签名级权限继承。发布前检查从旧测试版覆盖安装的路径，确认 AndroidX 的应用内部广播权限没有冲突，并验证新包能读取已授权的 Band 摘要。
