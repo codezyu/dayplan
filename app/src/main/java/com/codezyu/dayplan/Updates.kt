@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -135,7 +137,13 @@ fun UpdateScreen(vm: Assistant, activity: MainActivity) {
             else vm.say("尚未允许安装，已保留下载的安装包")
         }
     PanelPage("检查更新", vm) {
-        Tile { Item("日序  ${BuildConfig.VERSION_NAME} 测试版", "当前版本", DayIcons.WbTwilight) }
+        Tile {
+            Item(
+                "日序  ${BuildConfig.VERSION_NAME} 测试版",
+                "当前版本",
+                ImageVector.vectorResource(R.drawable.ic_notice),
+            )
+        }
         when {
             state.checking -> {
                 Label("正在检查 GitHub 上的最新测试版…")
