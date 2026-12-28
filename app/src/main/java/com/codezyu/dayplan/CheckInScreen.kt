@@ -113,7 +113,14 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
                             Text("用本机结果")
                         }
                 }
-                DraftSummary(draft, journal, running) { revised = it }
+                DraftSummary(
+                    draft,
+                    journal,
+                    running,
+                    settings.enabled && settings.journal && d.hasKey,
+                ) {
+                    revised = it
+                }
             }
             if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
             message?.let { Label(it, color = palette.primary) }
@@ -147,6 +154,8 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
                                     } else message = "记录已变化，请重新识别。"
                                 } catch (e: CancellationException) {
                                     throw e
+                                } catch (e: GoFailure) {
+                                    message = e.hint + "。本机结果仍可用。"
                                 } catch (_: Exception) {
                                     message = "暂时无法连接 AI，本机结果仍可用。"
                                 } finally {
@@ -210,6 +219,7 @@ private fun DraftSummary(
     value: CheckIn,
     journal: Journal,
     locked: Boolean,
+    analyseFood: Boolean,
     change: (CheckIn) -> Unit,
 ) {
     val target = journal.meals.firstOrNull { it.id == value.replacesMeal }
@@ -218,7 +228,7 @@ private fun DraftSummary(
             Item(
                 value.foodDescription,
                 listOfNotNull(
-                        value.energy?.text ?: "确认后由 AI 估算",
+                        value.energy?.text ?: if (analyseFood) "确认后由 AI 逐餐估算" else "仅记食物，未开启饮食分析",
                         value.energy?.origin?.label,
                         value.energy
                             ?.missing
@@ -366,19 +376,15 @@ internal fun JournalRows(vm: Assistant, journal: Journal) {
         }
     }
     SectionTitle("今天的补充记录")
+    val assessed =
+        journal.assessedMeals(vm.ai.review?.takeIf { it.day == vm.board?.plan?.date }?.result)
     Tile {
         for (e in journal.today) {
-            val mealIndex = journal.meals.indexOfFirst { it.id == e.id }
-            val estimated =
-                vm.ai.review
-                    ?.takeIf { it.day == vm.board?.plan?.date }
-                    ?.result
-                    ?.mealEstimates
-                    ?.firstOrNull { it.id == "M$mealIndex" }
-            val item =
-                if (e.data.energy == null && estimated?.amount != null)
-                    e.data.copy(energy = estimated.amount)
-                else e.data
+            val item = e.data
+            val estimates = assessed.filter { it.input.event.id == e.id }
+            val details =
+                estimates.mapNotNull { m -> m.estimate?.basis?.let { m.input.title + " · " + it } }
+            val canExpand = details.isNotEmpty() || !item.energy?.basis.isNullOrBlank()
             var expanded by remember(e.id, item.energy) { mutableStateOf(false) }
             val meta =
                 listOfNotNull(
@@ -390,6 +396,8 @@ internal fun JournalRows(vm: Assistant, journal: Journal) {
                             ?.takeIf { it.isNotEmpty() }
                             ?.joinToString("、", prefix = "未计入："),
                         item.energy?.basis?.takeIf { expanded && it.isNotBlank() },
+                        estimates.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.line },
+                        details.takeIf { expanded && it.isNotEmpty() }?.joinToString("\n"),
                     )
                     .joinToString(" · ")
             Item(
@@ -397,12 +405,12 @@ internal fun JournalRows(vm: Assistant, journal: Journal) {
                 else if (item.replacesMeal != null) "更正餐食 · " else "") + item.title,
                 meta,
                 onClick =
-                    if (!item.energy?.basis.isNullOrBlank()) {
+                    if (canExpand) {
                         { expanded = !expanded }
                     } else null,
             ) {
                 Column {
-                    if (!item.energy?.basis.isNullOrBlank())
+                    if (canExpand)
                         TextButton(onClick = { expanded = !expanded }) {
                             Text(if (expanded) "收起" else "依据")
                         }

@@ -53,4 +53,60 @@ class MealTextTest {
         assertTrue(CheckInParser.parse("早餐没吃，午餐还没吃").empty)
         assertTrue(CheckInParser.parse("明天早上8点打算吃一根香蕉").empty)
     }
+
+    @Test
+    fun aiIntakeRetainsSeparateMealsAndTimesEvenWhenFoodsAreReworded() {
+        val entry =
+            InputMeaning("八点早餐两片吐司，午餐一碗汤面", Journal(emptyList(), date, zone), true)
+                .parse(
+                    org.json.JSONObject(
+                        """{"foods":["吐司","汤面"],"parts":[{"name":"早餐","minute":480,"items":["吐司两片"]},{"name":"午餐","minute":null,"items":["一碗汤面"]}],"estimatedKcal":[450,600]}"""
+                    )
+                )!!
+                .data
+        assertNull(entry.energy)
+        assertEquals(listOf("吐司两片", "一碗汤面"), entry.foods)
+        val journal =
+            Journal(listOf(CheckInEvent(1, time, CheckIn.decode(entry.encode()))), date, zone)
+        assertEquals(listOf("早餐", "午餐"), journal.mealInputs.map { it.title })
+        assertEquals(listOf(480, null), journal.mealInputs.map { it.parts.single().minute })
+        assertTrue(journal.mealInputs.all { it.needsEstimate })
+    }
+
+    @Test
+    fun separateIdsForEachMealWithoutInventingAnExtraMealOrReusingYesterday() {
+        val journal =
+            Journal(
+                listOf(
+                    CheckInEvent(5, time, CheckInParser.parse("早餐一杯牛奶午餐两个包子")),
+                    CheckInEvent(6, time - 86400000, CheckInParser.parse("晚饭一份咖喱饭")),
+                    CheckInEvent(7, time - 2 * 86400000, CheckInParser.parse("早餐鸡蛋")),
+                ),
+                date,
+                zone,
+            )
+        assertEquals(listOf("早餐", "午餐", "晚餐"), journal.mealInputs.map { it.title })
+        assertEquals(listOf("M0", "M1", "M2"), journal.mealInputs.map { it.key })
+        val report =
+            AnalysisResult(
+                emptyList(),
+                Finding("待复核", "", emptyList()),
+                ActionKind.REST,
+                emptyList(),
+                Delivery.IN_APP,
+                null,
+                emptyList(),
+                emptyMap(),
+                mealEstimates =
+                    listOf(EstimateMeal("M0", 60, 130, "估算"), EstimateMeal("M2", 400, 480, "昨日")),
+            )
+        val estimates = journal.assessedMeals(report)
+        assertEquals(60, estimates.first().amount!!.low)
+        assertNull(estimates[1].amount)
+        assertTrue(estimates.last().input.previousDay)
+        assertEquals(1, estimates.count { it.amount != null && !it.input.previousDay })
+        val measured =
+            Journal(listOf(CheckInEvent(1, time, CheckInParser.parse("午饭一碗面 共计410千卡"))), date, zone)
+        assertFalse(measured.mealInputs.single().needsEstimate)
+    }
 }

@@ -20,8 +20,11 @@ internal fun intervalFacts(rows: List<BandSample>, start: Long): Map<Int, String
                 val value =
                     when (key) {
                         "steps",
-                        "distance",
-                        "energy" -> values.sumOf { it.toLong() }.toString()
+                        "distance" -> values.sumOf { it.toLong() }.toString()
+                        "energy" ->
+                            java.math.BigDecimal.valueOf(values.sumOf { it.toLong() }, 3)
+                                .stripTrailingZeros()
+                                .toPlainString()
                         else -> "${values.min()}–${values.max()}/${values.average().toInt()}"
                     }
                 "${metrics[key]} $value(${values.size})"
@@ -39,6 +42,6 @@ private val metrics =
         "stress" to "压力",
         "hrv" to "HRV",
         "score" to "睡眠评分",
-        "energy" to "活动卡",
+        "energy" to "活动千卡",
         "distance" to "米",
     )

@@ -25,13 +25,15 @@ class ActionTimingTest {
             Pace.USUAL,
         )
 
-    private fun water(at: Int) = ActionCheck(ActionKind.WATER, at, 120, "喝水")
+    private fun water(at: Int) = ActionCheck(ActionKind.WATER, at, "喝水")
 
     private fun next(
         minute: Int,
         checks: List<ActionCheck>,
         state: NoticeState = NoticeState(date),
-    ) = ActionTiming.next(schedule, checks, state, minute, schedule.cues(Profile(), emptyMap()))
+    ) =
+        ActionTiming.schedule(schedule, checks, state, minute, schedule.cues(Profile(), emptyMap()))
+            .firstOrNull()
 
     @Test
     fun schedulesFreeTimeAndPostponesBusyOrProtectedTimes() {
@@ -50,7 +52,7 @@ class ActionTimingTest {
         }
         assertNull(next(1300, listOf(water(1390))))
         assertEquals(
-            910,
+            850,
             next(
                     850,
                     listOf(water(845)),
@@ -69,7 +71,7 @@ class ActionTimingTest {
         assertFalse(st.answer(id, Response.SKIP, 710))
         val restored = NoticeState.read(date, st.encode())
         assertEquals(709, restored.confirmedDrink)
-        assertEquals(840, next(710, listOf(water(700)), restored)?.at)
+        assertTrue(restored.queue.isEmpty())
         assertNull(NoticeState.read(date.plusDays(1), st.encode()).confirmedDrink)
     }
 
@@ -78,19 +80,21 @@ class ActionTimingTest {
         val st = NoticeState(date)
         val common =
             listOf(
-                ActionCheck(ActionKind.QUIET, 721, 60, "已播放"),
-                ActionCheck(ActionKind.SCREEN, 721, 50, "持续用屏"),
+                ActionCheck(ActionKind.QUIET, 721, "安静一会儿"),
+                ActionCheck(ActionKind.SCREEN, 721, "离屏"),
             )
+        st.queue = common.map { ModelNotice(it.kind, 700, it.at, it.text) }
         val at = next(721, common, st)!!
         assertEquals(setOf(ActionKind.SCREEN, ActionKind.QUIET), at.kinds)
         assertTrue(at.text.contains("安静"))
         val id = st.delivered(at, 721)
         assertTrue(st.answer(id, Response.LATER, 723))
         assertEquals(733, next(723, common, st)!!.at)
+        st.queue = st.queue.filter { it.kind == ActionKind.SCREEN }
         val updated = next(730, listOf(common.last()), st)!!
         assertEquals(setOf(ActionKind.SCREEN), updated.kinds)
         st.answer(st.delivered(updated, 733), Response.SKIP, 733)
-        assertEquals(840, next(733, listOf(common.last()), st)!!.at)
+        assertTrue(st.queue.isEmpty())
         assertNull(next(733, emptyList(), st))
     }
 
@@ -103,7 +107,7 @@ class ActionTimingTest {
                 BodyPolicy("""{"light":false,"offscreen":false}"""),
                 null,
                 "",
-                listOf(water(810), ActionCheck(ActionKind.SCREEN, 770, 50, "用屏")),
+                listOf(water(810), ActionCheck(ActionKind.SCREEN, 770, "用屏")),
             )
         val board =
             DailyBoard(
@@ -143,5 +147,82 @@ class ActionTimingTest {
         assertTrue(ActionTiming.checks(after, restored, p).isEmpty())
         assertTrue(ActionTiming.checks(board, restored, p.copy(waterAllowed = false)).isEmpty())
         assertTrue(ActionTiming.checks(board, restored, p.copy(reminders = false)).isEmpty())
+    }
+
+    @Test
+    fun keepTheModelsTimesAndMergeOnlyRealCollisions() {
+        val state = NoticeState(date)
+        val items =
+            listOf(
+                water(824),
+                ActionCheck(ActionKind.SCREEN, 823, "歇一下眼睛"),
+                water(904),
+                water(1172),
+            )
+        val actions =
+            ActionTiming.schedule(schedule, items, state, 710, schedule.cues(Profile(), emptyMap()))
+        assertEquals(listOf(840, 904, 1172), actions.map { it.at })
+        assertTrue(actions.first().text.contains("歇一下眼睛"))
+        assertEquals(setOf(ActionKind.SCREEN, ActionKind.WATER), actions.first().kinds)
+        assertEquals("喝水", actions[1].text)
+    }
+
+    @Test
+    fun networkLatencyCannotPostponeRemindersOrReplayAnAlreadyDeliveredAction() {
+        val plan =
+            AnalysisResult(
+                emptyList(),
+                Finding("看看远处", "", listOf("DAY")),
+                ActionKind.SCREEN,
+                emptyList(),
+                Delivery.NOTIFY,
+                null,
+                emptyList(),
+                emptyMap(),
+                remindInMinutes = 1,
+                nextReview = 25,
+                reminders = listOf(PlannedNotice(ActionKind.WATER, 19, "喝点水", listOf("DAY"))),
+            )
+        val state = NoticeState(date)
+        state.sent[ActionKind.SCREEN] = 541
+        state.adopt(plan, minute = 542, requestedAt = 540)
+        assertEquals(ActionKind.WATER, state.queue.single().kind)
+        assertEquals(559, state.queue.single().due)
+        assertEquals(565, state.reviewAt)
+        val id = state.delivered(TimedAction(559, setOf(ActionKind.WATER), "喝点水"), 559)
+        assertTrue(state.answer(id, Response.LATER, 560))
+        val postponed = NoticeState.read(date, state.encode())
+        postponed.adopt(plan, minute = 563, requestedAt = 562)
+        assertEquals(570, postponed.queue.single { it.kind == ActionKind.WATER }.due)
+    }
+
+    @Test
+    fun aNewDrinkEvenInTheSameMinuteSupersedesTheOldWaterDecisionOnly() {
+        val state = NoticeState(date)
+        val plan =
+            AnalysisResult(
+                emptyList(),
+                Finding("行动", "", emptyList()),
+                ActionKind.REST,
+                emptyList(),
+                Delivery.IN_APP,
+                null,
+                emptyList(),
+                emptyMap(),
+                reminders =
+                    listOf(
+                        PlannedNotice(ActionKind.WATER, 32, "喝口水", listOf("DAY")),
+                        PlannedNotice(ActionKind.SCREEN, 50, "看远处", listOf("DAY")),
+                    ),
+            )
+        state.adopt(plan, 510, null)
+        val first = NoticeState.read(date, state.encode()).queue
+        assertEquals(2, first.size)
+        assertTrue(first.first().satisfiedByWater(510))
+        assertTrue(first.first().satisfiedByWater(490))
+        assertFalse(first.last().satisfiedByWater(510))
+        state.adopt(plan, 510, 510)
+        assertFalse(state.queue.first().satisfiedByWater(510))
+        assertTrue(state.queue.first().satisfiedByWater(511))
     }
 }

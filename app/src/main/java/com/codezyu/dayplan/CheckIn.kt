@@ -309,6 +309,13 @@ internal class Journal(events: List<CheckInEvent>, date: LocalDate, zone: ZoneId
         today.filter {
             it.data.replacesMeal == null && (it.data.foods.isNotEmpty() || it.data.energy != null)
         }
+    private val previousMeals =
+        current.filter { e ->
+            Instant.ofEpochMilli(e.ms).atZone(zone).toLocalDate() == date.minusDays(1) &&
+                e.data.replacesMeal == null &&
+                (e.data.foods.isNotEmpty() || e.data.energy != null)
+        }
+    val mealInputs by lazy { mealInputs(meals, previousMeals) }
     val mealNames =
         meals.flatMap { it.data.mealParts }.map { it.name }.filter { it.isNotBlank() }.distinct()
     val recent =

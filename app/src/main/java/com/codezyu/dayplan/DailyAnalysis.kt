@@ -30,6 +30,8 @@ internal class DailyAnalysis(
     val state = MutableStateFlow(AnalysisView())
     private var last: AnalysisFrame? = null
     private var attempted: String? = null
+    // A network failure gets one retry on a later, already scheduled refresh. No extra alarm.
+    private var retryAfter: LocalDateTime? = null
     private var serial = 0L
 
     private fun context(input: AnalysisFrame, settings: AiSettings): AnalysisContext {
@@ -53,6 +55,7 @@ internal class DailyAnalysis(
     fun invalidate() {
         ++serial
         attempted = null
+        retryAfter = null
         last = null
         state.value = AnalysisView(app.store.aiSettings())
     }
@@ -66,43 +69,42 @@ internal class DailyAnalysis(
         val day = record.plan.date
         val offset = at.offsetFrom(day)
         val sleeping = offset < input.frame.profile.wake || offset >= input.frame.profile.night
-        if (
-            !options.enabled || !db.hasKey() || input.board.journal.urgent
-        ) {
+        if (!options.enabled || !db.hasKey() || input.board.journal.urgent) {
             ++serial
             attempted = null
+            retryAfter = null
             state.value = AnalysisView(options)
             return
         }
         if (sleeping && !force) {
-            if (state.value.review?.day!=day && !state.value.pending)
-                state.value=AnalysisView(options,db.reviews(day,1).firstOrNull{it.day==day})
+            if (state.value.review?.day != day && !state.value.pending)
+                state.value =
+                    AnalysisView(options, db.reviews(day, 1).firstOrNull { it.day == day })
             return
         }
         val turn = context(input, options)
-        if (!force && attempted == turn.token) return
+        val retry = !force && attempted == turn.token && retryAfter?.let { at >= it } == true
+        if (!force && attempted == turn.token && !retry) return
         val number = ++serial
         attempted = turn.token
-        if (!force) {
-            val recent = db.reviews(day, 1).firstOrNull()
-            if (recent != null && recent.day == day && recent.token == turn.token) {
-                state.value = AnalysisView(options, recent)
-                return
-            }
+        retryAfter = null
+        val recent =
+            db.reviews(day, 1).firstOrNull()?.takeIf { it.day == day && it.token == turn.token }
+        if (!force && !retry && recent != null) {
+            state.value = AnalysisView(options, recent)
+            return
         }
-        state.value = AnalysisView(options, pending = true)
+        state.value = AnalysisView(options, recent, pending = true)
         val request = client.request(options, PromptTask.ANALYSE, turn.payload)
         app.scope.launch {
-            val answer =
-                runCatching {
-                        val key =
-                            synchronized(owner) {
-                                if (serial == number && options == db.aiSettings()) db.key()
-                                else null
-                            }
-                        key?.let { client.complete(it, request) }
+            val response = runCatching {
+                val key =
+                    synchronized(owner) {
+                        if (serial == number && options == db.aiSettings()) db.key() else null
                     }
-                    .getOrNull()
+                key?.let { client.complete(it, request) }
+            }
+            val answer = response.getOrNull()
             val report =
                 answer?.let { json ->
                     runCatching {
@@ -124,7 +126,9 @@ internal class DailyAnalysis(
                                         .getOrNull()
                                         ?.let(coverage::add)
                             }
-                            AnalysisResult.parse(coverage.merge(json), turn)
+                            val merged = coverage.merge(json)
+                            AnalysisResult.parse(merged, turn)
+                                ?: AnalysisResult.observationsOnly(merged, turn)
                         }
                         .getOrNull()
                 }
@@ -143,8 +147,27 @@ internal class DailyAnalysis(
                     return@synchronized
                 }
                 if (report == null) {
-                    val reason = if (answer == null) "AI 暂未返回，尚未分析" else "AI 返回的依据或格式不完整，尚未分析"
-                    state.value = AnalysisView(options, message = reason)
+                    val error = response.exceptionOrNull()
+                    val temporary =
+                        when (error) {
+                            is GoFailure -> error.status in 500..599
+                            else -> error is java.io.IOException
+                        }
+                    if (temporary && !retry) retryAfter = now.plusMinutes(1)
+                    val reason =
+                        when {
+                            error is GoFailure -> error.hint
+                            temporary -> "暂时无法连接 AI"
+                            answer == null -> "AI 暂未返回可用的分析"
+                            else -> "AI 返回的依据或格式不完整"
+                        }
+                    val note =
+                        when {
+                            retryAfter != null -> "，稍后自动重试一次"
+                            recent != null -> "，沿用 ${recent.minute.clock()} 的分析"
+                            else -> "，已保留本机记录"
+                        }
+                    state.value = AnalysisView(options, recent, message = reason + note)
                     return@synchronized
                 }
                 val applied =
@@ -163,12 +186,18 @@ internal class DailyAnalysis(
                     state.value = AnalysisView(options, message = "无法核对这次日程调整，已保留原安排")
                     return@synchronized
                 }
-                val accepted = report.copy(applied = applied.summary)
-                val updated = record.copy(plan = applied.plan, decision = "OpenCode Go · 综合分析")
+                val accepted =
+                    report.copy(
+                        applied = if (report.canSchedule) applied.summary else "只保存有依据的结果，日程和提醒保持原样"
+                    )
+                val updated =
+                    if (report.canSchedule)
+                        record.copy(plan = applied.plan, decision = "OpenCode Go · 综合分析")
+                    else record
                 val revised =
                     input.copy(
                         frame = input.frame.copy(record = updated),
-                        board = input.board.copy(plan = applied.plan),
+                        board = input.board.copy(plan = updated.plan),
                     )
                 val key = context(revised, options).token
                 var saved: Review? = null

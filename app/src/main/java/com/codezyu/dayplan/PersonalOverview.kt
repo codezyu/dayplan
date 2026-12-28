@@ -150,7 +150,7 @@ internal fun DrinkDetails(board: DailyBoard) {
             ) {
                 Label(h.reference)
                 if (h.reason.isNotBlank()) Label(h.reason)
-                h.next?.let { Label("预计 ${it.clock()} 复核。实际通知会避开会议和休息。") }
+                h.next?.let { Label("预计 ${it.clock()} 提醒喝水。实际通知会避开会议和休息。") }
                 h.conditional?.let { Label(it) }
                 Label("提醒时间由 AI 安排，不能换算成身体缺水量。说“刚喝过水”只更新时间，之后可以补充那杯的量。")
             }

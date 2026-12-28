@@ -312,7 +312,7 @@ fun Home(vm: Assistant, d: Dashboard) {
             measured
                 ?.nextAction
                 ?.takeIf { it.at >= offset }
-                ?.let { Advice("", it.at, it.text, it.reason, "") }
+                ?.let { Advice("", it.at, it.text, "", "") }
                 ?: measured?.advice?.firstOrNull()?.takeIf {
                     it.id != block.id && it.at >= offset && vm.ai.review == null && !vm.ai.pending
                 }
@@ -427,13 +427,9 @@ private fun StateSummary(vm: Assistant, d: Dashboard) {
     val record = d.calendarToday
     val energy = record.changes.energy
     val auto = energy == Energy.AUTO
-    val estimate = d.insight
-    val priority =
-        vm.board
-            ?.takeIf { it.plan == record.plan }
-            ?.body
-            ?.domains
-            ?.firstOrNull { it.priority == Priority.NOW || it.priority == Priority.NEXT }
+    val analysis = vm.ai.review?.takeIf { it.day == record.plan.date }?.result
+    val mind = analysis?.finding("MIND")
+    val sleep = d.insight.today?.sleepMinutes?.let { "主睡眠 ${it.duration()}" }
     var adjusting by remember(record.plan.date) { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
@@ -441,21 +437,34 @@ private fun StateSummary(vm: Assistant, d: Dashboard) {
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                if (vm.board?.journal?.urgent == true) "请优先留意当前不适"
-                else if (vm.ai.review != null)
-                    "AI · ${vm.ai.review!!.result.findings.first().label}"
-                else if (vm.board?.journal?.holdActivity == true) "已暂缓可选活动"
-                else if (auto && priority != null) "${priority.name} · ${priority.state}"
-                else if (auto) "自动 · ${estimate.status.title}" else "今日修正 · ${energy.label}",
+                when {
+                    vm.board?.journal?.urgent == true -> "请优先留意当前不适"
+                    !auto -> "今日修正 · ${energy.label}"
+                    mind != null -> "精神 · ${mind.label}"
+                    vm.ai.pending -> "AI 正在逐项分析"
+                    analysis != null -> "AI · 已完成 ${analysis.findings.size} 项分析"
+                    !vm.ai.settings.enabled -> "尚未开启 AI 分析"
+                    else -> "等待 AI 分析"
+                },
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.primary,
             )
             Label(
-                vm.ai.review?.result?.applied
-                    ?: if (vm.board?.journal?.holdActivity == true) "根据本人报告调整，点「状态」更新感受。"
-                    else if (auto) priority?.action ?: estimate.description
-                    else "仅今天有效。自动估计为“${estimate.status.title}”。"
+                if (analysis != null)
+                    listOfNotNull(
+                            sleep,
+                            mind?.suggestion?.ifBlank { null } ?: analysis.action.label,
+                        )
+                        .joinToString(" · ")
+                else
+                    listOfNotNull(
+                            sleep,
+                            vm.ai.message
+                                ?: if (!vm.ai.settings.enabled) "档案 → OpenCode Go 可开启分析和提醒"
+                                else "已保存当前记录",
+                        )
+                        .joinToString(" · ")
             )
         }
         TextButton(onClick = { adjusting = !adjusting }) { Text(if (adjusting) "收起" else "修正") }

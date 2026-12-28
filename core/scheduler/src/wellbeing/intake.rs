@@ -11,8 +11,6 @@ pub struct Intake {
     pub last_minute: Option<i32>,
     /// One comparable, complete inter-drink interval (minutes) per prior local day.
     pub intervals: Vec<i32>,
-    pub thirst: bool,
-    pub after_exercise: bool,
     pub unknown_amount: bool,
 }
 

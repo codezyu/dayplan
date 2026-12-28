@@ -11,22 +11,6 @@ internal val Block.mealName: String?
             else -> null
         }
 
-/** These describe only ingredients explicitly present in the confirmed list. */
-internal val Journal.foodGroups: List<String>
-    get() {
-        val items = meals.flatMap { it.data.foods }
-        return buildList {
-            fun group(label: String, pattern: String) {
-                val re = Regex(pattern)
-                if (items.any(re::containsMatchIn)) add(label)
-            }
-            group("主食", "米饭|白饭|面包|面条|面粉|馒头|面饼|米线|红薯|土豆|燕麦|粥|吐司")
-            group("肉蛋豆奶", "肉|鸡|牛排|鱼|虾|蛋|豆干|豆腐|香干|豆浆|牛奶|酸奶")
-            group("蔬菜", "蔬菜|青菜|生菜|黄瓜|西兰花|花椰菜|番茄|西红柿|白菜|菠菜|蘑菇|芹菜|胡萝卜")
-            group("水果", "苹果|香蕉|车厘子|樱桃|橙子|葡萄|草莓|西瓜|梨子")
-        }
-    }
-
 /** A single confirmation may describe more than one meal. Times are only taken from the text. */
 internal data class MealPart(val name: String, val items: List<String>, val minute: Int? = null) {
     val heading

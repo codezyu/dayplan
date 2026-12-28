@@ -40,7 +40,7 @@ internal constructor(
     private var readings = BandResult(BandAccess.MISSING)
     private var activePolicy: Pair<LocalDate, BodyPolicy>? = null
 
-    private var userRequestedAnalysis=false
+    private var userRequestedAnalysis = false
     private var estimateDay: LocalDate? = null
     private var lastReadings: BandResult? = null
     private var baseEstimate: Insight? = null
@@ -102,6 +102,7 @@ internal constructor(
             now.offsetFrom(input.board.plan.date),
             null,
             report,
+            requestedAt = input.sources.now.offsetFrom(input.board.plan.date),
         )
         app.body.keep(input.board.reviewed(report), now, input.frame.profile.reminders)
         reschedule(now)
@@ -112,7 +113,7 @@ internal constructor(
     internal fun configure(settings: AiSettings, key: String? = null): Outcome {
         if (key != null) db.saveKey(key)
         db.saveAiSettings(settings)
-        userRequestedAnalysis=settings.enabled
+        userRequestedAnalysis = settings.enabled
         db.clearModelNotice()
         analysis.invalidate()
         versions.update { it + 1 }
@@ -121,10 +122,10 @@ internal constructor(
 
     @Synchronized
     internal fun changeFacts(write: Store.() -> Unit) {
-        userRequestedAnalysis=true
+        userRequestedAnalysis = true
         db.updateRange {
             write(db)
-            db.clearModelNotice()
+            // Keep unrelated accepted reminders while the revised analysis is in flight.
             Outcome()
         }
         analysis.invalidate()
@@ -249,39 +250,37 @@ internal constructor(
         val regular =
             if (day == today && alarmId != null) old?.plan?.due(p, frame.responses, minute, alarmId)
             else null
-        val nextAction = if (day == today) output.update(p, measured, minute, regular) else null
-        val waterTime =
-            if (day == today && p.reminders) {
-                val memory = db.notificationState(today)
-                val checks =
-                    ActionTiming.checks(measured, memory, p).filter { it.kind == ActionKind.WATER }
-                ActionTiming.next(
-                        measured.plan,
-                        checks,
-                        memory,
-                        minute,
-                        measured.plan.cues(p, frame.responses),
-                    )
-                    ?.at
-            } else null
+        if (day == today) output.update(p, measured, minute, regular)
+        val memory = db.notificationState(today)
+        val pending =
+            if (day == today && p.reminders)
+                ActionTiming.schedule(
+                    measured.plan,
+                    ActionTiming.checks(measured, memory, p),
+                    memory,
+                    minute,
+                    measured.plan.cues(p, frame.responses),
+                )
+            else emptyList()
         val live =
             measured.copy(
-                nextAction = nextAction,
-                hydration = measured.hydration?.copy(next = waterTime),
+                nextAction = pending.firstOrNull(),
+                pendingActions = pending,
+                sentActions = memory.sent.toMap(),
+                reviewAt = memory.reviewAt?.takeIf { p.reminders && it < p.night },
+                hydration =
+                    measured.hydration?.copy(
+                        next = pending.firstOrNull { ActionKind.WATER in it.kinds }?.at
+                    ),
             )
-        if (
-            observations == null ||
-                changed ||
-                readBand ||
-                db.notificationState(today).next != noticeState.next
-        )
+        if (observations == null || changed || readBand || memory.next != noticeState.next)
             reschedule(now)
         if (observations == null || changed || readBand) versions.update { it + 1 }
         analysis.update(
             AnalysisFrame(frame.copy(record = selected), data, live),
             forceAI || userRequestedAnalysis || noticeState.reviewAt?.let { it <= minute } == true,
         )
-        userRequestedAnalysis=false
+        userRequestedAnalysis = false
         return app.body.keep(
             live.reviewed(analysis.state.value.review?.takeIf { it.day == today }?.result),
             now,

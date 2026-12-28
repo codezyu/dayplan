@@ -47,10 +47,6 @@ pub struct Input {
     pub energy: Intake,
     #[serde(default)]
     pub done: Vec<String>,
-    #[serde(default)]
-    pub meal_names: Vec<String>,
-    #[serde(default)]
-    pub food_groups: Vec<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

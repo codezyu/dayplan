@@ -23,6 +23,21 @@ class BandHistoryTest {
         bandHistory(date, zone, rows.sortedBy { it.t }, stamp.copy(count = rows.size.toLong()))
 
     @Test
+    fun modelAndDailySummaryUseKilocaloriesWithoutAddingDailyCounters() {
+        val rows =
+            listOf(
+                point(2, "energy", 1565),
+                point(4, "energy", 2935),
+                point(61, "energy", 8431),
+                point(64, "total_energy", 800000),
+            )
+        val hours = intervalFacts(rows, start)
+        assertEquals("活动千卡 4.5(2)", hours[0])
+        assertEquals("活动千卡 8.431(1)", hours[1])
+        assertEquals(12, history(*rows.toTypedArray()).first().energyKcal)
+    }
+
+    @Test
     fun dailyCaloriesAreConvertedOnlyAfterSummingAndCountersAreNotAddedTwice() {
         val rows =
             history(

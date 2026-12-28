@@ -52,8 +52,6 @@ private fun BodyDomain.cardState(board: DailyBoard): String =
             if (priority == Priority.RECORDED && board.energy.display != null)
                 "${board.energy.display} 千卡"
             else state
-        "WATER" ->
-            if (board.hydration?.next != null) "${board.hydration.next.clock()} 复查" else state
         else -> state
     }
 
@@ -77,7 +75,7 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
         review?.result?.action?.label
             ?: when {
                 vm.ai.pending -> "AI 正在逐项分析"
-                !vm.ai.settings.enabled -> "AI 分析未开启"
+                !vm.ai.settings.enabled -> "今日身体记录"
                 else -> "本轮尚未分析"
             }
     Box(
@@ -112,7 +110,11 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
             )
             val text =
                 review?.result?.action?.detail?.ifBlank { "点下方各项查看判断依据和下一步。" }
-                    ?: if (vm.ai.pending) "记录已保存，等待本轮结果。" else "已保留实际记录，点此配置或重新分析。"
+                    ?: when {
+                        vm.ai.pending -> "记录已保存，等待本轮结果。"
+                        !vm.ai.settings.enabled -> "点此开启 AI 综合分析，查看各项判断和建议。"
+                        else -> "已保留实际记录，点此配置或重新分析。"
+                    }
             Text(
                 text,
                 Modifier.fillMaxWidth(.72f),

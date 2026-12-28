@@ -7,6 +7,7 @@ data class Cue(
     val body: String,
     val item: Block? = null,
     val apps: String = "",
+    val waterFeedbackId: String? = null,
 )
 
 fun Plan.cues(profile: Profile, responses: Map<String, Response>): List<Cue> {

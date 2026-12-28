@@ -23,7 +23,11 @@ class GoAnalysisTest {
         )
     private val options = AiSettings(enabled = true)
 
-    private fun turn(settings: AiSettings = options, minutes: Long = 0): AnalysisContext {
+    private fun turn(
+        settings: AiSettings = options,
+        minutes: Long = 0,
+        change: (DailyBoard) -> DailyBoard = { it },
+    ): AnalysisContext {
         val today = date.toLocalDate()
         val now = date.plusMinutes(minutes)
         val band =
@@ -107,7 +111,14 @@ class GoAnalysisTest {
                 screen60 = 50,
                 screen120 = 50,
             )
-        return AnalysisInput.build(settings, frame, src, board, knowledge, listOf("离屏 · 有帮助"))
+        return AnalysisInput.build(
+            settings,
+            frame,
+            src,
+            change(board),
+            knowledge,
+            listOf("离屏 · 有帮助"),
+        )
     }
 
     private fun answer() =
@@ -144,6 +155,38 @@ class GoAnalysisTest {
         assertTrue(limited.contains("晚餐"))
         assertEquals(turn().token, turn(minutes = 1).token)
         assertNotEquals(turn().token, turn(options.copy(health = false)).token)
+    }
+
+    @Test
+    fun unsentAndSentTimesAreScopedWithoutSharingNotificationTextOrTriggeringMoreCalls() {
+        val actions: (DailyBoard) -> DailyBoard = {
+            it.copy(
+                pendingActions =
+                    listOf(TimedAction(1115, setOf(ActionKind.WATER, ActionKind.SCREEN), "私人行动正文")),
+                sentActions = mapOf(ActionKind.WATER to 1068),
+            )
+        }
+        val visible = turn(change = actions)
+        assertEquals(2, visible.payload.getJSONArray("rechecks").length())
+        assertEquals(
+            25,
+            visible.payload.getJSONArray("rechecks").getJSONObject(0).getInt("inMinutes"),
+        )
+        assertTrue(visible.evidence.getValue("SENT").contains("22 分钟"))
+        assertFalse(visible.payload.toString().contains("私人行动正文"))
+        assertTrue(visible.evidence.getValue("WATER").contains("0 次记录"))
+        assertFalse(visible.evidence.getValue("FOOD").contains("没有吃"))
+        assertEquals(turn().token, visible.token)
+        val hidden = turn(options.copy(journal = false), change = actions)
+        assertFalse(hidden.evidence.containsKey("SENT"))
+        assertFalse(hidden.evidence.containsKey("WATER"))
+        assertEquals(
+            "SCREEN",
+            hidden.payload.getJSONArray("rechecks").objects().single().getString("kind"),
+        )
+        val after = turn { it.copy(lastDrinkMinute = 1021) }
+        assertTrue(after.evidence.getValue("WATER").contains("已确认喝过"))
+        assertNotEquals(visible.token, after.token)
     }
 
     @Test

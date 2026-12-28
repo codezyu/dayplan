@@ -57,6 +57,9 @@ internal data class DailyBoard(
     val knowledgeIds: List<String> = emptyList(),
     val lastDrinkMinute: Int? = null,
     val nextAction: TimedAction? = null,
+    val pendingActions: List<TimedAction> = emptyList(),
+    val sentActions: Map<ActionKind, Int> = emptyMap(),
+    val reviewAt: Int? = null,
     val hydration: DrinkingPattern? = null,
     val snapshot: JSONObject? = null,
     val similar: SimilarMoments? = null,
@@ -215,51 +218,11 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         val offset = now.toLocalTime().minuteOfDay()
         val gaps = waterIntervals(logs, date, zone, lastDrink, context, history.calendar, d.profile)
         val unknownDrinks = intake.today.count { it.kind == IntakeKind.WATER && it.unquantified }
-        val currentMs = now.atZone(zone).toInstant().toEpochMilli()
-        fun newSinceDrink(ms: Long): Boolean {
-            val time = Instant.ofEpochMilli(ms).atZone(zone)
-            return time.toLocalDate() == date &&
-                ms <= currentMs &&
-                (lastDrink == null || time.toLocalTime().minuteOfDay() > lastDrink)
-        }
-        fun reported(kind: Feeling) =
-            journal.active.any {
-                it.change.kind == kind &&
-                    it.change.degree != Degree.EASING &&
-                    newSinceDrink(it.ms) &&
-                    currentMs - it.ms < 30 * 60_000L
-            }
-        val postWorkout =
-            platform.workouts.orEmpty().any {
-                newSinceDrink(it.end) && currentMs - it.end < 15 * 60_000L
-            }
-        water
-            .put("intervals", JSONArray(gaps))
-            .put("unknownAmount", unknownDrinks > 0)
-            .put("thirst", reported(Feeling.THIRST))
-            .put("afterExercise", postWorkout || reported(Feeling.SWEAT))
+        water.put("intervals", JSONArray(gaps)).put("unknownAmount", unknownDrinks > 0)
         val done =
             if (d.previous == null) d.responses.filterValues { it == Response.DONE }.keys
             else emptySet()
         val eaten = day.plan.blocks.filter { it.mealName in journal.mealNames }.map { it.id }
-        fun recentFeeling(kind: Feeling) =
-            journal.active.any {
-                it.change.kind == kind &&
-                    it.change.degree != Degree.EASING &&
-                    currentMs - it.ms in 0L until 60 * 60_000L
-            }
-        val latestMeal = journal.meals.maxOfOrNull { it.ms }
-        fun hasAppetiteSignal(kind: Feeling) =
-            recentFeeling(kind) &&
-                journal.active.any {
-                    it.change.kind == kind && (latestMeal == null || it.ms >= latestMeal)
-                }
-        val hunger = hasAppetiteSignal(Feeling.HUNGER)
-        val full = hasAppetiteSignal(Feeling.FULL)
-        val canWait =
-            journal.today.any {
-                currentMs - it.ms in 0L until 60 * 60_000L && "可以等到用餐" in it.data.preferences
-            }
         val walked =
             day.plan.blocks.any {
                 it.kind == Kind.MOVE && it.id in done && offset - it.end in 0..15
@@ -272,31 +235,7 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
                 put("nowSeconds", now.toLocalTime().toSecondOfDay())
                 put("plan", day.plan.json())
                 d.previous?.let { put("previous", it.json()) }
-                val subjective =
-                    journal.recent
-                        .firstOrNull {
-                            it.change.kind in
-                                setOf(
-                                    Feeling.ALERT,
-                                    Feeling.SLEEPY,
-                                    Feeling.TIRED,
-                                    Feeling.DISTRACTED,
-                                )
-                        }
-                        ?.takeIf {
-                            !it.change.resolved &&
-                                it.change.degree != Degree.EASING &&
-                                currentMs - it.ms in 0L until 60 * 60_000L
-                        }
-                put(
-                    "physiology",
-                    d.observations(now, zone, platform, music)
-                        .put("report", subjective?.change?.kind?.name)
-                        .put("neckDiscomfort", recentFeeling(Feeling.NECK))
-                        .put("hunger", hunger)
-                        .put("full", full)
-                        .put("canWait", canWait),
-                )
+                put("physiology", d.observations(now, zone, platform))
                 put("status", d.insight.status.name)
                 put("profile", d.profile.forScheduler())
                 put("noExercise", day.changes.noExercise)
@@ -307,13 +246,6 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
                 put("water", water)
                 put("energy", food)
                 put("done", JSONArray(done + eaten))
-                put(
-                    "mealNames",
-                    JSONArray(
-                        journal.mealNames.filter { it in setOf("早餐", "午餐", "晚餐", "加餐", "夜宵") }
-                    ),
-                )
-                put("foodGroups", JSONArray(journal.foodGroups))
                 screen.periods?.let { spans ->
                     put("phone", JSONArray(spans.map { JSONArray().put(it.first).put(it.second) }))
                 }

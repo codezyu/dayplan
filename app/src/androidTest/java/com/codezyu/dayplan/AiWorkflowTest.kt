@@ -175,6 +175,138 @@ class AiWorkflowTest {
     }
 
     @Test
+    fun mealAndBodyRepairKeepBothMealsAndSeparateYesterdayAfterRestart() {
+        val app = ctx.applicationContext as DayApp
+        org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        val inputs = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
+        val fake = GoClient { _, body ->
+            val data =
+                JSONObject(body.getJSONArray("messages").getJSONObject(1).getString("content"))
+                    .getJSONObject("data")
+            inputs += data
+            fun meal(id: String, low: Int) = EstimateMeal(id, low, low + 20, "根据食物份量估算").json()
+            val reply = response()
+            val rows = reply.getJSONArray("assessments").objects()
+            val repair = data.optBoolean("repair")
+            reply
+                .put(
+                    "assessments",
+                    JSONArray(rows.filter { (it.getString("id") == "MIND") == repair }),
+                )
+                .put(
+                    "mealEstimates",
+                    if (repair) JSONArray().put(meal("M1", 330))
+                    else JSONArray().put(meal("M0", 180)).put(meal("M2", 490)),
+                )
+            envelope(reply)
+        }
+        val engine = Engine(app, fake) { now }
+        try {
+            assertNull(engine.setProfile(Profile(reminders = false), now).error)
+            engine.configure(settings, "test-only")
+            val initial = app.store.localFacts(0, stamp)
+            assertSame(initial, app.store.localFacts(0, stamp))
+            engine.changeFacts {
+                recordCheckIn(CheckInParser.parse("晚饭一份咖喱饭"), stamp - 86400000)
+                recordCheckIn(CheckInParser.parse("早餐一杯牛奶午餐两个包子"), stamp)
+            }
+            assertNotSame(initial, app.store.localFacts(0, stamp))
+            engine.refresh(now, false)
+            val done = runBlocking {
+                withTimeout(15000) {
+                    engine.analysis.state.first { it.review != null || it.message != null }
+                }
+            }
+            assertNotNull(done.message, done.review)
+            assertEquals(2, inputs.size)
+            assertEquals(listOf("M0", "M1", "M2"), inputs[0].getJSONArray("mealIds").strings())
+            assertTrue(inputs[1].getBoolean("repair"))
+            assertEquals(
+                listOf("MIND"),
+                inputs[1].getJSONObject("requiredDomains").keys().asSequence().toList(),
+            )
+            assertEquals(listOf("M1"), inputs[1].getJSONArray("mealIds").strings())
+            val report = done.review!!.result
+            assertTrue(report.missing.isEmpty())
+            assertTrue(report.unpriced.isEmpty())
+            val restored = Engine(app, fake) { now }
+            val latest = restored.refresh(now, false)!!
+            assertEquals(2, inputs.size)
+            assertEquals(510..550, latest.energy.estimates)
+            assertNull(latest.energy.recorded)
+            assertFalse(latest.energy.unquantified)
+            assertEquals(
+                490,
+                latest.journal
+                    .assessedMeals(restored.analysis.state.value.review!!.result)
+                    .single { it.input.previousDay }
+                    .amount!!
+                    .low,
+            )
+            assertEquals("已分析", latest.body.domains.single { it.id == "MIND" }.state)
+            assertNull(latest.water.recorded)
+        } finally {
+            engine.clear()
+        }
+    }
+
+    @Test
+    fun failedRefreshKeepsTheReviewAndRetriesTransportOnlyOnceWithoutPolling() {
+        val app = ctx.applicationContext as DayApp
+        org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        var time = now
+        val calls = AtomicInteger()
+        val engine =
+            Engine(
+                app,
+                GoClient { _, _ ->
+                    when (calls.incrementAndGet()) {
+                        1 -> envelope(response())
+                        2 -> throw java.io.IOException()
+                        3 -> throw GoFailure(503)
+                        else -> throw GoFailure(401)
+                    }
+                },
+            ) {
+                time
+            }
+        fun settled() = runBlocking {
+            withTimeout(15000) { engine.analysis.state.first { !it.pending } }
+        }
+        try {
+            assertNull(
+                engine.setProfile(Profile(reminders = false, workDays = emptySet()), time).error
+            )
+            engine.configure(settings, "test-only")
+            engine.refresh(time, false)
+            val original = settled().review!!.id
+            engine.refresh(time, false, forceAI = true)
+            val offline = settled()
+            assertEquals(original, offline.review!!.id)
+            assertTrue(offline.message!!.contains("重试"))
+            engine.refresh(time, false)
+            assertEquals(2, calls.get())
+            time = now.plusMinutes(2)
+            engine.refresh(time, false)
+            assertEquals(original, settled().review!!.id)
+            assertEquals(3, calls.get())
+            time = now.plusMinutes(4)
+            engine.refresh(time, false)
+            assertFalse(settled().message!!.contains("自动重试"))
+            assertEquals(3, calls.get())
+            engine.refresh(time, false, forceAI = true)
+            assertTrue(settled().message!!.contains("未授权"))
+            time = now.plusMinutes(6)
+            engine.refresh(time, false)
+            assertEquals(original, settled().review!!.id)
+            assertEquals(4, calls.get())
+            assertEquals(1, app.store.reviews(date).size)
+        } finally {
+            engine.clear()
+        }
+    }
+
+    @Test
     fun aLateResultCannotUndoANewerReportOrReenableSharing() {
         val app = ctx.applicationContext as DayApp
         org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())

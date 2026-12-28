@@ -94,7 +94,7 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
             RowSwitch("室外环境", settings.environment, "仅天气和空气质量数值，无坐标") {
                 settings = settings.copy(environment = it)
             }
-            RowSwitch("体感、饮食与效果", settings.journal, "本人记录、食物、饮水节奏和效果反馈") {
+            RowSwitch("体感、饮食与效果", settings.journal, "体感、今天与昨天的逐餐记录、饮水节奏和效果反馈") {
                 settings = settings.copy(journal = it)
             }
         }

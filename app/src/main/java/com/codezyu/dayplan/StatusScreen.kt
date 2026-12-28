@@ -47,20 +47,30 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
         Tile {
             Item("记一下", "感受、饮食、喝水或今天的变化", DayIcons.Vitality, onClick = { vm.show(Panel.CHECKIN) })
         }
-        AnalysisStatus(vm, board)
+        val showAnalysisFirst = board.journal.urgent || vm.ai.settings.enabled
+        if (showAnalysisFirst) AnalysisStatus(vm, board)
         if (board.journal.today.isNotEmpty()) JournalRows(vm, board.journal)
-        board.nextAction
-            ?.takeIf { d.profile.reminders }
-            ?.let { next ->
-                SectionTitle("下一次状态提醒") { Label("预计 ${next.at.clock()}", color = palette.primary) }
-                Tile {
+        if (!showAnalysisFirst) AnalysisStatus(vm, board)
+        if (d.profile.reminders && (board.pendingActions.isNotEmpty() || board.reviewAt != null)) {
+            var open by rememberSaveable { mutableStateOf(false) }
+            SectionTitle("AI 提醒安排") {
+                if (board.pendingActions.size > 1)
+                    TextButton(onClick = { open = !open }) {
+                        Text(if (open) "收起" else "查看全部 ${board.pendingActions.size} 条")
+                    }
+            }
+            Tile {
+                for (item in if (open) board.pendingActions else board.pendingActions.take(1)) {
                     Item(
-                        next.text,
-                        if (vm.notifications) next.reason else "系统通知未开启，可在档案中开启。",
+                        item.text,
+                        if (!vm.notifications) "日程提醒通知未开启。" else "",
                         DayIcons.Vitality,
+                        end = item.at.clock(),
                     )
                 }
+                board.reviewAt?.let { Item("下次 AI 复查", end = it.clock()) }
             }
+        }
         PersonalOverview(d, board)
         BodyOverview(vm, d, board)
         OutdoorPanel(vm, board)
@@ -174,6 +184,22 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                 end = "已确认 ${board.mealsDone} 餐",
             )
         }
+        val allEstimates =
+            board.journal.assessedMeals(vm.ai.review?.takeIf { it.day == board.plan.date }?.result)
+        val earlierMeals = allEstimates.filter { it.input.previousDay && it.estimate != null }
+        if (earlierMeals.isNotEmpty()) {
+            var showEarlier by rememberSaveable { mutableStateOf(false) }
+            Tile {
+                Item(
+                    "前一天餐食",
+                    "历史参照，不计入今天",
+                    end = if (showEarlier) "收起" else "查看",
+                    onClick = { showEarlier = !showEarlier },
+                )
+                if (showEarlier)
+                    for (row in earlierMeals) Item(row.line, row.estimate?.basis.orEmpty())
+            }
+        }
         DrinkDetails(board)
         Label("已确认餐次来自你明确记录的早餐、午餐、晚餐或日程完成操作。只有计划不算吃过。点「已喝水」只更新时间，不增加毫升数。")
         if (!d.profile.waterAllowed) {
@@ -210,7 +236,22 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                 if (board.body.workoutMinutes != null) "健康平台运动时段" else "手环活动时长",
                 end = (board.body.workoutMinutes ?: band?.activeMinutes)?.duration() ?: "未记录",
             )
-            Item("心率采样", board.body.domains.first { it.id == "HEART" }.basis, DayIcons.Heart)
+            band?.lastSync?.let { Item("手环上次同步", end = it.asClock()) }
+            band?.activitySampleMs?.let { Item("最近活动采样", end = it.asClock()) }
+            val livePulse =
+                listOfNotNull(
+                        if (band?.latestHr != null && band.latestHrMs != null)
+                            PulseSample(band.latestHrMs, band.latestHr, "Band")
+                        else null,
+                        board.platform.pulse,
+                    )
+                    .maxByOrNull { it.ms }
+            Item(
+                "心率采样",
+                livePulse?.let { it.source + " · " + it.ms.asClock() } ?: "尚无带时间的样本",
+                DayIcons.Heart,
+                livePulse?.let { "${it.bpm} 次/分" }.orEmpty(),
+            )
             Item("主睡眠", end = band?.sleepMinutes?.duration() ?: "未记录")
             Item("睡眠中清醒", end = band?.awakeMinutes?.duration() ?: "未记录")
             Item("静息心率", end = band?.restingHr?.let { "$it 次/分" } ?: "未记录")
@@ -370,7 +411,6 @@ private fun Supply(
         Text(
             value.display?.let { "$it ${kind.unit}" }
                 ?: when {
-                    water && nextDrink != null -> "${nextDrink.clock()} 复查"
                     water && value.unquantified -> "已记时间"
                     water -> "未记饮水"
                     value.unquantified -> "已记食物"
@@ -380,9 +420,9 @@ private fun Supply(
             fontSize = 18.sp,
         )
         Label(
-            if (water && value.display == null && !value.unquantified) "按个人提示词分析，未记毫升数"
-            else value.source
+            if (water && value.display == null && !value.unquantified) "0 次饮水记录" else value.source
         )
+        if (water && nextDrink != null) Label("${nextDrink.clock()} 提醒喝水", color = ink)
         if (value.typical != null) Label("${value.samples} 天同期中位数 ${value.typical} ${kind.unit}")
     }
 }

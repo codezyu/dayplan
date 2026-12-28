@@ -120,29 +120,37 @@ class Reminders(private val context: Context) {
                 .setTimeoutAfter(if (test) 120_000L else 600_000L)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
         val care = cue.id.startsWith("care-")
-        if (cue.item?.fixed == false || care) {
-            fun button(response: Response, text: String) {
+        if (cue.item?.fixed == false || care || cue.waterFeedbackId != null) {
+            fun button(response: Response, text: String, id: String = cue.id) {
                 val cmd =
                     Intent(context, PlannerReceiver::class.java)
                         .setAction(FEEDBACK)
                         .putExtra("date", date.toString())
-                        .putExtra("id", cue.id)
+                        .putExtra("id", id)
                         .putExtra("response", response.name)
                 builder.addAction(
                     Notification.Action.Builder(
                             null,
                             text,
-                            PendingIntent.getBroadcast(context, 10 + response.ordinal, cmd, FLAGS),
+                            PendingIntent.getBroadcast(
+                                context,
+                                if (id != cue.id) 19 else 10 + response.ordinal,
+                                cmd,
+                                FLAGS,
+                            ),
                         )
                         .build()
                 )
             }
-            button(
-                Response.DONE,
-                if (care && "WATER" in cue.id) "已喝水" else if (care) "已处理" else "完成",
-            )
-            button(Response.LATER, if (care) "10 分钟后" else "延后 10 分钟")
-            button(Response.SKIP, "跳过")
+            cue.waterFeedbackId?.let { button(Response.DONE, "已喝水", it) }
+            if (cue.item?.fixed == false || care) {
+                button(
+                    Response.DONE,
+                    if (care && "WATER" in cue.id) "已喝水" else if (care) "已处理" else "完成",
+                )
+                button(Response.LATER, if (care) "10 分钟后" else "延后 10 分钟")
+                button(Response.SKIP, "跳过")
+            }
         }
         notifications.notify(if (test) 2 else 1, builder.build())
         return true

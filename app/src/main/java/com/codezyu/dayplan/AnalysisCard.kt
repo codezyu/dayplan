@@ -25,12 +25,22 @@ internal fun AnalysisStatus(vm: Assistant, board: DailyBoard) {
                 }
             }
         }
-        !value.settings.enabled -> Unit
+        !value.settings.enabled ->
+            Tile {
+                Item(
+                    "AI 综合分析未开启",
+                    "开启后可根据记录分析身体状态、估算餐食并安排提醒。",
+                    DayIcons.AutoAwesome,
+                    end = "去设置",
+                    onClick = { vm.show(Panel.AI) },
+                )
+            }
         value.message != null ->
             Tile {
                 Item(
                     value.message,
-                    "前往 OpenCode Go 重新分析",
+                    if (review != null) "已保留 ${review.minute.clock()} 的分析，点此查看设置"
+                    else "点此查看 OpenCode Go 设置和重试",
                     DayIcons.AutoAwesome,
                     onClick = { vm.show(Panel.AI) },
                 )
@@ -80,8 +90,9 @@ private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) 
             }
             Text(r.action.label, fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 27.sp)
             Label(r.applied, color = palette.primary)
-            if (r.delivery == Delivery.NOTIFY && r.remindInMinutes > 0)
+            if (history && r.delivery == Delivery.NOTIFY && r.remindInMinutes > 0)
                 Label("建议在 ${(review.minute+r.remindInMinutes).clock()} 提醒，到时根据最新状态复核。")
+            if (r.unpriced.isNotEmpty()) Label("本轮还有 ${r.unpriced.size} 条餐食未分析")
             if (r.missing.isNotEmpty())
                 Label("未分析 · " + r.missing.joinToString("、") { AI_DOMAINS[it].orEmpty() })
             for (h in r.hold) Label(

@@ -65,6 +65,9 @@ internal data class PlannedNotice(
     }
 }
 
+internal fun JSONArray?.validRows(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
 /** One batch, then at most one repair for missing or ungrounded sections only. */
 internal class Coverage(private val context: AnalysisContext) {
     val domains =
@@ -74,7 +77,7 @@ internal class Coverage(private val context: AnalysisContext) {
     private val estimates = linkedMapOf<String, JSONObject>()
 
     fun add(json: JSONObject) {
-        for (o in json.optJSONArray("assessments").objects()) {
+        for (o in json.optJSONArray("assessments").validRows()) {
             val id = o.optString("id").uppercase()
             if (
                 id in domains &&
@@ -86,7 +89,7 @@ internal class Coverage(private val context: AnalysisContext) {
                 observations.putIfAbsent(id, o)
             }
         }
-        for (o in json.optJSONArray("mealEstimates").objects()) {
+        for (o in json.optJSONArray("mealEstimates").validRows()) {
             val e = EstimateMeal.parse(o) ?: continue
             if (e.id in meals) estimates.putIfAbsent(e.id, o)
         }

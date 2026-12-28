@@ -66,13 +66,30 @@ internal class InputMeaning(
                         journal.lastUnknownDrink?.id,
                     )
                 val names = response.optJSONArray("foods").strings().map(::redact)
+                val groups =
+                    response.optJSONArray("parts").validRows().mapNotNull { row ->
+                        val items = row.optJSONArray("items").strings().map(::redact)
+                        if (items.isEmpty()) return@mapNotNull null
+                        val label = redact(row.optString("name"))
+                        val minute =
+                            row.whole("minute")?.takeIf { it in 0 until DAY }
+                                ?: local.parts.singleOrNull { it.name == label }?.minute
+                        MealPart(label, items, minute)
+                    }
+                val parts =
+                    when {
+                        groups.isNotEmpty() -> groups
+                        names == local.foods -> local.parts
+                        else -> emptyList()
+                    }
+                val foods = if (parts.isNotEmpty()) parts.flatMap { it.items } else names
                 val mealId = response.textOrNull("correctMeal")
                 val original = meals.withIndex().firstOrNull { "M" + it.index == mealId }?.value
                 if (mealId != null && original == null) return null
                 val range = response.optJSONArray("estimatedKcal")
                 val explicit = local.energy?.takeIf { !it.estimated }
                 val ai =
-                    if (names.isNotEmpty() && range?.length() == 2) {
+                    if (foods.isNotEmpty() && parts.size <= 1 && range?.length() == 2) {
                         val low = range.getInt(0)
                         val high = range.getInt(1)
                         if (low >= 0 && high >= low && high > 0)
@@ -85,7 +102,7 @@ internal class InputMeaning(
                         else null
                     } else null
                 val energy = explicit ?: ai
-                if (original != null && names.isEmpty() && energy == null) return null
+                if (original != null && foods.isEmpty() && energy == null) return null
                 val changes =
                     response
                         .optJSONArray("feelings")
@@ -121,18 +138,26 @@ internal class InputMeaning(
                         ?: response.whole("waterMl")?.takeIf { it > 0 && !local.drinkUnknown }
                 val entry =
                     CheckIn(
-                        names,
+                        foods,
                         energy,
                         ml,
                         changes,
-                        response.textOrNull("meal") ?: original?.data?.meal.orEmpty(),
+                        parts
+                            .map { it.name }
+                            .filter(String::isNotBlank)
+                            .distinct()
+                            .joinToString("、")
+                            .ifBlank {
+                                response.textOrNull("meal")?.let(::redact)
+                                    ?: original?.data?.meal.orEmpty()
+                            },
                         response.optJSONArray("wishes").strings().map(::redact),
                         original?.id,
                         drinkUnknown =
                             ml == null && (local.drinkUnknown || response.optBoolean("drank")),
                         replacesDrink = local.replacesDrink,
                         offlineEnd = local.offlineEnd,
-                        parts = if (names == local.foods) local.parts else emptyList(),
+                        parts = parts,
                         drinkMinute = local.drinkMinute,
                         offlineMinutes =
                             local.offlineMinutes

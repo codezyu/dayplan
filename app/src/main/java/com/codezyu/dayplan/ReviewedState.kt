@@ -2,7 +2,7 @@ package com.codezyu.dayplan
 
 /** Only model-authored findings enter a body assessment. An observation alone is not a verdict. */
 internal fun DailyBoard.reviewed(result: AnalysisResult?): DailyBoard {
-    val report = result?.takeIf { r -> r.findings.any { it.domain != null } } ?: return this
+    val report = result ?: return this
     val findings =
         body.domains.map { item ->
             val finding = report.finding(item.id) ?: return@map item
@@ -23,11 +23,8 @@ internal fun DailyBoard.reviewed(result: AnalysisResult?): DailyBoard {
             )
         }
     val known = energy.estimates
-    val unpriced = journal.meals.withIndex().filter { it.value.data.energy == null }
-    val estimates =
-        unpriced.mapNotNull { (n, _) ->
-            report.mealEstimates.firstOrNull { it.id == "M$n" }?.amount
-        }
+    val unpriced = journal.assessedMeals(report).filterNot { it.input.previousDay }
+    val estimates = unpriced.mapNotNull { it.amount }
     val partial = estimates.size < unpriced.size
     val food =
         if (estimates.isEmpty()) energy

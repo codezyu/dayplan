@@ -89,14 +89,25 @@ internal data class AnalysisResult(
     val reminders: List<PlannedNotice> = emptyList(),
     val nextReview: Int? = null,
     val mealEstimates: List<EstimateMeal> = emptyList(),
+    val requested: List<String> = AI_DOMAINS.keys.toList(),
+    val mealIds: List<String> = emptyList(),
+    val canSchedule: Boolean = true,
+    val replacesReminders: Boolean = true,
 ) {
     fun finding(id: String) = findings.firstOrNull { it.domain == id }
 
     val missing
-        get() = AI_DOMAINS.keys.filter { finding(it) == null }
+        get() = requested.filter { finding(it) == null }
+
+    val unpriced
+        get() = mealIds.filter { id -> mealEstimates.none { it.id == id } }
 
     fun encode(): String =
         JSONObject()
+            .put("requested", JSONArray(requested))
+            .put("mealIds", JSONArray(mealIds))
+            .put("canSchedule", canSchedule)
+            .put("replacesReminders", replacesReminders)
             .put("findings", JSONArray(findings.map { it.json() }))
             .put("action", action.json())
             .put("kind", kind.name)
@@ -177,6 +188,11 @@ internal data class AnalysisResult(
                             target,
                         )
                     if (intent.adjusts) basis(plan)
+                    val raw = json.optJSONArray("reminders")
+                    val reminders =
+                        raw.validRows().mapNotNull(PlannedNotice::parse).filter {
+                            coverage.valid(it.refs)
+                        }
                     AnalysisResult(
                         findings,
                         action,
@@ -188,12 +204,11 @@ internal data class AnalysisResult(
                         labels,
                         intent,
                         remindInMinutes = json.whole("remindInMinutes")?.coerceIn(0, DAY) ?: 0,
-                        reminders =
-                            json
-                                .optJSONArray("reminders")
-                                .objects()
-                                .mapNotNull(PlannedNotice::parse)
-                                .filter { coverage.valid(it.refs) },
+                        reminders = reminders,
+                        // A missing or truncated list cannot cancel pending actions.
+                        replacesReminders = raw != null && raw.length() == reminders.size,
+                        requested = coverage.domains,
+                        mealIds = coverage.meals,
                         nextReview = json.whole("nextReviewInMinutes")?.takeIf { it in 1..DAY },
                         mealEstimates =
                             json
@@ -205,6 +220,41 @@ internal data class AnalysisResult(
                     )
                 }
                 .getOrNull()
+
+        /** A malformed schedule cannot issue commands or erase the valid findings. */
+        fun observationsOnly(json: JSONObject, context: AnalysisContext): AnalysisResult? {
+            val ids = Coverage(context)
+            ids.add(json)
+            val fields = ids.merge(JSONObject())
+            val estimates =
+                fields.optJSONArray("mealEstimates").objects().mapNotNull(EstimateMeal::parse)
+            val findings =
+                fields.optJSONArray("assessments").objects().map {
+                    Finding(
+                        it.getString("state"),
+                        it.textOrNull("unknown").orEmpty(),
+                        it.getJSONArray("basis").strings(),
+                        domain = it.getString("id").uppercase(),
+                        reason = it.getString("reason"),
+                        suggestion = it.getString("suggestion"),
+                    )
+                }
+            if (findings.isEmpty() && estimates.isEmpty()) return null
+            return AnalysisResult(
+                findings,
+                Finding("本轮仅更新分析", "行动依据不完整，保留上次有效安排。", emptyList()),
+                ActionKind.REVIEW,
+                emptyList(),
+                Delivery.IN_APP,
+                null,
+                emptyList(),
+                context.evidence.filterKeys { key -> findings.any { key in it.ids } },
+                mealEstimates = estimates,
+                requested = ids.domains,
+                mealIds = ids.meals,
+                canSchedule = false,
+            )
+        }
 
         // Historical results contain the applied outcome. They cannot reissue old commands.
         fun decode(text: String): AnalysisResult {
@@ -222,6 +272,11 @@ internal data class AnalysisResult(
                 applied = o.getString("applied"),
                 remindInMinutes = o.optInt("remindInMinutes"),
                 reminders = o.optJSONArray("reminders").objects().mapNotNull(PlannedNotice::parse),
+                requested =
+                    if (o.has("requested")) o.optJSONArray("requested").strings() else emptyList(),
+                mealIds = o.optJSONArray("mealIds").strings(),
+                canSchedule = o.optBoolean("canSchedule", true),
+                replacesReminders = o.optBoolean("replacesReminders", true),
                 nextReview = o.whole("nextReview"),
                 mealEstimates = o.optJSONArray("meals").objects().mapNotNull(EstimateMeal::parse),
             )

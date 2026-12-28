@@ -18,7 +18,7 @@ internal fun OutdoorSettings(vm: Assistant, activity: MainActivity) {
         RowSwitch(
             "室外环境建议",
             state.enabled,
-            "仅在日序前台用大致位置，按 0.1° 网格向 Open-Meteo 查询天气和空气质量。不保存坐标，不发给 AI。",
+            "仅在日序前台用大致位置，以 0.1° 网格向 Open-Meteo 查询天气和空气质量。坐标不保存、不发给 AI。环境数值可在 AI 设置中关闭共享。",
         ) {
             activity.setOutdoor(it)
         }

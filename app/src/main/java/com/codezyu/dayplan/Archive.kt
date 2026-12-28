@@ -24,6 +24,10 @@ import kotlinx.coroutines.withContext
 @Composable
 fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
     val p = d.profile
+    LaunchedEffect(Unit) {
+        vm.notifications = vm.app.alarms.available()
+        vm.precise = vm.app.alarms.precise()
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -125,6 +129,7 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
                     "只发一条无健康内容的手机通知，不改变日程或饮水计时。",
                     end = "测试",
                     onClick = {
+                        vm.notifications = vm.app.alarms.available()
                         if (vm.app.alarms.test()) vm.say("手机已发送，请看手环是否收到")
                         else vm.say("日序或日程提醒的系统通知未开启")
                     },
@@ -180,7 +185,7 @@ fun Panels(vm: Assistant, activity: MainActivity, d: Dashboard) {
     }
 }
 
-private fun Long.asClock() =
+internal fun Long.asClock() =
     Instant.ofEpochMilli(this)
         .atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("MM/dd HH:mm"))
@@ -263,15 +268,19 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
                 Item("活动消耗", end = day.energyKcal?.let { "$it 千卡" } ?: "未记录")
             }
             val info = d.insight
-            SectionTitle("自动估计 · ${info.status.title}")
-            Label(info.description)
+            SectionTitle("睡眠和个人参照")
+            vm.ai.review
+                ?.takeIf { it.day == day.date }
+                ?.result
+                ?.finding("SLEEP")
+                ?.let { Label(it.label + " · " + it.reason) }
             Label(
                 info.baselineMinutes?.let {
                     "此前 ${info.sleepWindowDays} 天有 ${info.baselineCount} 晚有效记录，主睡眠中位数为 ${it.duration()}。"
                 } ?: "此前 7 天有效记录不足 3 晚，暂不比较睡眠变化。"
             )
             Label(
-                "分项对比前 28 天，满 7 个有效日后建立个人参照。资料不足时，近 7 天满 3 个有效日可初步比较。睡眠不足或多类数据变化时建议放慢节奏。血氧只展示。估计用于安排时间，不代表医学结论。"
+                "分项对比前 28 天，满 7 个有效日后建立个人参照。资料不足时，近 7 天满 3 个有效日可初步比较。样本不足仍可使用本次睡眠记录。近期比较由本机计算，作息调整以 AI 综合分析为准。"
             )
         }
         if (local == null) Label("Band 1.0.11 起可授权同步分时数据。日序在本机保存活动、心率、血氧、压力和睡眠等记录，供后续分析。")

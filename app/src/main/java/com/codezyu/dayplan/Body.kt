@@ -73,14 +73,7 @@ internal data class BodyAssessment(
                 BodyPolicy(data.getJSONObject("regulation").toString()),
                 if (data.isNull("workoutMinutes")) null else data.getInt("workoutMinutes"),
                 data.getString("pulseContext"),
-                data.optJSONArray("checks").objects().map { c ->
-                    ActionCheck(
-                        ActionKind.valueOf(c.getString("kind")),
-                        c.getInt("at"),
-                        c.getInt("repeat"),
-                        c.getString("reason"),
-                    )
-                },
+                emptyList(),
                 data.optBoolean("recentMotion"),
             )
         }
@@ -126,12 +119,7 @@ internal data class BodyFrame(
     val band: BandResult,
     val responses: Map<String, Response>,
 ) {
-    fun observations(
-        now: LocalDateTime,
-        zone: ZoneId,
-        platform: PlatformTotals,
-        music: MusicTime,
-    ): JSONObject {
+    fun observations(now: LocalDateTime, zone: ZoneId, platform: PlatformTotals): JSONObject {
         val today = insight.today
         val date = now.toLocalDate()
         val currentMs = now.atZone(zone).toInstant().toEpochMilli()
@@ -147,33 +135,9 @@ internal data class BodyFrame(
             listOfNotNull(bandPulse, platform.pulse)
                 .filter { seconds(it.ms) != null }
                 .maxByOrNull { it.ms }
-        val window = insight.metrics.firstOrNull { it.key == "RESTHR" }?.windowDays?.toLong() ?: 7L
-        val rest =
-            band.days
-                .filter { it.date < date && it.date >= date.minusDays(window) }
-                .mapNotNull { it.restingHr }
         return JSONObject().apply {
-            put("sleepMinutes", today?.sleepMinutes)
-            put("sleepDelta", insight.delta)
-            val wakeMs = today?.sleepEnd?.takeIf { it in first..currentMs }
-            put("sinceWaking", wakeMs?.let { (currentMs - it) / 60000 })
-            put("sleepAwake", today?.awakeMinutes)
-            put("napMinutes", today?.napMinutes)
-            put("restHr", today?.restingHr)
-            put("restHistory", JSONArray(rest))
-            put("sleepHr", today?.nightHr)
-            put("stress", today?.stress)
-            put("hrv", today?.hrv)
             put("pulse", pulse?.bpm)
             put("pulseAt", seconds(pulse?.ms))
-            put("pulseSource", pulse?.source)
-            put("lastStepAt", seconds(today?.lastStepMs))
-            put("activityAt", seconds(today?.activitySampleMs))
-            put("bandActivity", today?.activeMinutes)
-            put("signals", JSONArray(insight.signals.map { it.name }))
-            put("energy", record.changes.energy.name)
-            put("musicActive", music.playingSeconds != null && music.connected)
-            put("musicCovered", music.connected)
             platform.workouts?.let { sessions ->
                 val windows = JSONArray()
                 for (work in sessions) {
