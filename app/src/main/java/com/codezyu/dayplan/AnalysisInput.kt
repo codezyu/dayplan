@@ -69,6 +69,17 @@ internal object AnalysisInput {
             "短休${if(p.shortBreaks)"开启" else "关闭"}，可选活动${if(p.movement && !c.noExercise)"开启" else "关闭"}，午睡${if(p.nap)"开启" else "关闭"}。",
         )
         fact("MEALS", "日常作息", "早餐、午餐和晚餐由本人设置。用餐不计工时，不能自动改期，安排不等于已吃。")
+        fact(
+            "COVERAGE",
+            "本轮范围",
+            "手环与运动 ${settings.health}，用屏和播放 ${settings.exposure}，本人饮食与体感 ${settings.journal}，天气 ${settings.environment}。缺项未提供。",
+        )
+        fact(
+            "CLOCK",
+            "作息进度",
+            "距计划起床 ${minute-p.wake} 分钟，距计划就寝 ${p.night-minute} 分钟，提醒开关 ${p.reminders}。",
+        )
+        val mealIds = JSONArray()
         val i = frame.insight
         fact("REST", "执行反馈", "前 14 天短休确认完成 ${i.completedBreaks} 次、延后 ${i.laterBreaks} 次。未回应不视为完成。")
         val replied =
@@ -87,10 +98,27 @@ internal object AnalysisInput {
                 p.json(),
                 knowledge.version,
                 settings.encode(),
+                "complete-domains-1",
             )
         if (settings.health) {
             val today = i.today
             for (metric in i.metrics) fact(metric.key, "同源手环摘要", metric.description())
+            today
+                ?.sleepEnd
+                ?.takeIf { it <= stamp }
+                ?.let { fact("AWAKE_SINCE", "主睡眠结束", "距今 ${age(it)} 分钟，按结束时刻计算。") }
+            if (frame.band.hours.isNotEmpty()) {
+                val midnight = now.toLocalDate().atStartOfDay(sources.zone).toEpochSecond()
+                fact(
+                    "SERIES",
+                    "本地按小时汇总",
+                    "距今分钟数为时段开始；步数、米及活动卡为合计，其余为最小–最大/均值；括号内为采样数。" +
+                        frame.band.hours.entries.joinToString("；") { (h, v) ->
+                            "${age((midnight+h*3600)*1000)} 分钟前 $v"
+                        },
+                )
+                markers.add(frame.band.local?.readAtMs)
+            }
             val sleepParts =
                 listOf(
                         "深睡" to today?.deepMinutes,
@@ -149,7 +177,7 @@ internal object AnalysisInput {
                     today,
                     i.metrics,
                     pulseTime,
-                    pulseTime?.let { age(it) > 15 },
+                    frame.band.hours.hashCode(),
                     board.body.workoutMinutes,
                     sources.platform.workouts?.lastOrNull(),
                 )
@@ -174,8 +202,9 @@ internal object AnalysisInput {
                 listOf(
                     board.screen.authorized,
                     board.music.connected,
-                    board.boutMinutes >= 50,
-                    board.playingMinutes >= 60,
+                    board.music.playingSeconds != null,
+                    board.screen.periods?.size,
+                    board.screen.periods?.lastOrNull()?.first,
                 )
             )
         }
@@ -196,18 +225,24 @@ internal object AnalysisInput {
                     journal.earlier.joinToString("、") { InputMeaning.redact(it.change.label) },
                 )
             journal.today
-                .firstOrNull { it.data.preferences.isNotEmpty() }
-                ?.let { e ->
+                .filter { it.data.preferences.isNotEmpty() }
+                .forEachIndexed { idx, e ->
                     fact(
-                        "WISH",
+                        if (idx == 0) "WISH" else "WISH$idx",
                         "本人意愿",
                         "记录于 ${age(e.ms)} 分钟前 · " +
                             e.data.preferences.joinToString("，") { InputMeaning.redact(it) },
                     )
                 }
-            journal.meals.take(4).forEachIndexed { n, e ->
+            journal.meals.forEachIndexed { n, e ->
                 val entry = e.data
-                val what = entry.foods.joinToString("、") { InputMeaning.redact(it) }
+                val what =
+                    entry.mealParts.joinToString("；") { part ->
+                        val offset = part.minute?.let { "距今 ${minute-it} 分钟" }.orEmpty()
+                        InputMeaning.redact(part.name + offset + " " + part.items.joinToString("、"))
+                    }
+                if (entry.foods.isNotEmpty() && entry.energy?.origin != AmountOrigin.USER)
+                    mealIds.put("M$n")
                 fact(
                     "M$n",
                     "本人餐食",
@@ -215,8 +250,7 @@ internal object AnalysisInput {
                 )
             }
             fun amount(id: String, name: String, x: Amount, unit: String) {
-                val recorded =
-                    if (x.recorded != null || x.estimates != null) "${x.display} $unit" else "未知"
+                val recorded = x.recorded?.let { "$it $unit" } ?: "未知"
                 val typical = x.typical?.let { "，可比 ${x.samples} 天同期中位数 $it $unit" }.orEmpty()
                 fact(
                     id,
@@ -227,10 +261,10 @@ internal object AnalysisInput {
             fact(
                 "DRINK",
                 "饮水条件",
-                if (p.waterAllowed && p.age != Age.UNKNOWN)
+                if (p.waterAllowed)
                     "允许提醒。" +
                         (board.lastDrinkMinute?.let { "距上次饮水记录或确认 ${minute-it} 分钟，确认不代表已知饮水量。" }
-                            ?: "今天暂无饮水记录，不能认定未喝水。")
+                            ?: "今日饮水记录为空，按本人提示词中的饮水约定处理。")
                 else "不安排饮水提醒。",
             )
             board.hydration?.let { h ->
@@ -240,6 +274,23 @@ internal object AnalysisInput {
                     h.reference + "。" + h.conditional.orEmpty() + "仅作为下次复查参考。",
                 )
             }
+            val drinking =
+                journal.intake.filter {
+                    it.kind == IntakeKind.WATER &&
+                        it.ms in
+                            now.toLocalDate()
+                                .atStartOfDay(sources.zone)
+                                .toInstant()
+                                .toEpochMilli()..stamp
+                }
+            if (drinking.isNotEmpty())
+                fact(
+                    "DRINKS",
+                    "饮水时间线",
+                    drinking.joinToString("，") {
+                        "${age(it.ms)}分钟前 " + if (it.unquantified) "量未知" else "${it.amount}毫升"
+                    },
+                )
             amount("WATER", "饮水", board.water, "毫升")
             amount("FOOD", "摄入", board.energy, "千卡")
             experience.forEachIndexed { n, text -> fact("FEEDBACK$n", "过去 7 天本人反馈", text) }
@@ -253,24 +304,17 @@ internal object AnalysisInput {
                 )
             )
         }
-        val visibleChecks =
-            board.body.checks.filter {
-                when (it.kind) {
-                    ActionKind.WATER -> settings.journal && settings.health
-                    ActionKind.SCREEN,
-                    ActionKind.QUIET -> settings.exposure
-                    ActionKind.MOVEMENT -> settings.exposure && settings.health
-                    ActionKind.REST -> settings.health
-                    else -> false
-                }
+        if (settings.environment)
+            board.outside?.let { x ->
+                val values = x.json().apply { remove("hour") }
+                fact(
+                    "OUTSIDE",
+                    "本小时室外预报，温度与体感 °C、湿度 %、风速和阵风 m/s、风向角、降水 mm、美标 AQI、PM 浓度 μg/m³",
+                    values.toString(),
+                )
+                markers.add(x)
             }
-        val pending =
-            visibleChecks.map { check ->
-                JSONObject()
-                    .put("kind", check.kind.name)
-                    .put("inMinutes", (check.at - minute).coerceAtLeast(0))
-                    .put("condition", check.reason)
-            }
+        val pending = emptyList<JSONObject>()
         val acknowledged =
             frame.responses
                 .filterKeys { it.startsWith("care-") }
@@ -293,12 +337,8 @@ internal object AnalysisInput {
                 if (types.isEmpty()) null else types.joinToString("+") + " · " + response.name
             }
         if (feedback.isNotEmpty()) fact("CARE", "今日提醒反馈", feedback.joinToString("，"))
-        markers.addAll(
-            listOf(
-                board.lastDrinkMinute.takeIf { settings.journal },
-                visibleChecks.filter { it.at <= minute }.map { it.kind.name },
-            )
-        )
+        markers.addAll(listOf(board.lastDrinkMinute.takeIf { settings.journal }))
+
         // These comparisons are derived from all three sensitive categories.
         if (settings.health && settings.journal && settings.exposure) {
             board.similar
@@ -371,6 +411,14 @@ internal object AnalysisInput {
         return AnalysisContext(
             JSONObject()
                 .put("period", period)
+                .put("requiredDomains", JSONObject(AI_DOMAINS.filterKeys { key -> when(key){
+"EYES","EARS" -> settings.exposure
+"OUTSIDE" -> settings.environment
+"HEART","SLEEP","EXERCISE" -> settings.health
+"FUEL","WATER" -> settings.journal
+else -> true
+} }))
+                .put("mealIds", mealIds)
                 .put("facts", facts)
                 .put("schedule", schedule)
                 .put("rechecks", JSONArray(pending))

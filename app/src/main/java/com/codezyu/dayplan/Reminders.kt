@@ -74,21 +74,36 @@ class Reminders(private val context: Context) {
         dismiss()
     }
 
-    fun post(date: LocalDate, cue: Cue) {
+    fun available(): Boolean =
+        notifications.areNotificationsEnabled() &&
+            notifications.getNotificationChannel(CHANNEL)?.importance !=
+                NotificationManager.IMPORTANCE_NONE
+
+    /** Manual end-to-end check. It must not replace a scheduled item or acknowledge any action. */
+    fun test(): Boolean {
+        val now = LocalDateTime.now()
+        return post(
+            now.toLocalDate(),
+            Cue(now.toLocalTime().minuteOfDay(), "test", "日序转发测试", "这是一条测试提醒，无需操作。"),
+        )
+    }
+
+    fun post(date: LocalDate, cue: Cue): Boolean {
         if (
             Build.VERSION.SDK_INT >= 33 &&
                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                     PackageManager.PERMISSION_GRANTED
         )
-            return
-        if (!notifications.areNotificationsEnabled()) return
+            return false
+        if (!available()) return false
+        val test = cue.id == "test"
         notifications.createNotificationChannel(
             NotificationChannel(CHANNEL, "日程提醒", NotificationManager.IMPORTANCE_DEFAULT)
         )
         val entry =
             PendingIntent.getActivity(
                 context,
-                0,
+                if (test) 2 else 0,
                 Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     .putExtra("apps", cue.apps),
@@ -102,7 +117,7 @@ class Reminders(private val context: Context) {
                 .setStyle(Notification.BigTextStyle().bigText(cue.body))
                 .setContentIntent(entry)
                 .setAutoCancel(true)
-                .setTimeoutAfter(600_000)
+                .setTimeoutAfter(if (test) 120_000L else 600_000L)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
         val care = cue.id.startsWith("care-")
         if (cue.item?.fixed == false || care) {
@@ -129,7 +144,8 @@ class Reminders(private val context: Context) {
             button(Response.LATER, if (care) "10 分钟后" else "延后 10 分钟")
             button(Response.SKIP, "跳过")
         }
-        notifications.notify(1, builder.build())
+        notifications.notify(if (test) 2 else 1, builder.build())
+        return true
     }
 }
 

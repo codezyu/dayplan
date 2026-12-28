@@ -26,7 +26,7 @@ class AiWorkflowTest {
     private val now = LocalDateTime.of(2026, 12, 27, 18, 10)
     private val date = now.toLocalDate()
     private val stamp = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    private val settings = AiSettings(enabled = true, analyse = "回答简短", understand = "理解已发生的事情")
+    private val settings = AiSettings(enabled = true, systemPrompt = "回答简短")
 
     @Test
     fun previousDatabaseAddsJournalWithoutResettingSecrets() {
@@ -99,8 +99,21 @@ class AiWorkflowTest {
 
     private fun response() =
         JSONObject(
-            """{"assessments":[{"state":"有点饿","basis":["R0"]}],"action":{"text":"可以提前吃晚餐","kind":"MEAL","basis":["R0","DAY"]},"hold":[],"delivery":"in_app","reviewOn":["本人反馈"]}"""
-        )
+                """{"action":{"text":"暂时离屏","kind":"SCREEN","basis":["DAY"]},"hold":[],"delivery":"in_app","reviewOn":["本人反馈"]}"""
+            )
+            .put(
+                "assessments",
+                org.json.JSONArray(
+                    AI_DOMAINS.keys.map { k ->
+                        JSONObject()
+                            .put("id", k)
+                            .put("state", "已分析")
+                            .put("reason", "基于日程")
+                            .put("suggestion", "观察")
+                            .put("basis", org.json.JSONArray().put("DAY"))
+                    }
+                ),
+            )
 
     @Test
     fun aSingleFeasiblePlanStillGetsAnalysisAndKeepsDinner() {

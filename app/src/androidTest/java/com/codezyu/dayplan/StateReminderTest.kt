@@ -82,9 +82,23 @@ class StateReminderTest {
             fun at(minute: Int): DailyBoard = engine.refresh(sunday.atMinute(minute), false)!!
             val early = at(598)
             assertEquals(Kind.FREE, early.plan.current(600)?.kind)
-            assertEquals(600, runner.update(profile, early, 598, null)!!.at)
-            val due = at(600)
-            assertEquals(720, runner.update(profile, due, 600, null)!!.at)
+            val ai =
+                AnalysisResult(
+                    emptyList(),
+                    Finding("喝水后再继续", "", listOf("DAY")),
+                    ActionKind.WATER,
+                    emptyList(),
+                    Delivery.NOTIFY,
+                    null,
+                    emptyList(),
+                    emptyMap(),
+                    remindInMinutes = 2,
+                    reminders =
+                        listOf(PlannedNotice(ActionKind.SCREEN, 122, "离屏看远", listOf("EYES"))),
+                )
+            val actual = profile.copy(age = Age.UNKNOWN)
+            assertEquals(600, runner.update(actual, early, 598, null, ai)!!.at)
+            assertEquals(720, runner.update(actual, early, 600, null)!!.at)
             val cutoff = SystemClock.elapsedRealtime() + 5000
             while (
                 manager.activeNotifications.none { it.id == 1 } &&
@@ -94,16 +108,18 @@ class StateReminderTest {
             assertTrue(notice.extras.getString(Notification.EXTRA_TITLE)!!.contains("喝水"))
             assertEquals(listOf("已喝水", "10 分钟后", "跳过"), notice.actions.map { it.title.toString() })
             val first = app.store.notificationState(sunday).lastId!!
-            assertNull(engine.respond(sunday, first, Response.LATER, sunday.atMinute(601)).error)
-            assertEquals(611, runner.update(profile, at(610), 610, null)!!.at)
-            runner.update(profile, at(611), 611, null)
+            val postponed = app.store.notificationState(sunday)
+            assertTrue(postponed.answer(first, Response.LATER, 601))
+            app.store.saveNotificationState(postponed)
+            assertEquals(611, runner.update(actual, early, 610, null)!!.at)
+            runner.update(actual, early, 611, null)
             val later = app.store.notificationState(sunday).lastId!!
             assertNotEquals(first, later)
             assertNull(engine.respond(sunday, later, Response.DONE, sunday.atMinute(612)).error)
             val saved = at(613)
             assertEquals(612, saved.lastDrinkMinute)
             assertNull(saved.water.recorded)
-            assertEquals(732, runner.update(profile, saved, 613, null)!!.at)
+            assertNull(runner.update(profile, saved, 613, null))
             val zone = ZoneId.systemDefault()
             engine.changeFacts {
                 logIntake(
@@ -114,7 +130,7 @@ class StateReminderTest {
             }
             val updated = at(732)
             assertEquals(200, updated.water.recorded)
-            assertEquals(847, runner.update(profile, updated, 732, null)!!.at)
+            assertNull(runner.update(profile, updated, 732, null))
             assertNull(runner.update(profile.copy(reminders = false), updated, 732, null))
             assertNull(app.store.notificationState(sunday).next)
         } finally {

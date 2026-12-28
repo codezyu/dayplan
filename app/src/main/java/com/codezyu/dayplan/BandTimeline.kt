@@ -91,13 +91,16 @@ internal class BandTimeline(private val store: Store, private val query: (Long, 
             }
         val stamp = store.bandStamp()
         val local = BandLocal(stamp?.readAtMs, stamp?.count ?: 0L, stamp?.activityCheckMs, failed)
+        var hours = emptyMap<Int, String>()
         val days =
             if (stamp == null) emptyList()
             else {
                 val first = date.minusDays(BAND_HISTORY_DAYS + 1).atStartOfDay(zone).toEpochSecond()
                 val end = date.plusDays(1).atStartOfDay(zone).toEpochSecond()
-                bandHistory(date, zone, store.bandSamples(first, end), stamp)
+                val rows = store.bandSamples(first, end)
+                hours = intervalFacts(rows, date.atStartOfDay(zone).toEpochSecond())
+                bandHistory(date, zone, rows, stamp)
             }
-        return BandResult(BandAccess.CONNECTED, days, local).also { memo = key to it }
+        return BandResult(BandAccess.CONNECTED, days, local, hours).also { memo = key to it }
     }
 }

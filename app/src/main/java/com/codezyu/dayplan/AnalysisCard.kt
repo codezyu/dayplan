@@ -25,6 +25,7 @@ internal fun AnalysisStatus(vm: Assistant, board: DailyBoard) {
                 }
             }
         }
+        !value.settings.enabled -> Unit
         value.message != null ->
             Tile {
                 Item(
@@ -41,7 +42,13 @@ internal fun AnalysisStatus(vm: Assistant, board: DailyBoard) {
 @Composable
 private fun FindingRow(item: Finding, result: AnalysisResult) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(item.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            listOfNotNull(item.domain?.let { AI_DOMAINS[it] }, item.label).joinToString(" · "),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (item.reason.isNotBlank()) Label(item.reason)
+        if (item.suggestion.isNotBlank()) Label(item.suggestion)
         if (item.detail.isNotBlank()) Label(item.detail)
         for (id in item.ids) result.evidence[id]?.let { Label("· $it") }
     }
@@ -75,7 +82,8 @@ private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) 
             Label(r.applied, color = palette.primary)
             if (r.delivery == Delivery.NOTIFY && r.remindInMinutes > 0)
                 Label("建议在 ${(review.minute+r.remindInMinutes).clock()} 提醒，到时根据最新状态复核。")
-            for (f in r.findings) Text(f.label, fontSize = 15.sp, lineHeight = 22.sp)
+            if (r.missing.isNotEmpty())
+                Label("未分析 · " + r.missing.joinToString("、") { AI_DOMAINS[it].orEmpty() })
             for (h in r.hold) Label(
                 listOf(h.label, h.detail).filter { it.isNotEmpty() }.joinToString(" · ")
             )
@@ -87,6 +95,9 @@ private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) 
                 HorizontalDivider(color = palette.outlineVariant)
                 FindingRow(r.action, r)
                 for (f in r.findings + r.hold) FindingRow(f, r)
+                for (m in r.mealEstimates) Label(
+                    listOfNotNull(m.amount?.text, m.basis).joinToString(" · ")
+                )
                 if (r.reviewOn.isNotEmpty()) Label("下次留意 · " + r.reviewOn.joinToString("、"))
             }
             if (review.effect != null) Label("已反馈 · ${review.effect.label}")

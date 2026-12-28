@@ -24,7 +24,7 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
     val saved = vm.ai.settings
     var settings by remember(saved) { mutableStateOf(saved) }
     var key by remember { mutableStateOf("") }
-    var editing by remember { mutableStateOf<PromptTask?>(null) }
+    var editing by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(false) }
     val hasKey = key.isNotBlank() || d.hasKey
     val dirty = settings != saved || key.isNotBlank()
@@ -60,17 +60,14 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
         Label("文本模型 · ${GoClient.MODEL}。关闭后保留本机记录和基础排程。")
         SectionTitle("系统提示词")
         Tile {
-            for (task in PromptTask.entries) {
-                Item(
-                    task.title,
-                    if (saved.prompt(task) == task.defaults) "使用默认提示词"
-                    else "已自定义 · ${saved.prompt(task).length} 字",
-                    icon =
-                        if (task == PromptTask.ANALYSE) DayIcons.AutoAwesome else DayIcons.Vitality,
-                    end = "编辑",
-                    onClick = { editing = task },
-                )
-            }
+            Item(
+                "统一分析提示词",
+                if (saved.systemPrompt == Prompts.default) "记录、状态、环境和提醒共用"
+                else "已自定义 · ${saved.systemPrompt.length} 字",
+                icon = DayIcons.AutoAwesome,
+                end = "编辑",
+                onClick = { editing = true },
+            )
         }
         SectionTitle("连接模型")
         OutlinedTextField(
@@ -86,7 +83,7 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
         if (settings.enabled && !hasKey) Label("先输入密钥再保存，才能发送分析请求。", color = palette.error)
         if (d.hasKey) Label("密钥已保存在本机。留空沿用现有密钥。")
         SectionTitle("自动分析范围")
-        Label("开启综合分析后，会发送相对时间、时段类型、工作与休息偏好、执行次数、提示词和适用知识。以下三类摘要可以单独关闭。")
+        Label("开启综合分析后，会发送相对时间、时段类型、工作与休息偏好、执行次数、提示词和适用知识。以下摘要可以单独关闭。")
         Tile {
             RowSwitch("手环与运动", settings.health, "睡眠、心率、压力、活动和消耗") {
                 settings = settings.copy(health = it)
@@ -94,12 +91,15 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
             RowSwitch("用屏与播放", settings.exposure, "手机、推算的电脑使用和音乐时长") {
                 settings = settings.copy(exposure = it)
             }
+            RowSwitch("室外环境", settings.environment, "仅天气和空气质量数值，无坐标") {
+                settings = settings.copy(environment = it)
+            }
             RowSwitch("体感、饮食与效果", settings.journal, "本人记录、食物、饮水节奏和效果反馈") {
                 settings = settings.copy(journal = it)
             }
         }
         Label(
-            "三类都开启时，自动分析可参考相似时段的汇总统计。在「记一下」点 AI 理解时单独确认发送短句。自动分析会使用你勾选的记录。不要把个人身份信息写进提示词。服务方的数据留存规则按所用模型而定。"
+            "手环、用屏和体感都开启时，自动分析可参考相似时段的汇总统计。在「记一下」点 AI 理解时单独确认发送短句。自动分析会使用你勾选的记录。不要把个人身份信息写进提示词。服务方的数据留存规则按所用模型而定。"
         )
         Tile {
             Item("查看综合分析请求", end = if (preview) "收起" else "预览", onClick = { preview = !preview })
@@ -139,12 +139,12 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
             }
         }
     }
-    editing?.let { task ->
-        PromptEditor(task, saved.prompt(task), vm.busy, { editing = null }) { text ->
-            val draft = settings.withPrompt(task, text)
-            save(saved.withPrompt(task, text)) {
+    if (editing) {
+        PromptEditor(saved.systemPrompt, vm.busy, { editing = false }) { text ->
+            val draft = settings.withPrompt(text)
+            save(saved.withPrompt(text)) {
                 settings = draft
-                editing = null
+                editing = false
             }
         }
     }
@@ -152,13 +152,12 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
 
 @Composable
 private fun PromptEditor(
-    task: PromptTask,
     original: String,
     busy: Boolean,
     close: () -> Unit,
     save: (String) -> Unit,
 ) {
-    var text by remember(task) { mutableStateOf(original) }
+    var text by remember(original) { mutableStateOf(original) }
     Dialog(
         onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -170,7 +169,7 @@ private fun PromptEditor(
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        task.title,
+                        "统一分析提示词",
                         Modifier.weight(1f),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
@@ -186,7 +185,7 @@ private fun PromptEditor(
                     label = { Text("系统提示词") },
                 )
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { text = task.defaults }) { Text("恢复默认") }
+                    TextButton(onClick = { text = Prompts.default }) { Text("恢复默认") }
                     Spacer(Modifier.weight(1f))
                     Label("${text.length} 字")
                 }

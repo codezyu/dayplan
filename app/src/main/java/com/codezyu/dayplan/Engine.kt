@@ -40,11 +40,24 @@ internal constructor(
     private var readings = BandResult(BandAccess.MISSING)
     private var activePolicy: Pair<LocalDate, BodyPolicy>? = null
 
+    private var userRequestedAnalysis=false
+    private var estimateDay: LocalDate? = null
+    private var lastReadings: BandResult? = null
+    private var baseEstimate: Insight? = null
+
     private fun insight(day: LocalDate): Insight {
         val (later, done) = db.history(day)
-        return app.estimator
-            .estimate(readings, day, later, done)
-            .copy(regulation = activePolicy?.takeIf { it.first == day }?.second)
+        if (estimateDay != day || lastReadings !== readings) {
+            baseEstimate = app.estimator.estimate(readings, day)
+            lastReadings = readings
+            estimateDay = day
+        }
+        return checkNotNull(baseEstimate)
+            .copy(
+                laterBreaks = later,
+                completedBreaks = done,
+                regulation = activePolicy?.takeIf { it.first == day }?.second,
+            )
     }
 
     // Only facts that affect a decision invalidate a cached plan.
@@ -71,8 +84,10 @@ internal constructor(
         old: DayRecord?,
         info: Insight,
         reset: Boolean = false,
+        reuse: Boolean = false,
     ): Draft {
         val signature = signature(p, c, info)
+        if (reuse && !reset && old != null && old.signature == signature) return Draft(old, null)
         val pick =
             app.planner
                 .candidates(day, p, c, info, if (reset) null else old?.plan, now.offsetFrom(day))
@@ -88,6 +103,7 @@ internal constructor(
             null,
             report,
         )
+        app.body.keep(input.board.reviewed(report), now, input.frame.profile.reminders)
         reschedule(now)
         versions.update { it + 1 }
     }
@@ -96,6 +112,7 @@ internal constructor(
     internal fun configure(settings: AiSettings, key: String? = null): Outcome {
         if (key != null) db.saveKey(key)
         db.saveAiSettings(settings)
+        userRequestedAnalysis=settings.enabled
         db.clearModelNotice()
         analysis.invalidate()
         versions.update { it + 1 }
@@ -104,6 +121,7 @@ internal constructor(
 
     @Synchronized
     internal fun changeFacts(write: Store.() -> Unit) {
+        userRequestedAnalysis=true
         db.updateRange {
             write(db)
             db.clearModelNotice()
@@ -152,10 +170,13 @@ internal constructor(
         }
         if (
             !db.aiSettings().enabled &&
-                (noticeState.model != null || noticeState.paused.isNotEmpty())
+                (noticeState.queue.isNotEmpty() ||
+                    noticeState.reviewAt != null ||
+                    noticeState.paused.isNotEmpty())
         ) {
             noticeState.paused = emptySet()
-            noticeState.model = null
+            noticeState.queue = emptyList()
+            noticeState.reviewAt = null
             db.saveNotificationState(noticeState)
         }
         val data =
@@ -186,7 +207,16 @@ internal constructor(
         activePolicy = today to before.body.policy
         val info =
             if (day == today) baseline.copy(regulation = before.body.policy) else insight(day)
-        val current = proposed(day, p, old?.changes ?: Changes(), now, old, info)
+        val current =
+            proposed(
+                day,
+                p,
+                old?.changes ?: Changes(),
+                now,
+                old,
+                info,
+                reuse = old?.decision != "预排",
+            )
         var changed = false
         if (old == null || old.signature != current.record.signature || old.decision == "预排") {
             if (old == null || current.invalid == null) {
@@ -204,6 +234,7 @@ internal constructor(
                 now,
                 future,
                 if (tomorrow == now.toLocalDate()) insight(tomorrow) else Insight(),
+                reuse = true,
             )
         if (future == null || future.signature != next.record.signature) {
             db.write(next.record.copy(decision = "预排"))
@@ -213,7 +244,7 @@ internal constructor(
         val board =
             if (before.plan == selected.plan) before
             else app.body.assess(frame.copy(record = selected), data)
-        val measured = app.body.keep(board, now, p.reminders)
+        val measured = board
         val minute = now.offsetFrom(today)
         val regular =
             if (day == today && alarmId != null) old?.plan?.due(p, frame.responses, minute, alarmId)
@@ -238,11 +269,24 @@ internal constructor(
                 nextAction = nextAction,
                 hydration = measured.hydration?.copy(next = waterTime),
             )
-        if (observations == null || changed || readBand || nextAction?.at != noticeState.next)
+        if (
+            observations == null ||
+                changed ||
+                readBand ||
+                db.notificationState(today).next != noticeState.next
+        )
             reschedule(now)
         if (observations == null || changed || readBand) versions.update { it + 1 }
-        analysis.update(AnalysisFrame(frame.copy(record = selected), data, live), forceAI)
-        return live
+        analysis.update(
+            AnalysisFrame(frame.copy(record = selected), data, live),
+            forceAI || userRequestedAnalysis || noticeState.reviewAt?.let { it <= minute } == true,
+        )
+        userRequestedAnalysis=false
+        return app.body.keep(
+            live.reviewed(analysis.state.value.review?.takeIf { it.day == today }?.result),
+            now,
+            p.reminders,
+        )
     }
 
     @Synchronized
@@ -435,11 +479,15 @@ internal constructor(
     @Synchronized
     fun clear() {
         app.alarms.cancel()
+        app.outside.enable(false)
         app.band.disconnect()
         app.music.reset()
         db.clear()
         analysis.invalidate()
         readings = BandResult(BandAccess.MISSING)
+        estimateDay = null
+        lastReadings = null
+        baseEstimate = null
         activePolicy = null
         versions.update { it + 1 }
     }

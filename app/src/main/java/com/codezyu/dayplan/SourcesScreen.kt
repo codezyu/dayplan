@@ -19,6 +19,8 @@ fun SourcesScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
     val api = Build.VERSION.SDK_INT
     PanelPage("状态数据来源", vm) {
         Label("按需开启。未授权的项目保留未知。发给模型的摘要范围在「档案 → OpenCode Go」管理。")
+        SectionTitle("天气与空气质量")
+        OutdoorSettings(vm, activity)
         SectionTitle("手环与健康记录")
         Tile { Item("Band 健康记录", d.band.label, DayIcons.Watch, onClick = { vm.show(Panel.BAND) }) }
         Label(

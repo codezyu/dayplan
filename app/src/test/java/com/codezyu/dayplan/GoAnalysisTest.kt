@@ -147,25 +147,17 @@ class GoAnalysisTest {
     }
 
     @Test
-    fun customPromptsSurviveReloadAndAreIndependent() {
-        val modified =
-            options
-                .withPrompt(PromptTask.UNDERSTAND, "  分清意愿与已吃  ")
-                .withPrompt(PromptTask.ANALYSE, "每次只建议一件事")
-        val saved = AiSettings.decode(modified.encode())
-        assertEquals(modified, saved)
-        val transport = GoClient()
+    fun oneSystemPromptIsSharedAndBothLegacyOverridesSurvive() {
+        val old = AiSettings.decode("""{"UNDERSTAND":"保留体感","ANALYSE":"说重点"}""")
+        assertTrue(old.systemPrompt.contains("保留体感"))
+        assertTrue(old.systemPrompt.contains("说重点"))
+        val saved = AiSettings.decode(old.withPrompt("  用一句话  ").encode())
         for (task in PromptTask.entries) {
-            val body = transport.request(saved, task, JSONObject())
-            val roles = body.getJSONArray("messages")
-            assertEquals("system", roles.getJSONObject(0).getString("role"))
-            assertEquals(modified.prompt(task), roles.getJSONObject(0).getString("content"))
-            assertTrue(roles.getJSONObject(1).getString("content").contains("format"))
+            val messages = GoClient().request(saved, task, JSONObject()).getJSONArray("messages")
+            assertEquals("用一句话", messages.getJSONObject(0).getString("content"))
+            assertTrue(messages.getJSONObject(1).getString("content").contains("format"))
         }
-        val reset = saved.withPrompt(PromptTask.UNDERSTAND, PromptTask.UNDERSTAND.defaults)
-        assertEquals(options.understand, reset.understand)
-        assertEquals(saved.analyse, reset.analyse)
-        assertFalse(reset.encode().contains("UNDERSTAND"))
+        assertEquals(Prompts.default, saved.withPrompt("").systemPrompt)
         assertFalse(AiSettings.decode(null).enabled)
     }
 

@@ -2,6 +2,7 @@ package com.codezyu.dayplan
 
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents.Event
+import android.app.usage.UsageEventsQuery
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.os.Build
@@ -74,11 +75,25 @@ internal object ScreenReader {
         return try {
             val service = context.getSystemService(UsageStatsManager::class.java)
             // Read yesterday's last transition as well, to handle an unlocked phone at midnight.
-            val events =
-                service.queryEvents(
-                    date.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
-                    until + 1,
-                ) ?: return ScreenUse(true)
+            val since = date.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val filtered =
+                if (Build.VERSION.SDK_INT >= 35) {
+                    runCatching {
+                            service.queryEvents(
+                                UsageEventsQuery.Builder(since, until + 1)
+                                    .setEventTypes(
+                                        Event.SCREEN_INTERACTIVE,
+                                        Event.SCREEN_NON_INTERACTIVE,
+                                        Event.KEYGUARD_SHOWN,
+                                        Event.KEYGUARD_HIDDEN,
+                                        Event.DEVICE_SHUTDOWN,
+                                    )
+                                    .build()
+                            )
+                        }
+                        .getOrNull()
+                } else null
+            val events = filtered ?: service.queryEvents(since, until + 1) ?: return ScreenUse(true)
             val event = Event()
             val intervals = ScreenIntervals(start, until)
             while (events.getNextEvent(event)) intervals.accept(event.eventType, event.timeStamp)

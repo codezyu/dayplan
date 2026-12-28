@@ -132,7 +132,7 @@ class ActionTimingTest {
         val p = Profile(age = Age.ADULT, waterAllowed = true)
         val state =
             NoticeState(date).apply {
-                model = ModelNotice(ActionKind.WATER, 700, 725)
+                queue = listOf(ModelNotice(ActionKind.WATER, 700, 725, "AI 提示喝水"))
                 paused = setOf(ActionKind.SCREEN)
             }
         val restored = NoticeState.read(date, state.encode())
@@ -140,11 +140,8 @@ class ActionTimingTest {
         assertEquals(725, earlier.at)
         val after =
             board.copy(lastDrinkMinute = 713, body = assessment.copy(checks = listOf(water(833))))
-        assertEquals(833, ActionTiming.checks(after, restored, p).single().at)
-        assertNull(restored.model)
-        restored.model = ModelNotice(ActionKind.QUIET, 720, 770)
-        assertEquals(ActionKind.WATER, ActionTiming.checks(board, restored, p).single().kind)
-        assertNull(restored.model)
+        assertTrue(ActionTiming.checks(after, restored, p).isEmpty())
+        assertTrue(ActionTiming.checks(board, restored, p.copy(waterAllowed = false)).isEmpty())
         assertTrue(ActionTiming.checks(board, restored, p.copy(reminders = false)).isEmpty())
     }
 }

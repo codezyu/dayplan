@@ -216,10 +216,14 @@ private fun DraftSummary(
     Tile {
         if (value.foods.isNotEmpty() || value.energy != null) {
             Item(
-                value.foods.joinToString("、").ifBlank { "能量摄入" },
+                value.foodDescription,
                 listOfNotNull(
-                        value.energy?.text ?: "热量待估算",
+                        value.energy?.text ?: "确认后由 AI 估算",
                         value.energy?.origin?.label,
+                        value.energy
+                            ?.missing
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.joinToString("、", prefix = "未计入："),
                         value.energy?.basis?.ifBlank { null },
                     )
                     .joinToString(" · "),
@@ -230,6 +234,7 @@ private fun DraftSummary(
                         change(
                             value.copy(
                                 foods = emptyList(),
+                                parts = emptyList(),
                                 energy = null,
                                 replacesMeal = null,
                                 meal = "",
@@ -250,11 +255,18 @@ private fun DraftSummary(
             else
                 journal.meals.take(3).forEach { row ->
                     Item(
-                        "更正 ${row.ms.localClock()} 的餐食",
+                        if (row.data.mealParts.size > 1)
+                            "更正 ${value.meal.takeIf{n->row.data.mealParts.any{p->p.name==n}}?: "整条餐食"}"
+                        else "更正 ${row.ms.localClock()} 的餐食",
                         row.data.foods.joinToString("、"),
                         onClick = {
                             if (!locked)
-                                change(value.copy(replacesMeal = row.id, meal = row.data.meal))
+                                change(
+                                    value.copy(
+                                        replacesMeal = row.id,
+                                        meal = value.meal.ifBlank { row.data.meal },
+                                    )
+                                )
                         },
                     )
                 }
@@ -356,21 +368,46 @@ internal fun JournalRows(vm: Assistant, journal: Journal) {
     SectionTitle("今天的补充记录")
     Tile {
         for (e in journal.today) {
-            val item = e.data
+            val mealIndex = journal.meals.indexOfFirst { it.id == e.id }
+            val estimated =
+                vm.ai.review
+                    ?.takeIf { it.day == vm.board?.plan?.date }
+                    ?.result
+                    ?.mealEstimates
+                    ?.firstOrNull { it.id == "M$mealIndex" }
+            val item =
+                if (e.data.energy == null && estimated?.amount != null)
+                    e.data.copy(energy = estimated.amount)
+                else e.data
+            var expanded by remember(e.id, item.energy) { mutableStateOf(false) }
             val meta =
                 listOfNotNull(
                         e.ms.localClock(),
                         item.energy?.text,
                         item.energy?.origin?.label,
-                        item.energy?.basis?.takeIf { it.isNotBlank() },
+                        item.energy
+                            ?.missing
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.joinToString("、", prefix = "未计入："),
+                        item.energy?.basis?.takeIf { expanded && it.isNotBlank() },
                     )
                     .joinToString(" · ")
             Item(
                 (if (item.replacesDrink != null) "补充水量 · "
                 else if (item.replacesMeal != null) "更正餐食 · " else "") + item.title,
                 meta,
+                onClick =
+                    if (!item.energy?.basis.isNullOrBlank()) {
+                        { expanded = !expanded }
+                    } else null,
             ) {
-                TextButton(enabled = !vm.busy, onClick = { vm.undoReport(e.id) }) { Text("撤销") }
+                Column {
+                    if (!item.energy?.basis.isNullOrBlank())
+                        TextButton(onClick = { expanded = !expanded }) {
+                            Text(if (expanded) "收起" else "依据")
+                        }
+                    TextButton(enabled = !vm.busy, onClick = { vm.undoReport(e.id) }) { Text("撤销") }
+                }
             }
         }
     }

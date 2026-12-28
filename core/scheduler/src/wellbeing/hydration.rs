@@ -1,5 +1,4 @@
-//! Estimate when to review a drinking opportunity. Timing describes recorded
-//! behaviour only. It cannot measure a physiological water deficit.
+//! Historical drinking intervals for the model. Never a prescription or local alarm.
 use super::{Amount, Input};
 use crate::model::DAY;
 use serde::Serialize;
@@ -7,9 +6,6 @@ use serde::Serialize;
 // Product scheduling parameters, not clinical cut-offs.
 const PERSONAL_DAYS: usize = 7;
 const HISTORY_DAYS: usize = 28;
-const DEFAULT_GAP: i32 = 120;
-const EARLIER_GAP: i32 = 90;
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hydration {
@@ -31,7 +27,7 @@ fn median(sorted: &[i32]) -> i32 {
 }
 
 impl Hydration {
-    pub(super) fn estimate(input: &Input, water: &Amount) -> Self {
+    pub(super) fn estimate(input: &Input, _water: &Amount) -> Self {
         let log = &input.water;
         let profile = &input.profile;
         let now = input.now_seconds / 60;
@@ -74,51 +70,14 @@ impl Hydration {
             (soon - past, samples - past)
         });
 
-        let (mut interval, mut reason) = match (last, typical) {
-            (Some(_), Some(gap)) => (gap, "按相似时段的个人饮水间隔复查。记录间隔不代表缺水。"),
-            (_, _) if water.below_usual => (EARLIER_GAP, "已记饮水少于平常同一时段，稍早复查。"),
-            (Some(_), _) => (
-                DEFAULT_GAP,
-                "个人间隔样本不足，从最近一次饮水记录或确认计时。",
-            ),
-            _ => (
-                DEFAULT_GAP,
-                "起床后尚无可用饮水时间，按基础节奏复查。未记录不代表没喝。",
-            ),
-        };
-        let anchor = last.unwrap_or(profile.wake);
-        if log.after_exercise && last != Some(now) {
-            let earlier = q1.unwrap_or(EARLIER_GAP).min(interval);
-            if earlier < interval {
-                interval = earlier;
-                reason = "刚结束运动，提前复查补水机会。运动量不能换算为缺水量。";
-            }
-        }
-        let mut at = (anchor + interval).max(now);
-        if log.thirst && last != Some(now) && now >= profile.wake {
-            at = now;
-            reason = "你刚提到口渴，优先留出喝水机会。";
-        }
-        let next = if !profile.water || profile.age == "UNKNOWN" {
-            reason = "未开启适用的饮水提醒，仅保留记录。";
-            None
-        } else if input.hold_activity {
-            reason = "先照顾当前不适，暂缓普通饮水提示。";
-            None
-        } else if at >= profile.night() {
-            reason = "本次复查已到就寝时段，不另行提醒。";
-            None
-        } else {
-            Some(at)
-        };
         Self {
-            interval,
+            interval: 0,
             typical,
             q1,
             q3,
             samples,
-            next,
-            reason,
+            next: None,
+            reason: "",
             within30,
             remaining,
         }
@@ -128,7 +87,7 @@ impl Hydration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::json;
 
     fn context() -> Input {
         serde_json::from_value(json!({
@@ -148,66 +107,6 @@ mod tests {
         })).unwrap()
     }
 
-    fn board(input: &Input) -> Value {
-        let knowledge = serde_json::from_value(
-            json!({"cards":[{"id":"N02","when":{"adult":true,"fluid_restriction":false}}]}),
-        )
-        .unwrap();
-        serde_json::to_value(input.assess(&knowledge)).unwrap()
-    }
-
-    #[test]
-    fn one_estimate_drives_the_domain_and_check_without_inventing_volume() {
-        let mut input = context();
-        let initial = board(&input);
-        let h = &initial["hydration"];
-        assert_eq!(initial["water"]["recorded"], 450);
-        assert_eq!(h["samples"], 10);
-        assert_eq!(h["typical"], 95);
-        assert_eq!(h["q1"], 75);
-        assert_eq!(h["q3"], 120);
-        assert_eq!(h["next"], 685);
-        assert_eq!(h["within30"], 3);
-        assert_eq!(h["remaining"], 5);
-        assert_eq!(initial["body"]["regulation"]["water"], true);
-        let check = initial["body"]["checks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|c| c["kind"] == "WATER")
-            .unwrap();
-        assert_eq!(h["next"], check["at"]);
-        assert_eq!(h["reason"], check["reason"]);
-
-        input.water.last_minute = Some(675);
-        input.water.unknown_amount = true;
-        let revised = board(&input);
-        assert_eq!(revised["hydration"]["next"], 770);
-        assert_eq!(revised["body"]["regulation"]["water"], false);
-        assert_eq!(revised["water"]["recorded"], 450);
-        assert_eq!(revised["water"]["unquantified"], true);
-        assert_eq!(revised["water"]["belowUsual"], false);
-        assert!(!revised.to_string().contains("未估算食物"));
-    }
-
-    #[test]
-    fn direct_signals_do_not_override_a_fresh_drink_or_permissions() {
-        let mut input = context();
-        input.now_seconds = 650 * 60;
-        assert_eq!(board(&input)["hydration"]["next"], 685);
-        input.water.after_exercise = true;
-        assert_eq!(board(&input)["hydration"]["next"], 665);
-        input.water.thirst = true;
-        assert_eq!(board(&input)["hydration"]["next"], 650);
-        input.water.last_minute = Some(650);
-        assert_eq!(board(&input)["hydration"]["next"], 745);
-        input.profile.water = false;
-        assert!(board(&input)["hydration"]["next"].is_null());
-        input.profile.water = true;
-        input.hold_activity = true;
-        assert!(board(&input)["hydration"]["next"].is_null());
-    }
-
     #[test]
     fn conditional_counts_use_open_lower_and_inclusive_upper_bounds() {
         let mut input = context();
@@ -218,7 +117,7 @@ mod tests {
         input.water.intervals.pop();
         let sparse = Hydration::estimate(&input, &input.water.compare());
         assert_eq!(sparse.typical, None);
-        assert_eq!(sparse.interval, 120);
+        assert_eq!(sparse.next, None);
         input.water.days.clear();
         input.water.last_minute = None;
         let no_drink = Hydration::estimate(&input, &input.water.compare());

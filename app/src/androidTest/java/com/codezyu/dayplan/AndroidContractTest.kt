@@ -93,11 +93,11 @@ class AndroidContractTest {
                 )
             val report = app.engine.refresh(now, false, observations = sources)!!
             assertEquals(45, report.screenMinutes)
-            assertEquals(570, report.body.policy.pauseBy)
-            assertEquals(570, report.plan.blocks.first { it.kind == Kind.PAUSE }.start)
+            assertNull(report.body.policy.pauseBy)
+            assertEquals(original, report.plan)
             assertEquals(original.workMinutes, report.plan.workMinutes)
-            assertEquals("NOW", report.body.domains.first { it.id == "EARS" }.priority.name)
-            assertEquals("NEXT", report.body.domains.first { it.id == "EYES" }.priority.name)
+            assertEquals("UNKNOWN", report.body.domains.first { it.id == "EARS" }.priority.name)
+            assertEquals("UNKNOWN", report.body.domains.first { it.id == "EYES" }.priority.name)
             val first = app.store.recentBody(date)
             assertTrue(first.first().labels.containsKey("MIND"))
             val again = app.engine.refresh(now, false, observations = sources)!!
@@ -106,8 +106,8 @@ class AndroidContractTest {
             val during = now.plusMinutes(5)
             val rest =
                 app.engine.refresh(during, false, observations = sources.copy(now = during))!!
-            assertEquals(Kind.PAUSE, rest.plan.current(570)?.kind)
-            assertEquals(575, rest.plan.current(570)?.end)
+            assertEquals(original.current(570), rest.plan.current(570))
+            assertTrue(rest.body.checks.isEmpty())
         } finally {
             app.engine.clear()
         }
@@ -228,11 +228,11 @@ class AndroidContractTest {
                     MusicTime(false, false, null, null),
                 )
         val thirsty = atPause(emptyList())
-        assertTrue(thirsty.actions(pause).any { it.evidence == "N02" })
+        assertNull(thirsty.lastDrinkMinute)
         val lastDrink = date.atMinute(590).atZone(zone).toInstant().toEpochMilli()
         val recent = atPause(listOf(IntakeLog(lastDrink, IntakeKind.WATER, 250, 1L)))
         assertFalse(recent.actions(pause).any { it.evidence == "N02" })
-        assertTrue(recent.actions(pause).isNotEmpty())
+        assertEquals(590, recent.lastDrinkMinute)
         assertTrue(initial.blocks.any { it.kind == Kind.INBOX })
         val change = IntentParser.parse("下午三点到四点开会", date, p, Changes())!!
         val next = planner.build(date, p, change.changes, Insight())
@@ -250,15 +250,15 @@ class AndroidContractTest {
         fun estimate(today: BandDay) =
             DailyEstimator().estimate(BandResult(BandAccess.CONNECTED, previous + today), date)
         val info = estimate(BandDay(date, sleepMinutes = 370))
-        assertEquals(Status.EASE, info.status)
+        assertEquals(Status.UNKNOWN, info.status)
         assertEquals(-68, info.delta)
-        assertEquals(listOf(Signal.SHORT_SLEEP), info.signals)
+        assertTrue(info.signals.isEmpty())
         val tired = planner.build(date, p, Changes(), info)
-        assertEquals(Pace.LIGHT, tired.pace)
+        assertEquals(Pace.USUAL, tired.pace)
         assertEquals(Kind.SLEEP, tired.current(1440)!!.kind)
         val multi = estimate(BandDay(date, restingHr = 60, stress = 45))
-        assertEquals(Status.EASE, multi.status)
-        assertEquals(listOf(Signal.RESTING_HR, Signal.STRESS), multi.signals)
+        assertEquals(Status.UNKNOWN, multi.status)
+        assertTrue(multi.signals.isEmpty())
         val options = planner.candidates(date, p, Changes(), multi, null, 0)
         assertEquals(tired, options.local)
         assertEquals(options.local, options.choices.first())
@@ -324,10 +324,10 @@ class AndroidContractTest {
             assertEquals(100, board.activeKcal)
             assertNull(board.totalKcal)
             assertNull(board.energy.recorded)
-            assertTrue(board.advice.any { it.evidence == "M01" && it.at == 895 })
+            assertTrue(board.advice.isEmpty())
             app.store.saveAdvice(board)
             val cue = view.today.plan.cues(p, emptyMap()).first { it.at == 895 }
-            assertTrue(app.store.applyAdvice(today, cue).body.contains("起身走两分钟"))
+            assertEquals(cue, app.store.applyAdvice(today, cue))
             assertEquals(cue, app.store.applyAdvice(today.plusDays(1), cue))
             assertFalse(app.store.applyAdvice(today, cue).body.contains("用屏"))
             val upcoming = app.planner.upcoming(today, p)

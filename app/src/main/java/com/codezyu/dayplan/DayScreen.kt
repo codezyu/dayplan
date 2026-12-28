@@ -26,7 +26,7 @@ private val shortDay = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.SIMP
 @Composable
 fun DayScreen(vm: Assistant, activity: MainActivity) {
     val d = vm.data
-    LaunchedEffect(d, vm.sourceRevision, vm.now) {
+    LaunchedEffect(d, vm.sourceRevision, vm.now, vm.outdoorRevision, vm.ai.review?.id) {
         if (d != null) vm.measure(d, vm.sourceRevision) else vm.board = null
     }
     val snacks = remember { SnackbarHostState() }
@@ -454,7 +454,7 @@ private fun StateSummary(vm: Assistant, d: Dashboard) {
             Label(
                 vm.ai.review?.result?.applied
                     ?: if (vm.board?.journal?.holdActivity == true) "根据本人报告调整，点「状态」更新感受。"
-                    else if (auto) priority?.basis ?: estimate.description
+                    else if (auto) priority?.action ?: estimate.description
                     else "仅今天有效。自动估计为“${estimate.status.title}”。"
             )
         }

@@ -51,24 +51,23 @@ internal data class BodyAssessment(
     val pulseContext: String,
     val checks: List<ActionCheck> = emptyList(),
     val recentMotion: Boolean = false,
+    val outside: OutdoorAdvice? = null,
 ) {
     companion object {
         fun from(data: JSONObject): BodyAssessment {
-            val list = data.getJSONArray("domains")
             val domains =
-                List(list.length()) { i ->
-                    with(list.getJSONObject(i)) {
+                AI_DOMAINS.filterKeys { it != "OUTSIDE" }
+                    .map { (id, name) ->
                         BodyDomain(
-                            getString("id"),
-                            getString("name"),
-                            Priority.valueOf(getString("priority")),
-                            getString("state"),
-                            getString("basis"),
-                            getString("action"),
-                            getString("evidence"),
+                            id,
+                            name,
+                            Priority.UNKNOWN,
+                            "待 AI 分析",
+                            "暂无本轮 AI 结果。",
+                            "可在档案的 OpenCode Go 中查看分析设置。",
+                            "",
                         )
                     }
-                }
             return BodyAssessment(
                 domains,
                 BodyPolicy(data.getJSONObject("regulation").toString()),
@@ -156,6 +155,10 @@ internal data class BodyFrame(
         return JSONObject().apply {
             put("sleepMinutes", today?.sleepMinutes)
             put("sleepDelta", insight.delta)
+            val wakeMs = today?.sleepEnd?.takeIf { it in first..currentMs }
+            put("sinceWaking", wakeMs?.let { (currentMs - it) / 60000 })
+            put("sleepAwake", today?.awakeMinutes)
+            put("napMinutes", today?.napMinutes)
             put("restHr", today?.restingHr)
             put("restHistory", JSONArray(rest))
             put("sleepHr", today?.nightHr)
@@ -196,6 +199,7 @@ internal data class BodySources(
     val checkIns: List<CheckInEvent> = emptyList(),
     val knownDrinkMinute: Int? = null,
     val history: PersonalHistory = PersonalHistory(),
+    val outside: Outside? = null,
 )
 
 /** Event-driven reads. Existing reminders can assess local signals without waking a sensor. */
@@ -209,16 +213,22 @@ internal class BodyMonitor(private val app: DayApp) {
         val screen = ScreenReader.read(app, day, instant, zone)
         val music = app.music.read(day, instant, zone, MusicListener.authorized(app))
         val since = day.minusDays(28).atStartOfDay(zone).toInstant().toEpochMilli()
-        val local = app.store.intake(since, instant.toEpochMilli())
+        val records =
+            app.store.localFacts(
+                since,
+                day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1,
+            )
+        val until = instant.toEpochMilli()
         return BodySources(
             now,
             zone,
-            local,
+            records.entries,
             health,
             screen,
             music,
-            app.store.checkIns(since, instant.toEpochMilli()),
+            records.events.dropFuture(until),
             history = app.store.priorHistory(day),
+            outside = app.outside.at(instant),
         )
     }
 
@@ -235,30 +245,30 @@ internal class BodyMonitor(private val app: DayApp) {
                 checkIns,
                 knownDrinkMinute,
                 history,
+                outside,
             )
         }
 
     fun keep(board: DailyBoard, stamp: LocalDateTime, reminders: Boolean): DailyBoard {
-        val point = BodyPoint.from(stamp, board)
-        val recent = app.store.recentBody(point.date)
+        val date = stamp.toLocalDate()
+        val minute = stamp.toLocalTime().minuteOfDay()
+        val recent = app.store.recentBody(date)
         val last = recent.firstOrNull()
         val changed =
             last == null ||
-                last.date != point.date ||
-                last.labels != point.labels ||
-                point.minute - last.minute >= 15 ||
-                point.minute < last.minute
-        if (changed) app.store.recordBody(point)
+                last.date != date ||
+                minute - last.minute >= 15 ||
+                minute < last.minute ||
+                board.body.domains.any { last.labels[it.id] != it.state }
+        if (changed) app.store.recordBody(BodyPoint.from(stamp, board))
         if (reminders)
             app.store.saveAdvice(
                 if (app.store.aiSettings().enabled) board.copy(advice = emptyList()) else board
             )
-        return board.copy(
-            history =
-                if (changed)
-                    listOf(point) +
-                        recent.filterNot { it.date == point.date && it.minute == point.minute }
-                else recent
-        )
+        return board.copy(history = if (changed) app.store.recentBody(date) else recent)
     }
 }
+
+// Store.checkIns returns newest first. Keep a stable list for reusing an unchanged journal.
+private fun List<CheckInEvent>.dropFuture(until: Long) =
+    if (isNotEmpty() && first().ms > until) dropWhile { it.ms > until } else this

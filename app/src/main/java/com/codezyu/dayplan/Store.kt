@@ -65,11 +65,37 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         )
     }
 
+    // All journal and intake writes invalidate just this local input cache, not Band or AI
+    // settings.
+    @Volatile private var factsGeneration = Any()
+    @Volatile private var facts: LocalFacts? = null
+
+    internal class LocalFacts(
+        val generation: Any,
+        val since: Long,
+        val end: Long,
+        val entries: List<IntakeLog>,
+        val events: List<CheckInEvent>,
+    )
+
+    internal fun localFacts(since: Long, end: Long): LocalFacts {
+        val generation = factsGeneration
+        facts
+            ?.takeIf { it.generation === generation && it.since == since && it.end == end }
+            ?.let {
+                return it
+            }
+        return LocalFacts(generation, since, end, intake(since, end), checkIns(since, end)).also {
+            facts = it
+        }
+    }
+
     internal fun recordCheckIn(data: CheckIn, ms: Long = System.currentTimeMillis()) {
         writableDatabase.execSQL(
             "INSERT INTO check_ins(at_ms,data) VALUES (?,?)",
             arrayOf<Any>(ms, data.encode()),
         )
+        factsGeneration = Any()
     }
 
     internal fun removeCheckIn(id: Long) {
@@ -79,7 +105,13 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
             var other = event.data
             if (other.replacesMeal == id)
                 other =
-                    other.copy(foods = emptyList(), energy = null, meal = "", replacesMeal = null)
+                    other.copy(
+                        foods = emptyList(),
+                        parts = emptyList(),
+                        energy = null,
+                        meal = "",
+                        replacesMeal = null,
+                    )
             if (other.replacesDrink == id) other = other.copy(waterMl = null, replacesDrink = null)
             if (other == event.data) continue
             if (other.empty)
@@ -91,6 +123,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
                 )
         }
         writableDatabase.delete("check_ins", "id=?", arrayOf(id.toString()))
+        factsGeneration = Any()
     }
 
     internal fun checkIns(from: Long, until: Long): List<CheckInEvent> =
@@ -259,8 +292,16 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         put(key, value.put(id, kind.name).toString())
     }
 
-    internal fun recentBody(date: LocalDate): List<BodyPoint> =
-        readableDatabase
+    private var recentCache: Pair<LocalDate, List<BodyPoint>>? = null
+
+    @Synchronized
+    internal fun recentBody(date: LocalDate): List<BodyPoint> {
+        recentCache
+            ?.takeIf { it.first == date }
+            ?.let {
+                return it.second
+            }
+        return readableDatabase
             .rawQuery(
                 "SELECT day,minute,state FROM body_history WHERE day BETWEEN ? AND ? ORDER BY day DESC,minute DESC",
                 arrayOf(date.minusDays(6).toString(), date.toString()),
@@ -276,13 +317,28 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
                     )
                 }
             }
+            .also { recentCache = date to it }
+    }
 
+    @Synchronized
     internal fun recordBody(point: BodyPoint) {
         if (priorCache?.first?.let { point.date < it } == true) priorCache = null
         writableDatabase.execSQL(
             "INSERT OR REPLACE INTO body_history(day,minute,state) VALUES (?,?,?)",
             arrayOf<Any>(point.date.toString(), point.minute, point.state),
         )
+        recentCache =
+            recentCache
+                ?.takeIf { it.first == point.date }
+                ?.let { (day, prior) ->
+                    day to
+                        (listOf(point) +
+                                prior.filterNot { it.date == day && it.minute == point.minute })
+                            .sortedWith(
+                                compareByDescending<BodyPoint> { it.date }
+                                    .thenByDescending { it.minute }
+                            )
+                }
     }
 
     internal fun logIntake(kind: IntakeKind, amount: Int, time: Long = System.currentTimeMillis()) {
@@ -290,10 +346,12 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
             "INSERT INTO intake (at_ms,kind,amount) VALUES (?,?,?)",
             arrayOf<Any>(time, kind.name, amount),
         )
+        factsGeneration = Any()
     }
 
     internal fun removeIntake(id: Long) {
         writableDatabase.delete("intake", "id=?", arrayOf(id.toString()))
+        factsGeneration = Any()
     }
 
     internal fun intake(from: Long, until: Long) =
@@ -351,8 +409,19 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
     internal fun clearModelNotice() {
         val value = get("body_notices") ?: return
         val state = JSONObject(value)
-        if (!state.has("model") && !state.has("lastModel") && !state.has("paused")) return
-        for (key in listOf("model", "made", "due", "lastModel", "paused")) state.remove(key)
+        if (!state.has("queue") && !state.has("reviewAt") && !state.has("model")) return
+        for (key in
+            listOf(
+                "model",
+                "made",
+                "due",
+                "lastModel",
+                "paused",
+                "queue",
+                "lastBatch",
+                "reviewAt",
+                "next",
+            )) state.remove(key)
         put("body_notices", state.toString())
     }
 
@@ -377,6 +446,14 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         set(value) = put("band_timeline", value.toString())
 
     fun profile() = get("profile")?.let { profileFrom(JSONObject(it)) }
+
+    internal var outdoorData: String?
+        get() = get("outdoor_hourly")
+        set(value) {
+            if (value == null)
+                writableDatabase.delete("option", "name=?", arrayOf("outdoor_hourly"))
+            else put("outdoor_hourly", value)
+        }
 
     fun save(profile: Profile) = put("profile", profile.json().toString())
 
@@ -488,6 +565,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
 
     fun clear() {
         priorCache = null
+        recentCache = null
         writableDatabase.apply {
             beginTransaction()
             try {
@@ -504,6 +582,8 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
                 endTransaction()
             }
         }
+        factsGeneration = Any()
+        facts = null
     }
 }
 

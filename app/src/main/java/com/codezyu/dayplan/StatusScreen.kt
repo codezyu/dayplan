@@ -62,19 +62,8 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                 }
             }
         PersonalOverview(d, board)
-        if (vm.ai.review == null) BodyOverview(vm, d, board)
-        else {
-            var expanded by remember { mutableStateOf(false) }
-            Tile {
-                Item(
-                    "本机观测参考",
-                    "各项读数、时间与近期变化",
-                    end = if (expanded) "收起" else "展开",
-                    onClick = { expanded = !expanded },
-                )
-            }
-            if (expanded) BodyOverview(vm, d, board)
-        }
+        BodyOverview(vm, d, board)
+        OutdoorPanel(vm, board)
         if (
             board.advice.isNotEmpty() &&
                 vm.ai.review == null &&
@@ -147,10 +136,18 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
         }
         ScreenTime(vm, board)
         SectionTitle("饮水与能量") {
+            TextButton(
+                enabled = !vm.busy,
+                onClick = { vm.saveReport(CheckIn(drinkUnknown = true), false) },
+            ) {
+                Text("已喝水")
+            }
             TextButton(onClick = { entry = IntakeKind.WATER }) { Text("＋ 补记") }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Supply(Modifier.weight(1f), IntakeKind.WATER, board.water) { entry = IntakeKind.WATER }
+            Supply(Modifier.weight(1f), IntakeKind.WATER, board.water, board.hydration?.next) {
+                entry = IntakeKind.WATER
+            }
             Supply(Modifier.weight(1f), IntakeKind.FOOD, board.energy) { entry = IntakeKind.FOOD }
         }
         Tile {
@@ -169,18 +166,21 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
             )
             Item(
                 "用餐安排",
-                "已到 ${board.mealsDue} 餐的时间",
+                board.journal.mealNames
+                    .joinToString("、")
+                    .takeIf { it.isNotBlank() }
+                    ?.let { "已记 $it" } ?: "已到 ${board.mealsDue} 餐的时间",
                 DayIcons.Restaurant,
                 end = "已确认 ${board.mealsDone} 餐",
             )
         }
         DrinkDetails(board)
-        Label("计划用餐不能确认已吃。同期参照只用有量记录，估计和未记量单列。本机与平台的同量记录在 5 分钟内配对去重。")
-        if (!d.profile.waterAllowed || d.profile.age == Age.UNKNOWN) {
+        Label("已确认餐次来自你明确记录的早餐、午餐、晚餐或日程完成操作。只有计划不算吃过。点「已喝水」只更新时间，不增加毫升数。")
+        if (!d.profile.waterAllowed) {
             Tile {
                 Item(
                     "饮水提醒未启用",
-                    "可在生活偏好确认年龄范围和饮水条件",
+                    "可在生活偏好确认没有限水要求后开启",
                     DayIcons.Drop,
                     onClick = { vm.show(Panel.RULES) },
                 )
@@ -336,7 +336,13 @@ private fun ActivityRail(intervals: List<Pair<Int, Int>>, now: Int, color: Color
 }
 
 @Composable
-private fun Supply(modifier: Modifier, kind: IntakeKind, value: Amount, open: () -> Unit) {
+private fun Supply(
+    modifier: Modifier,
+    kind: IntakeKind,
+    value: Amount,
+    nextDrink: Int? = null,
+    open: () -> Unit,
+) {
     val water = kind == IntakeKind.WATER
     val ink =
         if (water) palette.primary
@@ -363,11 +369,20 @@ private fun Supply(modifier: Modifier, kind: IntakeKind, value: Amount, open: ()
         }
         Text(
             value.display?.let { "$it ${kind.unit}" }
-                ?: if (value.unquantified) (if (water) "量未知" else "待估算") else "暂无数据",
+                ?: when {
+                    water && nextDrink != null -> "${nextDrink.clock()} 复查"
+                    water && value.unquantified -> "已记时间"
+                    water -> "未记饮水"
+                    value.unquantified -> "已记食物"
+                    else -> "未记餐食"
+                },
             fontWeight = FontWeight.Bold,
             fontSize = 18.sp,
         )
-        Label(value.source)
+        Label(
+            if (water && value.display == null && !value.unquantified) "按个人提示词分析，未记毫升数"
+            else value.source
+        )
         if (value.typical != null) Label("${value.samples} 天同期中位数 ${value.typical} ${kind.unit}")
     }
 }

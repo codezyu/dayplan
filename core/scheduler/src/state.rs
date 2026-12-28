@@ -6,7 +6,6 @@ const MIN_SAMPLES: usize = 3;
 const PERSONAL_SAMPLES: usize = 7;
 const RECENT_DAYS: usize = 7;
 const HISTORY_DAYS: usize = 28;
-const SLEEP_MARGIN: i32 = 30;
 
 #[derive(Debug, Default, Deserialize, Clone)]
 #[serde(default, rename_all = "camelCase")]
@@ -79,21 +78,6 @@ pub struct Comparison {
     pub trend_delta: Option<i32>,
 }
 
-impl Comparison {
-    fn outside(&self, lower: bool, cumulative: bool) -> Option<bool> {
-        let floor = if cumulative {
-            (self.median? / 10).max(1)
-        } else {
-            1
-        };
-        let spread = (2 * self.mad?).max(floor);
-        let delta = self.delta?;
-        Some(if lower { -delta } else { delta } > spread)
-    }
-}
-
-// Resistant reference for a short personal window. The two-MAD envelope and
-// rounding floor are conservative scheduling choices, not clinical cut-offs.
 pub(crate) fn median(samples: &[i32]) -> Option<i32> {
     if samples.len() < MIN_SAMPLES {
         return None;
@@ -153,77 +137,9 @@ impl Window {
         let hrv_ms = self.compare("HRV", |d| d.hrv);
         let stress_avg = self.compare("STRESS", |d| d.stress);
         let sleep_delta = sleep.delta;
-        let short = sleep_delta.is_some_and(|d| d < -SLEEP_MARGIN);
-        let mut signals = Vec::new();
-        if short {
-            signals.push(Signal::ShortSleep)
-        }
-        let awake = awake_minutes.outside(false, false);
-        if awake == Some(true) {
-            signals.push(Signal::Awake)
-        }
-
-        // Correlated cardiac measurements count once, not as three votes.
-        let rest = resting_hr.outside(false, false);
-        let overnight = night_hr.outside(false, false);
-        let hrv = hrv_ms.outside(true, false);
-        if rest == Some(true) {
-            signals.push(Signal::RestingHr)
-        }
-        if overnight == Some(true) {
-            signals.push(Signal::NightHr)
-        }
-        if hrv == Some(true) {
-            signals.push(Signal::Hrv)
-        }
-        let cardiac = [rest, overnight, hrv].contains(&Some(true));
-
-        let stress = stress_avg.outside(false, false);
-        if stress == Some(true) {
-            signals.push(Signal::Stress)
-        }
-
-        // An unfinished day may already exceed a typical day. It can never
-        // prove that activity is low. Do not convert steps into exercise minutes.
-        // These daily totals are not displayed as time-of-day references.
-        let above = |get| self.compare("", get).outside(false, true) == Some(true);
-        let activity = if above(|d| d.steps) {
-            Some(Signal::Steps)
-        } else if above(|d| d.active_minutes) {
-            Some(Signal::ActiveMinutes)
-        } else if above(|d| d.energy_kcal) {
-            Some(Signal::EnergyKcal)
-        } else {
-            None
-        };
-        let groups = [
-            short || awake == Some(true),
-            cardiac,
-            stress == Some(true),
-            activity.is_some(),
-        ]
-        .iter()
-        .filter(|&&flag| flag)
-        .count();
-        if let Some(signal) = activity {
-            signals.push(signal)
-        }
-        let status = if short || groups >= 2 {
-            Status::Ease
-        } else if groups > 0 {
-            Status::Watch
-        } else if sleep_delta.is_some()
-            || [rest, overnight, hrv, stress, awake]
-                .iter()
-                .any(Option::is_some)
-        {
-            Status::Usual
-        } else {
-            Status::Unknown
-        };
         Estimate {
-            status,
-            signals,
+            status: Status::Unknown,
+            signals: vec![],
             sleep_median: sleep.median,
             sleep_count: sleep.samples,
             sleep_delta,
@@ -290,8 +206,8 @@ mod tests {
         assert_eq!(state.sleep_window_days, 28);
         assert_eq!(state.sleep_median, Some(450));
         assert_eq!(state.sleep_delta, Some(-70));
-        assert_eq!(state.status, Status::Ease);
-        assert_eq!(state.signals, vec![Signal::ShortSleep]);
+        assert_eq!(state.status, Status::Unknown);
+        assert!(state.signals.is_empty());
     }
 
     #[test]
@@ -370,22 +286,22 @@ mod tests {
         w.history[3].resting_hr = Some(95);
         let ordinary = w.estimate();
         assert_eq!(ordinary.sleep_median, Some(450));
-        assert_eq!(ordinary.status, Status::Usual);
+        assert_eq!(ordinary.status, Status::Unknown);
         w.today.as_mut().unwrap().resting_hr = Some(70);
-        assert_eq!(w.estimate().status, Status::Watch);
+        assert_eq!(w.estimate().status, Status::Unknown);
     }
 
     #[test]
-    fn a_single_domain_does_not_imply_fatigue() {
+    fn metrics_are_not_converted_to_a_fatigue_label() {
         let mut w = window(Day {
             resting_hr: Some(71),
             night_hr: Some(68),
             hrv: Some(39),
             ..test_day()
         });
-        assert_eq!(w.estimate().status, Status::Watch);
+        assert_eq!(w.estimate().status, Status::Unknown);
         w.today.as_mut().unwrap().stress = Some(50);
-        assert_eq!(w.estimate().status, Status::Ease);
+        assert_eq!(w.estimate().status, Status::Unknown);
     }
     #[test]
     fn partial_days_and_missing_metrics() {
@@ -393,14 +309,14 @@ mod tests {
             steps: Some(0),
             ..test_day()
         });
-        assert_eq!(w.estimate().status, Status::Usual);
+        assert_eq!(w.estimate().status, Status::Unknown);
         w.today.as_mut().unwrap().steps = Some(7000);
-        assert_eq!(w.estimate().status, Status::Watch);
+        assert_eq!(w.estimate().status, Status::Unknown);
         w.today.as_mut().unwrap().awake_minutes = Some(5);
-        assert_eq!(w.estimate().status, Status::Watch);
+        assert_eq!(w.estimate().status, Status::Unknown);
         for d in &mut w.history {
             d.awake_minutes = Some(0)
         }
-        assert_eq!(w.estimate().status, Status::Ease);
+        assert_eq!(w.estimate().status, Status::Unknown);
     }
 }

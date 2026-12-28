@@ -16,6 +16,7 @@ internal enum class Feeling(val label: String) {
     TENSE("紧张焦虑"),
     EYES("眼睛不适"),
     EARS("耳朵不适"),
+    NECK("肩颈不适"),
     MUSCLE("肩颈或身体酸痛"),
     PALPITATIONS("心慌"),
     CHEST("胸痛或胸闷"),
@@ -69,17 +70,19 @@ internal data class MealEnergy(
     val high: Int,
     val origin: AmountOrigin,
     val basis: String = "",
+    val missing: List<String> = emptyList(),
 ) {
     val estimated
         get() = origin != AmountOrigin.USER
 
     val text
         get() =
-            when {
-                low != high -> "$low–$high 千卡"
-                estimated -> "约 $low 千卡"
-                else -> "$low 千卡"
-            }
+            (if (missing.isEmpty()) "" else "可估部分 ") +
+                when {
+                    low != high -> "$low–$high 千卡"
+                    estimated -> "约 $low 千卡"
+                    else -> "$low 千卡"
+                }
 }
 
 /** Only the confirmed fields are persisted. Never store the input sentence or the model reply. */
@@ -97,7 +100,18 @@ internal data class CheckIn(
     val offlineMinutes: Int? = null,
     val offlineEnd: Int? = null,
     val drinkMinute: Int? = null,
+    val parts: List<MealPart> = emptyList(),
 ) {
+    val mealParts
+        get() =
+            parts.ifEmpty {
+                if (foods.isNotEmpty() || energy != null) listOf(MealPart(meal, foods))
+                else emptyList()
+            }
+
+    val foodDescription
+        get() = mealParts.joinToString("\n") { it.description }.ifBlank { "能量摄入" }
+
     val empty
         get() =
             foods.isEmpty() &&
@@ -120,9 +134,7 @@ internal data class CheckIn(
     val title
         get() =
             buildList {
-                    if (foods.isNotEmpty())
-                        add((if (meal.isEmpty()) "" else "$meal · ") + foods.joinToString("、"))
-                    else if (energy != null) add(meal.ifEmpty { "能量摄入" })
+                    if (foods.isNotEmpty() || energy != null) add(foodDescription)
                     waterMl?.let { add(drinkTime + "饮水 $it 毫升") }
                     if (drinkUnknown) add(drinkTime + "已喝水 · 量未知")
                     offlineMinutes?.let { add(offlineText) }
@@ -135,6 +147,7 @@ internal data class CheckIn(
         JSONObject()
             .apply {
                 put("foods", JSONArray(foods))
+                if (parts.isNotEmpty()) put("parts", JSONArray(parts.map { it.json() }))
                 put("meal", meal)
                 put("preferences", JSONArray(preferences))
                 put("replaces", replacesMeal)
@@ -166,6 +179,8 @@ internal data class CheckIn(
                         }
                     ),
                 )
+                if (energy != null && energy.missing.isNotEmpty())
+                    put("unpriced", JSONArray(energy.missing))
             }
             .toString()
 
@@ -181,6 +196,7 @@ internal data class CheckIn(
                         it.getInt("high"),
                         AmountOrigin.valueOf(it.getString("origin")),
                         it.optString("basis"),
+                        value.optJSONArray("unpriced").strings(),
                     )
                 }
             return CheckIn(
@@ -204,6 +220,7 @@ internal data class CheckIn(
                 value.whole("offlineMinutes"),
                 value.whole("offlineEnd"),
                 value.whole("drinkMinute"),
+                value.optJSONArray("parts").objects().map(MealPart::decode),
             )
         }
     }
@@ -257,7 +274,7 @@ internal data class CheckInEvent(val id: Long, val ms: Long, val data: CheckIn) 
                     estimatedHigh = if (meal.estimated) meal.high else null,
                 )
             )
-        else if (data.foods.isNotEmpty())
+        if ((meal == null && data.foods.isNotEmpty()) || meal?.missing?.isNotEmpty() == true)
             add(IntakeLog(ms, IntakeKind.FOOD, 0, fromJournal = true, unquantified = true))
     }
 }
@@ -281,9 +298,8 @@ internal class Journal(events: List<CheckInEvent>, date: LocalDate, zone: ZoneId
         ordered.map { event ->
             val meal = revisions[event.id]?.firstOrNull()?.data
             val amount = drinks[event.id]?.firstOrNull()?.data?.waterMl
-            var data = event.data
-            if (meal != null)
-                data = data.copy(foods = meal.foods, energy = meal.energy, meal = meal.meal)
+            var data = MealText.fromSaved(event.data)
+            if (meal != null) data = data.withMealCorrection(MealText.fromSaved(meal))
             if (amount != null) data = data.copy(waterMl = amount, drinkUnknown = false)
             event.copy(data = data)
         }
@@ -293,6 +309,8 @@ internal class Journal(events: List<CheckInEvent>, date: LocalDate, zone: ZoneId
         today.filter {
             it.data.replacesMeal == null && (it.data.foods.isNotEmpty() || it.data.energy != null)
         }
+    val mealNames =
+        meals.flatMap { it.data.mealParts }.map { it.name }.filter { it.isNotBlank() }.distinct()
     val recent =
         today
             .asSequence()

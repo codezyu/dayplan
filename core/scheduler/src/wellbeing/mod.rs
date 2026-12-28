@@ -3,7 +3,7 @@
 pub(crate) mod exposure;
 mod hydration;
 pub(crate) mod intake;
-mod suggestions;
+
 use crate::{
     model::{Plan, Profile},
     state::Status,
@@ -13,7 +13,10 @@ use exposure::{Exposure, Span};
 pub use hydration::Hydration;
 use intake::{Amount, Intake};
 use serde::{Deserialize, Serialize};
-use suggestions::Advice;
+fn is_meal(k: crate::model::Kind) -> bool {
+    use crate::model::Kind;
+    matches!(k, Kind::Breakfast | Kind::Lunch | Kind::Dinner)
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,6 +47,10 @@ pub struct Input {
     pub energy: Intake,
     #[serde(default)]
     pub done: Vec<String>,
+    #[serde(default)]
+    pub meal_names: Vec<String>,
+    #[serde(default)]
+    pub food_groups: Vec<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,7 +66,7 @@ pub struct Board {
     pub steps: Option<i32>,
     pub active_kcal: Option<i32>,
     pub total_kcal: Option<i32>,
-    pub advice: Vec<Advice>,
+    pub advice: Vec<()>,
 }
 impl Input {
     pub fn assess(&self, knowledge: &Knowledge) -> Board {
@@ -68,23 +75,18 @@ impl Input {
         let water = self.water.compare();
         let energy = self.energy.compare();
         let hydration = Hydration::estimate(self, &water);
-        let mut body = crate::body::assess(self, &exposure, &water, &energy, &hydration);
+        let body = crate::body::observe(self);
         let mut eligible = knowledge.eligible(&self.profile);
         if self.no_exercise || self.hold_activity {
             eligible.retain(|id| !id.starts_with('M'));
-        }
-        for item in &mut body.domains {
-            if !eligible.contains(item.evidence) {
-                item.evidence = ""
-            }
         }
         let meals: Vec<_> = self
             .plan
             .items
             .iter()
-            .filter(|b| suggestions::is_meal(b.kind) && b.start <= at)
+            .filter(|b| is_meal(b.kind) && b.start <= at)
             .collect();
-        let advice = suggestions::assign(self, &exposure, &hydration, &energy, &eligible, &body);
+        let advice = vec![];
         let mut knowledge_ids: Vec<String> = eligible.into_iter().collect();
         knowledge_ids.sort();
         Board {
@@ -95,7 +97,12 @@ impl Input {
             hydration,
             energy,
             meals_due: meals.len(),
-            meals_done: meals.iter().filter(|m| self.done.contains(&m.id)).count(),
+            meals_done: self
+                .plan
+                .items
+                .iter()
+                .filter(|m| is_meal(m.kind) && self.done.contains(&m.id))
+                .count(),
             active_kcal: self.active_kcal,
             total_kcal: self.total_kcal,
             steps: self.steps,

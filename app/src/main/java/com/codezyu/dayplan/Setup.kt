@@ -281,13 +281,13 @@ fun Preferences(vm: Assistant, d: Dashboard) {
                     }
                 }
             }
-            RowSwitch("饮水提醒", p.waterAllowed, "确认没有限水要求后开启。按本人饮水节奏复查，记录较少时参考 90–120 分钟。") {
+            RowSwitch("饮水提醒", p.waterAllowed, "确认没有限水要求后开启。AI 会结合饮水记录、体感和作息决定提醒时间。") {
                 p = p.copy(waterAllowed = it)
             }
             RowSwitch("午睡", p.nap, "午休有空时留出最多 20 分钟") { p = p.copy(nap = it) }
             RowSwitch("留意咖啡因", p.caffeine, "并入午餐提示") { p = p.copy(caffeine = it) }
         }
-        if (p.age == Age.UNKNOWN) Label("设置适用的年龄范围后，才会匹配成人饮水、午睡和咖啡因建议。")
+        if (p.age == Age.UNKNOWN) Label("饮水和换姿势由 AI 按开关安排。设置年龄范围后，还可匹配相应的睡眠和咖啡因建议。")
         if (!p.reminders) Label("日程与状态提醒已关闭，可在档案中开启。")
         SectionTitle("身体活动")
         Tile {

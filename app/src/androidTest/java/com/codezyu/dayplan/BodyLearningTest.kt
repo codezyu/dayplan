@@ -63,7 +63,7 @@ class BodyLearningTest {
         val first = well.compute(frame, now, zone, logs, PlatformTotals(), screen, music)
         val h = first.hydration!!
         assertEquals(95, h.typical)
-        assertEquals(685, h.next)
+        assertNull(h.next)
         assertEquals(5, h.remaining)
         assertEquals(3, h.within30)
         try {
@@ -103,7 +103,7 @@ class BodyLearningTest {
                 assertEquals(450, b.water.recorded)
                 assertEquals(675, b.lastDrinkMinute)
                 assertEquals(1, b.hydration!!.unknownCount)
-                assertEquals(770, b.hydration!!.next)
+                assertNull(b.hydration!!.next)
                 val stats = b.similar!!
                 assertEquals(12, stats.days)
                 assertEquals(6, stats.tired)

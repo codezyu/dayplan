@@ -45,8 +45,8 @@ class AssistantScreenTest {
 
     private fun editor() = visible(By.clazz("android.widget.EditText"))
 
-    private fun openPrompt(task: PromptTask, expected: String): UiObject2 {
-        press(task.title)
+    private fun openPrompt(expected: String): UiObject2 {
+        press("统一分析提示词")
         // The API key field on the settings page is also an EditText. Wait for the
         // dialog and locate its actual contents before editing or reading a prompt.
         visible(By.text("保存提示词"))
@@ -89,30 +89,25 @@ class AssistantScreenTest {
     }
 
     @Test
-    fun editBothPromptsReopenAndResetOnlyOne() {
+    fun editReopenAndResetUnifiedPrompt() {
         assumeTrue(app.store.profile() == null && !app.store.hasKey())
         try {
             app.engine.setProfile(Profile(reminders = false))
-            val first = "保留当下的意愿和身体感受。"
-            val second = "不要重复提醒，先给我一件事。"
+            val first = "说清依据，给我一个行动。"
             ActivityScenario.launch(MainActivity::class.java).use {
                 openSettings()
-                for ((task, value) in
-                    listOf(PromptTask.UNDERSTAND to first, PromptTask.ANALYSE to second)) {
-                    openPrompt(task, task.defaults).text = value
-                    visible(By.text(value))
-                    savePrompt()
-                    assertEquals(value, app.store.aiSettings().prompt(task))
-                }
+                openPrompt(Prompts.default).text = first
+                visible(By.text(first))
+                savePrompt()
+                assertEquals(first, app.store.aiSettings().systemPrompt)
             }
             ActivityScenario.launch(MainActivity::class.java).use {
                 openSettings()
-                assertEquals(first, openPrompt(PromptTask.UNDERSTAND, first).text)
+                assertEquals(first, openPrompt(first).text)
                 press("恢复默认")
-                visible(By.textStartsWith("你为日序"))
+                visible(By.textStartsWith("你是日序"))
                 savePrompt()
-                assertEquals(PromptTask.UNDERSTAND.defaults, app.store.aiSettings().understand)
-                assertEquals(second, app.store.aiSettings().analyse)
+                assertEquals(Prompts.default, app.store.aiSettings().systemPrompt)
                 assertFalse(app.store.aiSettings().enabled)
             }
         } finally {
@@ -173,14 +168,14 @@ class AssistantScreenTest {
                 visible(By.text("恶心已缓解"))
                 val rows = app.store.checkIns(0, Long.MAX_VALUE)
                 assertEquals(2, rows.size)
-                assertEquals(350, rows.last().data.energy!!.low)
+                assertNull(rows.last().data.energy)
                 val undo = device.findObjects(By.text("撤销").pkg(app.packageName))
                 assertEquals(2, undo.size)
                 undo.minBy { it.visibleBounds.top }.click()
                 visible(By.text("已缓解"))
                 val original = app.store.checkIns(0, Long.MAX_VALUE).single()
-                assertEquals(350, original.data.energy!!.low)
-                assertEquals(440, original.data.energy!!.high)
+                assertNull(original.data.energy)
+                assertEquals(2, original.data.foods.size)
                 assertEquals(Feeling.NAUSEA, original.data.feelings.single().kind)
             }
         } finally {

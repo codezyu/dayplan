@@ -133,7 +133,7 @@ internal fun DrinkDetails(board: DailyBoard) {
     val h = board.hydration ?: return
     var expanded by rememberSaveable { mutableStateOf(false) }
     Tile {
-        val known = board.water.recorded?.let { "已记 $it 毫升" } ?: "已知量不足"
+        val known = board.water.recorded?.let { "已记 $it 毫升" } ?: "未记录饮水量"
         val unknown = if (h.unknownCount > 0) " · 另有 ${h.unknownCount} 次量未知" else ""
         val last = board.lastDrinkMinute?.let { " · 上次 ${it.clock()}" }.orEmpty()
         Item(
@@ -149,10 +149,10 @@ internal fun DrinkDetails(board: DailyBoard) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Label(h.reference)
-                Label(h.reason)
+                if (h.reason.isNotBlank()) Label(h.reason)
                 h.next?.let { Label("预计 ${it.clock()} 复核。实际通知会避开会议和休息。") }
                 h.conditional?.let { Label(it) }
-                Label("这是复查时机的参考，不能换算成身体缺水量。说“刚喝过水”只更新时间，之后可以补充那杯的量。")
+                Label("提醒时间由 AI 安排，不能换算成身体缺水量。说“刚喝过水”只更新时间，之后可以补充那杯的量。")
             }
     }
 }

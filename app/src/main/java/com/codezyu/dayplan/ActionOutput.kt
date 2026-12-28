@@ -12,7 +12,12 @@ internal data class ActionCheck(
     val reason: String,
 )
 
-internal data class TimedAction(val at: Int, val kinds: Set<ActionKind>, val reason: String) {
+internal data class TimedAction(
+    val at: Int,
+    val kinds: Set<ActionKind>,
+    val reason: String,
+    val authored: Boolean = false,
+) {
     private val group
         get() =
             when {
@@ -35,20 +40,40 @@ internal data class TimedAction(val at: Int, val kinds: Set<ActionKind>, val rea
         get() = (kinds - group).joinToString("，") { it.title }
 
     val text: String
-        get() = listOf(title, description).filter { it.isNotBlank() }.joinToString("，")
+        get() =
+            if (authored) reason
+            else listOf(title, description).filter { it.isNotBlank() }.joinToString("，")
+
+    val instruction: String
+        get() =
+            when {
+                ActionKind.MOVEMENT in kinds -> "走两分钟，放松双肩，再回到刚才的事。"
+                ActionKind.SCREEN in kinds -> "看向远处，放下手机，给自己一小段安静时间。"
+                ActionKind.QUIET in kinds -> "摘下耳机，给耳朵留点安静时间。"
+                ActionKind.WATER in kinds -> "喝过后可在手机上点「已喝水」，从现在重新计时。"
+                ActionKind.REST in kinds -> "先缓一缓，稍后再继续。"
+                else -> "打开日序查看安排。"
+            }
 }
 
-internal data class ModelNotice(val kind: ActionKind, val made: Int, val due: Int)
+internal data class ModelNotice(
+    val kind: ActionKind,
+    val made: Int,
+    val due: Int,
+    val text: String,
+)
 
 /** All times belong to a single day. Acknowledging water never manufactures a millilitre amount. */
 internal class NoticeState(val date: LocalDate) {
     var next: Int? = null
     var confirmedDrink: Int? = null
     var platformDrink: Int? = null
-    var model: ModelNotice? = null
+    var queue: List<ModelNotice> = emptyList()
+    var lastBatch: List<ModelNotice> = emptyList()
+    var reviewAt: Int? = null
     var lastId: String? = null
     var lastScheduled: String? = null
-    var lastModel: ActionKind? = null
+
     var paused: Set<ActionKind> = emptySet()
     val sent = mutableMapOf<ActionKind, Int>()
     val later = mutableMapOf<ActionKind, Int>()
@@ -58,8 +83,8 @@ internal class NoticeState(val date: LocalDate) {
             sent[kind] = minute
             later.remove(kind)
         }
-        lastModel = model?.kind?.takeIf { it in action.kinds }
-        if (lastModel != null) model = null
+        lastBatch = queue.filter { it.kind in action.kinds && it.due <= minute }
+        queue = queue - lastBatch.toSet()
         val id = "care-$minute-" + action.kinds.joinToString("+") { it.name }
         lastId = id
         return id
@@ -72,12 +97,58 @@ internal class NoticeState(val date: LocalDate) {
             if (response == Response.LATER) later[kind] = minute + 10 else sent[kind] = minute
         }
         if (response == Response.DONE && ActionKind.WATER in kinds) confirmedDrink = minute
-        if (response == Response.LATER)
-            lastModel?.let { model = ModelNotice(it, minute, minute + 10) }
+        if (response == Response.LATER) queue = lastBatch.map { it.copy(due = minute + 10) } + queue
+        lastBatch = emptyList()
         lastId = null
-        lastModel = null
         return true
     }
+
+    fun adopt(decision: AnalysisResult, minute: Int) {
+        paused =
+            decision.hold.mapNotNull { it.kind }.toSet() +
+                if (decision.intent.holdActivity) setOf(ActionKind.MOVEMENT) else emptySet()
+        val queued =
+            decision.reminders
+                .map { ModelNotice(it.kind, minute, minute + it.delay, it.text) }
+                .toMutableList()
+        if (decision.delivery == Delivery.NOTIFY)
+            queued.add(
+                0,
+                ModelNotice(
+                    decision.kind,
+                    minute,
+                    minute + decision.remindInMinutes,
+                    decision.action.label,
+                ),
+            )
+        val deferred = queue.filter { later[it.kind] != null }
+        queue =
+            (deferred + queued.filter { it.kind !in later })
+                .distinctBy { it.kind to it.due }
+                .sortedBy { it.due }
+        reviewAt = decision.nextReview?.let { minute + it }
+    }
+
+    private fun encodeItems(values: List<ModelNotice>) =
+        JSONArray(
+            values.map {
+                JSONObject()
+                    .put("kind", it.kind.name)
+                    .put("made", it.made)
+                    .put("due", it.due)
+                    .put("text", it.text)
+            }
+        )
+
+    private fun decodeItems(a: JSONArray?) =
+        a.objects().map {
+            ModelNotice(
+                ActionKind.valueOf(it.getString("kind")),
+                it.getInt("made"),
+                it.getInt("due"),
+                it.getString("text"),
+            )
+        }
 
     fun encode(): String =
         JSONObject()
@@ -89,14 +160,11 @@ internal class NoticeState(val date: LocalDate) {
                 put("id", lastId)
                 if (paused.isNotEmpty()) put("paused", JSONArray(paused.map { it.name }))
                 put("scheduled", lastScheduled)
-                put("lastModel", lastModel?.name)
+                put("queue", encodeItems(queue))
+                put("lastBatch", encodeItems(lastBatch))
+                put("reviewAt", reviewAt)
                 put("sent", JSONObject(sent.mapKeys { it.key.name }))
                 put("later", JSONObject(later.mapKeys { it.key.name }))
-                model?.let {
-                    put("model", it.kind.name)
-                    put("made", it.made)
-                    put("due", it.due)
-                }
             }
             .toString()
 
@@ -111,14 +179,14 @@ internal class NoticeState(val date: LocalDate) {
             state.lastId = o.textOrNull("id")
             state.paused = o.optJSONArray("paused").strings().map { ActionKind.valueOf(it) }.toSet()
             state.lastScheduled = o.textOrNull("scheduled")
-            state.lastModel = o.textOrNull("lastModel")?.let { ActionKind.valueOf(it) }
+            state.queue = state.decodeItems(o.optJSONArray("queue"))
+            state.lastBatch = state.decodeItems(o.optJSONArray("lastBatch"))
+            state.reviewAt = o.whole("reviewAt")
             for (kind in ActionKind.entries) {
                 o.optJSONObject("sent")?.whole(kind.name)?.let { state.sent[kind] = it }
                 o.optJSONObject("later")?.whole(kind.name)?.let { state.later[kind] = it }
             }
-            o.textOrNull("model")?.let {
-                state.model = ModelNotice(ActionKind.valueOf(it), o.getInt("made"), o.getInt("due"))
-            }
+
             return state
         }
     }
@@ -168,48 +236,30 @@ internal object ActionTiming {
             first,
             batch.map { it.kind }.toSet(),
             batch.map { it.reason }.distinct().joinToString(" "),
+            batch.all { it.repeat == 0 },
         )
     }
 
-    /** A new observation wins over a prediction, including a scheduled model suggestion. */
+    /**
+     * Only the assistant may propose actions. Enforce explicit switches and already satisfied
+     * actions.
+     */
     fun checks(board: DailyBoard, state: NoticeState, profile: Profile): List<ActionCheck> {
         if (!profile.reminders || board.journal.urgent) return emptyList()
-        val candidates =
-            board.body.checks
-                .filterNot { it.kind in state.paused }
-                .associateBy { it.kind }
-                .toMutableMap()
-        val request = state.model ?: return candidates.values.toList()
-        if (request.kind in state.paused) return candidates.values.toList()
-        val current = candidates[request.kind]
-        val relevant =
-            when (request.kind) {
-                ActionKind.WATER -> current != null && (board.lastDrinkMinute ?: -1) < request.made
-                ActionKind.QUIET -> board.music.playingSeconds != null && board.music.connected
-                ActionKind.SCREEN -> current != null
-                ActionKind.MOVEMENT ->
-                    profile.movement &&
-                        !board.body.recentMotion &&
-                        !board.journal.holdActivity &&
-                        "M01" in board.knowledgeIds
-                ActionKind.MEAL ->
-                    board.plan.blocks.any { it.kind in meals && it.start >= request.made }
-                else -> true
+        return state.queue
+            .filter { notice ->
+                notice.kind !in state.paused &&
+                    when (notice.kind) {
+                        ActionKind.WATER ->
+                            profile.waterAllowed &&
+                                ((board.lastDrinkMinute ?: -1) < notice.made ||
+                                    notice.due > notice.made &&
+                                        (board.lastDrinkMinute ?: -1) == notice.made)
+                        ActionKind.MOVEMENT -> profile.movement
+                        else -> true
+                    }
             }
-        if (!relevant) {
-            state.model = null
-            return candidates.values.toList()
-        }
-        val whenDue =
-            when (request.kind) {
-                ActionKind.WATER -> maxOf(request.due, (board.lastDrinkMinute ?: profile.wake) + 60)
-                ActionKind.MEAL ->
-                    board.plan.blocks.first { it.kind in meals && it.start >= request.made }.start
-                else -> request.due
-            }
-        candidates[request.kind] =
-            ActionCheck(request.kind, whenDue, current?.repeat ?: 30, "AI 根据最新状态建议，到时再核对。")
-        return candidates.values.toList()
+            .map { ActionCheck(it.kind, it.due, 0, it.text) }
     }
 }
 
@@ -228,17 +278,11 @@ internal class ActionOutput(private val app: DayApp) {
         val day = board.plan.date
         val state = db.notificationState(day)
         val urgent = decision?.delivery == Delivery.URGENT
-        if (decision != null) {
-            state.paused =
-                decision.hold.mapNotNull { it.kind }.toSet() +
-                    if (decision.intent.holdActivity) setOf(ActionKind.MOVEMENT) else emptySet()
-            state.model =
-                if (decision.delivery == Delivery.NOTIFY)
-                    ModelNotice(decision.kind, minute, minute + decision.remindInMinutes)
-                else null
-        }
+        if (decision != null) state.adopt(decision, minute)
+        if (state.reviewAt?.let { it <= minute } == true) state.reviewAt = null
         if (!p.reminders || minute !in p.wake until p.night) {
-            state.model = null
+            state.queue = emptyList()
+            state.reviewAt = null
             state.paused = emptySet()
             state.next = null
             db.saveNotificationState(state)
@@ -252,9 +296,16 @@ internal class ActionOutput(private val app: DayApp) {
         val current = pending()
         val due = current?.takeIf { it.at <= minute }
         val joint =
-            (regular ?: cues.firstOrNull { due != null && it.at == minute })?.takeIf {
-                "${it.id}@${it.at}" != state.lastScheduled
-            }
+            (regular ?: cues.firstOrNull { due != null && it.at == minute })
+                ?.takeIf { "${it.id}@${it.at}" != state.lastScheduled }
+                ?.takeUnless { cue ->
+                    cue.item?.mealName?.let { it in board.journal.mealNames } == true
+                }
+        if ((joint != null || due != null || urgent) && !app.alarms.available()) {
+            state.next = current?.at
+            db.saveNotificationState(state)
+            return current
+        }
         if (joint != null) state.lastScheduled = "${joint.id}@${joint.at}"
         val message =
             when {
@@ -274,12 +325,12 @@ internal class ActionOutput(private val app: DayApp) {
                 joint != null -> db.applyAdvice(day, joint)
                 due != null -> {
                     val id = state.delivered(due, minute)
-                    Cue(minute, id, due.title, due.description.ifEmpty { "打开日序查看状态与建议。" })
+                    Cue(minute, id, due.text, "日序 · AI 行动提醒")
                 }
                 else -> null
             }
         val next = if (due != null) pending() else current
-        state.next = next?.at
+        state.next = listOfNotNull(next?.at, state.reviewAt?.takeIf { it < p.night }).minOrNull()
         db.saveNotificationState(state)
         if (message != null) {
             app.alarms.post(day, message)

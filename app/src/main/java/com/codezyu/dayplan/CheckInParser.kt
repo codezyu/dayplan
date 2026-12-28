@@ -19,7 +19,8 @@ internal object CheckInParser {
                 Feeling.EYES to
                     "(?:眼睛?|双眼)(?:也|还是|现在)?(?:有点|有些|很|好|特别)?(?:干涩|酸涩|酸痛|干|疼|痛|酸|累|涩|胀|不舒服|疲劳)",
                 Feeling.EARS to "耳鸣|耳朵?(?:也|还是)?(?:有点|有些|很|好)?(?:累|疼|痛|胀|不舒服|难受)",
-                Feeling.MUSCLE to "(?:肩颈|肩膀|脖子|腰|后背|腿|肌肉|浑身)(?:有点|有些|很)?(?:疼|痛|酸|累|僵|紧|不舒服|难受)",
+                Feeling.NECK to "(?:肩颈|颈椎|颈部|肩膀|脖子|肩背)(?:有点|有些|很|发)?(?:疼|痛|酸|累|僵|紧|不舒服|难受)",
+                Feeling.MUSCLE to "(?:腰|后背|腿|肌肉|浑身)(?:有点|有些|很)?(?:疼|痛|酸|累|僵|紧|不舒服|难受)",
                 Feeling.PALPITATIONS to "心悸|心慌|心跳很快|心跳好快",
                 Feeling.CHEST to "胸痛|胸口疼|胸口痛|胸闷|胸口发紧",
                 Feeling.BREATH to "喘不过气|呼吸困难|呼吸急促|气短",
@@ -55,7 +56,7 @@ internal object CheckInParser {
         )
     private val stopFood =
         Regex(
-            """(?:吃完|喝完|以后|然后|之后|现在|刚才|目前|我感|感觉|觉得|身体|有点|有些|肚子|我的|不舒服|每份|一共|总共|共计|合计|热量|摄入|大约含|含有|大概有)"""
+            """(?:吃完|喝完|洗完澡|洗过澡|洗了澡|洗澡|以后|然后|之后|现在|刚才|目前|我感|感觉|觉得|身体|有点|有些|肚子|我的|不舒服|每份|一共|总共|共计|合计|热量|摄入|大约含|含有|大概有)"""
         )
     private val nonMeal =
         Regex(
@@ -67,7 +68,7 @@ internal object CheckInParser {
         )
     private val foodEnd =
         Regex(
-            """(?:面|粉|饭|饺|饺子|馄饨|包子|肉|鸡|排|鱼|虾|蟹|蛋|菜|蔬菜|豆腐|汤|羹|饼|麻辣烫|火锅|烧烤|披萨|汉堡|薯条|包|吐司|糕|寿司|粥|奶|豆浆|茶|汁|咖啡|可乐|酒|水果|果|橙子|梨|瓜|蕉|莓|葡萄|馒头|玉米|麦片|酸奶|红薯|土豆|沙拉|串|牛排|水煮蛋|花生|米线|吐司|奶酪|酸辣粉)$"""
+            """(?:面|粉|饭|饺|饺子|馄饨|包子|肉|鸡|排|鱼|虾|蟹|蛋|菜|蔬菜|豆腐|汤|羹|饼|麻辣烫|火锅|烧烤|披萨|汉堡|薯条|包|吐司|糕|寿司|粥|奶|豆浆|茶|汁|咖啡|可乐|酒|水果|果|橙子|梨|瓜|蕉|莓|葡萄|馒头|玉米|麦片|酸奶|红薯|土豆|沙拉|串|牛排|水煮蛋|花生|米线|吐司|奶酪|车厘子|樱桃|豆干|鸡扒|花椰菜|酸辣粉)(?:洗完澡|洗过澡|洗了澡|洗澡)?$"""
         )
     private val separators =
         Regex("""[，,、；;。！？!?\n]+|(?:然后|而且|但是|还有|以及|另外|配了|又吃了|又喝了|再加|加上|和|跟|配|又(?=喝|吃))""")
@@ -78,6 +79,7 @@ internal object CheckInParser {
             Regex("早上|早饭|早餐|今早").containsMatchIn(s) -> "早餐"
             Regex("中午|午饭|午餐").containsMatchIn(s) -> "午餐"
             "夜宵" in s -> "夜宵"
+            "加餐" in s || "下午茶" in s -> "加餐"
             else -> ""
         }
 
@@ -101,6 +103,49 @@ internal object CheckInParser {
     private val noComputer = Regex("""线下会|线下开会|(?:没|没有|未|没在|没碰|不用|不在)(?:看|用|使用)?电脑|离开电脑""")
 
     fun parse(text: String, active: Set<Feeling> = emptySet(), lastDrink: Long? = null): CheckIn {
+        val base = extract(text, active, lastDrink)
+        val parts = mealParts(text, base.meal)
+        if (parts.isEmpty()) return base
+        val names = parts.flatMap { it.items }
+        return base.copy(
+            foods = names,
+            meal = parts.map { it.name }.filter(String::isNotBlank).distinct().joinToString("、"),
+            energy = base.energy,
+            parts = parts.takeIf { it.size > 1 || it.first().minute != null }.orEmpty(),
+        )
+    }
+
+    internal fun mealParts(text: String, fallback: String): List<MealPart> {
+        val s = text.replace(Regex("""[ \t]+"""), "")
+        val sections = MealText.sections(s)
+        return sections.mapNotNull { portion ->
+            val section = portion.trim('，', '、', ',', '。', '；', ' ', '\n')
+            if (section.isEmpty()) return@mapNotNull null
+            val pieces = separators.split(section)
+            val cleaned =
+                pieces.joinToString("、") { chunk ->
+                    if (
+                        planned.containsMatchIn(chunk) ||
+                            nonMeal.containsMatchIn(chunk) ||
+                            past.containsMatchIn(chunk) ||
+                            otherPerson.containsMatchIn(chunk) ||
+                            water.containsMatchIn(chunk) ||
+                            noComputer.containsMatchIn(chunk)
+                    )
+                        chunk
+                    else MealText.cleanPrefix(chunk)
+                }
+            val event = extract(cleaned, emptySet(), null)
+            if (event.foods.isEmpty()) return@mapNotNull null
+            val name =
+                event.meal.ifBlank {
+                    mealName(section).ifBlank { if (sections.size == 1) fallback else "" }
+                }
+            MealPart(name, event.foods, MealText.minute(pieces.first()))
+        }
+    }
+
+    private fun extract(text: String, active: Set<Feeling>, lastDrink: Long?): CheckIn {
         val s = text.trim().replace(Regex("""[ \t]+"""), "").replace('．', '.')
         val period = times(s)
         val explicit =
@@ -286,13 +331,11 @@ internal object CheckInParser {
                         Regex("^(?:[一二两三四五六七八九十半0-9]+)(?:份|碗|斤|克|个|块|杯|片|瓶|包)")
                             .containsMatchIn(phrase)
             ) {
-                names.add(phrase)
+                names.addAll(MealText.separate(phrase))
                 foodList = found.isEmpty()
             }
         }
-        val energy =
-            if (calories > 0) MealEnergy(calories, calories, AmountOrigin.USER)
-            else PortionTable.estimate(names)
+        val energy = if (calories > 0) MealEnergy(calories, calories, AmountOrigin.USER) else null
         return CheckIn(
             names,
             energy,

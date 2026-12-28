@@ -15,9 +15,9 @@ internal enum class ActionKind(val title: String) {
     REST("留点时间休息"),
     QUIET("暂停播放，安静一会儿"),
     WATER("如果还没喝水，方便时喝几口"),
-    SCREEN("暂时离开屏幕"),
+    SCREEN("离开屏幕，看看远处"),
     MEAL("看看用餐安排"),
-    MOVEMENT("起身换个姿势，活动一下"),
+    MOVEMENT("起身走走，放松双肩"),
     ROUTINE("按计划继续"),
     REVIEW("查看新的安排"),
     HELP("请留意当前情况，及时寻求帮助"),
@@ -34,6 +34,9 @@ internal data class Finding(
     val detail: String,
     val ids: List<String>,
     val kind: ActionKind? = null,
+    val domain: String? = null,
+    val reason: String = "",
+    val suggestion: String = "",
 ) {
     fun json() =
         JSONObject()
@@ -41,6 +44,9 @@ internal data class Finding(
             .put("detail", detail)
             .put("ids", JSONArray(ids))
             .put("kind", kind?.name)
+            .put("domain", domain)
+            .put("reason", reason)
+            .put("suggestion", suggestion)
 
     companion object {
         fun read(o: JSONObject) =
@@ -49,6 +55,9 @@ internal data class Finding(
                 o.getString("detail"),
                 o.getJSONArray("ids").strings(),
                 o.textOrNull("kind")?.let { ActionKind.valueOf(it) },
+                o.textOrNull("domain"),
+                o.optString("reason"),
+                o.optString("suggestion"),
             )
     }
 }
@@ -77,7 +86,15 @@ internal data class AnalysisResult(
     val intent: ScheduleIntent = ScheduleIntent(),
     val applied: String = "",
     val remindInMinutes: Int = 0,
+    val reminders: List<PlannedNotice> = emptyList(),
+    val nextReview: Int? = null,
+    val mealEstimates: List<EstimateMeal> = emptyList(),
 ) {
+    fun finding(id: String) = findings.firstOrNull { it.domain == id }
+
+    val missing
+        get() = AI_DOMAINS.keys.filter { finding(it) == null }
+
     fun encode(): String =
         JSONObject()
             .put("findings", JSONArray(findings.map { it.json() }))
@@ -90,16 +107,12 @@ internal data class AnalysisResult(
             .put("evidence", JSONObject(evidence))
             .put("applied", applied)
             .put("remindInMinutes", remindInMinutes)
+            .put("reminders", JSONArray(reminders.map { it.encode() }))
+            .put("nextReview", nextReview)
+            .put("meals", JSONArray(mealEstimates.map { it.json() }))
             .toString()
 
     companion object {
-        const val contract =
-            """
-严格返回单个 JSON 对象。事实与引用范围仅限 data.facts、schedule 和 knowledge 的 id。要有个人事实支持，禁止自造引用。
-{"assessments":[{"state":"当前状态","basis":["事实编号"],"unknown":"不确定的地方"}],"action":{"text":"一句可执行建议","kind":"REST","basis":["事实编号"]},"hold":[{"kind":null,"what":"暂缓内容","release":"解除条件","basis":["事实编号"]}],"plan":{"pace":null,"pauseInMinutes":null,"holdActivity":false,"move":null,"basis":[]},"delivery":"in_app","remindInMinutes":0,"reviewOn":["触发重新判断的事件"],"question":null}
-action.kind 只能是 REST、QUIET、SCREEN、WATER、MEAL、MOVEMENT、ROUTINE、REVIEW、HELP。delivery 只能是 silent、in_app、notify、urgent。notify 时用 remindInMinutes 提出从现在起多少分钟后提醒，0 表示现在。需要以后再做的事不能提前催。根据上次确认调整，未开放饮水提示时不推荐喝水。三餐按本人设定，不能自动移动。hold 的 kind 用上述行动类型表示下次分析前暂停哪类身体提醒，其他建议填 null，不影响三餐等固定提醒。hold 和 reviewOn 可为空数组。plan 只输出实际需要的调整，默认不变。pace 仅可为 LIGHT、USUAL、LONG 或 null，尊重本人对精力的修正。pauseInMinutes 是几分钟后提前工间短休，holdActivity 表示暂缓可选运动。move 可用 {"target":"movable 为 true 的时段编号","startInMinutes":0} 表示相对现在移动到可用空档，时长保留。任何调整必须在 plan.basis 中给出事实依据，不能仅引用通用知识。不要在正文里声称已执行。
-"""
-
         fun parse(json: JSONObject, context: AnalysisContext): AnalysisResult? =
             runCatching {
                     val labels = linkedMapOf<String, String>()
@@ -118,8 +131,14 @@ action.kind 只能是 REST、QUIET、SCREEN、WATER、MEAL、MOVEMENT、ROUTINE�
                     val findings =
                         json.getJSONArray("assessments").objects().map {
                             finding(it, "state", "unknown")
+                                .copy(
+                                    domain = it.textOrNull("id")?.uppercase(),
+                                    reason = it.optString("reason"),
+                                    suggestion = it.optString("suggestion"),
+                                )
                         }
                     require(findings.isNotEmpty())
+                    val coverage = Coverage(context)
                     val advice = json.getJSONObject("action")
                     val action = finding(advice, "text", "reason")
                     val kind = ActionKind.valueOf(advice.getString("kind").uppercase())
@@ -169,6 +188,20 @@ action.kind 只能是 REST、QUIET、SCREEN、WATER、MEAL、MOVEMENT、ROUTINE�
                         labels,
                         intent,
                         remindInMinutes = json.whole("remindInMinutes")?.coerceIn(0, DAY) ?: 0,
+                        reminders =
+                            json
+                                .optJSONArray("reminders")
+                                .objects()
+                                .mapNotNull(PlannedNotice::parse)
+                                .filter { coverage.valid(it.refs) },
+                        nextReview = json.whole("nextReviewInMinutes")?.takeIf { it in 1..DAY },
+                        mealEstimates =
+                            json
+                                .optJSONArray("mealEstimates")
+                                .objects()
+                                .mapNotNull(EstimateMeal::parse)
+                                .filter { it.id in coverage.meals }
+                                .distinctBy { it.id },
                     )
                 }
                 .getOrNull()
@@ -188,6 +221,9 @@ action.kind 只能是 REST、QUIET、SCREEN、WATER、MEAL、MOVEMENT、ROUTINE�
                 refs.keys().asSequence().associateWith { refs.getString(it) },
                 applied = o.getString("applied"),
                 remindInMinutes = o.optInt("remindInMinutes"),
+                reminders = o.optJSONArray("reminders").objects().mapNotNull(PlannedNotice::parse),
+                nextReview = o.whole("nextReview"),
+                mealEstimates = o.optJSONArray("meals").objects().mapNotNull(EstimateMeal::parse),
             )
         }
     }

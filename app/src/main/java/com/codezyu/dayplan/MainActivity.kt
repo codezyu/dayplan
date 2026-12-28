@@ -46,6 +46,45 @@ class MainActivity : ComponentActivity() {
             if (!allowed) vm.say("通知未开启，仍可在应用内查看日程")
         }
 
+    private val coarse =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+            if (allowed) setOutdoor(true) else vm.say("未授权大致位置，室外环境已关闭")
+        }
+
+    fun setOutdoor(enabled: Boolean) {
+        if (enabled && !vm.app.outside.permitted()) {
+            coarse.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            return
+        }
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { vm.app.outside.enable(enabled) }
+            vm.outdoorRevision++
+            if (enabled) refreshOutdoor(true)
+        }
+    }
+
+    private var outsideJob: Job? = null
+
+    fun refreshOutdoor(force: Boolean = true) {
+        if (
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+                outsideJob?.isActive == true
+        )
+            return
+        outsideJob =
+            lifecycleScope.launch {
+                val old = vm.app.outside.state.value.report
+                vm.app.outside.refresh(force)
+                if (old !== vm.app.outside.state.value.report) vm.outdoorRevision++
+            }
+    }
+
+    override fun onStop() {
+        outsideJob?.cancel()
+        outsideJob = null
+        super.onStop()
+    }
+
     private val healthPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             vm.refreshSources()
@@ -68,6 +107,7 @@ class MainActivity : ComponentActivity() {
                 vm.load()
                 while (isActive) {
                     vm.tick()
+                    refreshOutdoor(false)
                     delay(60_000L - System.currentTimeMillis() % 60_000L + 50)
                 }
             }
@@ -76,8 +116,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        vm.notifications =
-            getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+        vm.notifications = vm.app.alarms.available()
+        vm.bandForwardingAccess =
+            Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+                ?.split(':')
+                ?.any {
+                    android.content.ComponentName.unflattenFromString(it)?.packageName ==
+                        "com.codezyu.band"
+                } == true
         vm.precise = vm.app.alarms.precise()
         vm.tick()
     }
@@ -161,12 +207,14 @@ class Assistant(application: Application) : AndroidViewModel(application) {
     var preview by mutableStateOf(false)
     var now by mutableStateOf(LocalDateTime.now())
     var notifications by mutableStateOf(false)
+    var bandForwardingAccess by mutableStateOf(false)
     var precise by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var toast by mutableStateOf<String?>(null)
     internal var ai by mutableStateOf(app.engine.analysis.state.value)
     internal var board by mutableStateOf<DailyBoard?>(null)
+    internal var outdoorRevision by mutableIntStateOf(0)
     internal var sourceRevision by mutableIntStateOf(0)
         private set
 

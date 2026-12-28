@@ -68,6 +68,7 @@ internal data class DailyBoard(
     val awaySeconds: Int? = null,
     val stepReference: String? = null,
     val computerPeriods: List<Pair<Int, Int>> = emptyList(),
+    val outside: Outside? = null,
 ) {
     fun actions(block: Block) =
         advice.filter { it.id == block.id && it.at in block.start until block.end }
@@ -142,6 +143,24 @@ internal class DailyIntake(
 }
 
 internal class Wellbeing(private val run: (String) -> String = NativePlan::generate) {
+    private class Prepared(
+        val date: LocalDate,
+        val zone: ZoneId,
+        val records: List<CheckInEvent>,
+        val journal: Journal,
+    )
+
+    private var prepared: Prepared? = null
+
+    private fun journal(date: LocalDate, zone: ZoneId, entries: List<CheckInEvent>): Journal {
+        prepared
+            ?.takeIf { it.date == date && it.zone == zone && it.records === entries }
+            ?.let {
+                return it.journal
+            }
+        return Journal(entries, date, zone).also { prepared = Prepared(date, zone, entries, it) }
+    }
+
     fun compute(
         d: Dashboard,
         now: LocalDateTime,
@@ -179,11 +198,12 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         checkIns: List<CheckInEvent> = emptyList(),
         knownDrinkMinute: Int? = null,
         history: PersonalHistory = PersonalHistory(),
+        outside: Outside? = null,
     ): DailyBoard {
         val date = now.toLocalDate()
         val day = d.record
         val today = d.insight.today
-        val journal = Journal(checkIns, date, zone)
+        val journal = journal(date, zone, checkIns)
         val logs = local + platform.entries + journal.intake
         val context = DayContext(d.profile.wake, day.plan.hasShift())
         val intake = DailyIntake(logs, now, zone, context, history.calendar)
@@ -221,6 +241,25 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
         val done =
             if (d.previous == null) d.responses.filterValues { it == Response.DONE }.keys
             else emptySet()
+        val eaten = day.plan.blocks.filter { it.mealName in journal.mealNames }.map { it.id }
+        fun recentFeeling(kind: Feeling) =
+            journal.active.any {
+                it.change.kind == kind &&
+                    it.change.degree != Degree.EASING &&
+                    currentMs - it.ms in 0L until 60 * 60_000L
+            }
+        val latestMeal = journal.meals.maxOfOrNull { it.ms }
+        fun hasAppetiteSignal(kind: Feeling) =
+            recentFeeling(kind) &&
+                journal.active.any {
+                    it.change.kind == kind && (latestMeal == null || it.ms >= latestMeal)
+                }
+        val hunger = hasAppetiteSignal(Feeling.HUNGER)
+        val full = hasAppetiteSignal(Feeling.FULL)
+        val canWait =
+            journal.today.any {
+                currentMs - it.ms in 0L until 60 * 60_000L && "可以等到用餐" in it.data.preferences
+            }
         val walked =
             day.plan.blocks.any {
                 it.kind == Kind.MOVE && it.id in done && offset - it.end in 0..15
@@ -252,7 +291,11 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
                 put(
                     "physiology",
                     d.observations(now, zone, platform, music)
-                        .put("report", subjective?.change?.kind?.name),
+                        .put("report", subjective?.change?.kind?.name)
+                        .put("neckDiscomfort", recentFeeling(Feeling.NECK))
+                        .put("hunger", hunger)
+                        .put("full", full)
+                        .put("canWait", canWait),
                 )
                 put("status", d.insight.status.name)
                 put("profile", d.profile.forScheduler())
@@ -263,7 +306,14 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
                 put("recentMotion", walked || (platform.recentSteps ?: 0) > 0)
                 put("water", water)
                 put("energy", food)
-                put("done", JSONArray(done))
+                put("done", JSONArray(done + eaten))
+                put(
+                    "mealNames",
+                    JSONArray(
+                        journal.mealNames.filter { it in setOf("早餐", "午餐", "晚餐", "加餐", "夜宵") }
+                    ),
+                )
+                put("foodGroups", JSONArray(journal.foodGroups))
                 screen.periods?.let { spans ->
                     put("phone", JSONArray(spans.map { JSONArray().put(it.first).put(it.second) }))
                 }
@@ -381,6 +431,7 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
                     }
                 },
             awaySeconds = use.numberOrNull("awaySeconds"),
+            outside = outside,
         )
     }
 }

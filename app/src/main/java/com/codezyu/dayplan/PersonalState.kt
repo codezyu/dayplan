@@ -21,7 +21,7 @@ internal data class DrinkingPattern(
     val reference
         get() =
             if (typical != null) "$samples 个相似日 · 中位间隔 $typical 分钟，常见范围 $q1–$q3 分钟"
-            else "可比间隔 $samples 天，满 7 天后按个人节奏复查"
+            else "可比间隔 $samples 天，暂缺稳定的个人间隔参照"
 
     val conditional
         get() =

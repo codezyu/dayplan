@@ -114,8 +114,25 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
                         },
                     )
                 }
+                Item(
+                    "手环转发",
+                    if (vm.bandForwardingAccess) "Band 已获通知使用权。请在 Band 勾选日序并开启显示通知正文。"
+                    else "在 Band → 设备 → 通知转发中授权并选择日序，保持手环连接。",
+                    DayIcons.Watch,
+                )
+                Item(
+                    "发送测试提醒",
+                    "只发一条无健康内容的手机通知，不改变日程或饮水计时。",
+                    end = "测试",
+                    onClick = {
+                        if (vm.app.alarms.test()) vm.say("手机已发送，请看手环是否收到")
+                        else vm.say("日序或日程提醒的系统通知未开启")
+                    },
+                )
             }
         }
+        if (p.reminders && android.os.Build.MANUFACTURER.equals("xiaomi", true))
+            Label("小米手机请为日序和 Band 开启自启动、将省电策略设为无限制，并在手机管家锁定任务。强行停止会取消提醒。")
         Label("本地排程会结合你的设置和明确反馈。健康建议只用于生活安排，具体时刻可调整。")
         TextButton(onClick = { vm.show(Panel.CLEAR) }) { Text("清除本机档案和记录", color = palette.error) }
     }

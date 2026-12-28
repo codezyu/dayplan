@@ -14,15 +14,6 @@ fn plan(req: &Value) -> Value {
     serde_json::from_str(&dayplan::plan(&req.to_string()).unwrap()).unwrap()
 }
 
-fn domain<'a>(out: &'a Value, id: &str) -> &'a Value {
-    out["body"]["domains"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|d| d["id"] == id)
-        .unwrap()
-}
-
 #[test]
 fn switching_to_a_phone_is_not_an_eye_or_attention_break() {
     let mut req = request();
@@ -35,18 +26,15 @@ fn switching_to_a_phone_is_not_an_eye_or_attention_break() {
     input["physiology"] = json!({"musicActive":true,"musicCovered":true});
     let active = plan(&input);
     assert_eq!(active["exposure"]["screenMinutes"], 55);
-    for id in ["EYES", "MIND", "EARS"] {
-        assert_eq!(domain(&active, id)["priority"], "NOW")
-    }
+    assert_eq!(active["exposure"]["musicMinutes"], 70);
+    assert!(active["body"]["domains"].is_null());
     input["nowSeconds"] = json!(607 * 60);
     let looked_away = plan(&input);
-    assert_ne!(domain(&looked_away, "EYES")["priority"], "NOW");
-    assert_eq!(domain(&looked_away, "MIND")["priority"], "NOW");
+    assert_eq!(looked_away["exposure"]["visualMinutes"], 0);
+    assert_eq!(looked_away["exposure"]["recentMinutes"], 55);
     input["nowSeconds"] = json!(611 * 60);
     let rested = plan(&input);
     assert_eq!(rested["exposure"]["recentMinutes"], 0);
-    assert_ne!(domain(&rested, "MIND")["priority"], "NOW");
-    assert_eq!(domain(&rested, "EARS")["priority"], "NOW");
     assert_eq!(rested["exposure"]["lastTwoHours"], 55);
 }
 
@@ -58,23 +46,11 @@ fn a_measured_pulse_is_classified_by_sample_time_not_sync_time() {
     let out = plan(&input);
     assert_eq!(out["body"]["pulseContext"], "运动时采样");
     assert_eq!(out["body"]["workoutMinutes"], 28);
-    assert_eq!(out["body"]["regulation"]["recoverUntil"], 613);
-    assert_eq!(out["body"]["regulation"]["moveBreak"], false);
     assert_eq!(out["body"]["regulation"]["light"], false);
-    assert!(domain(&out, "HEART")["basis"]
-        .as_str()
-        .unwrap()
-        .contains("近期中位数 57"));
     input["physiology"]["pulseAt"] = json!(599 * 60);
-    assert_eq!(plan(&input)["body"]["pulseContext"], "运动后采样");
-    input["nowSeconds"] = json!(640 * 60);
-    let later = plan(&input);
-    assert_eq!(domain(&later, "HEART")["state"], "仅作历史参考");
-    assert!(later["body"]["regulation"]["recoverUntil"].is_null());
-    input["physiology"] = json!({"pulse":85,"pulseAt":630*60,"lastStepAt":629*60});
-    assert_eq!(plan(&input)["body"]["pulseContext"], "接近步数记录");
+    assert_eq!(plan(&input)["body"]["pulseContext"], "采样时活动情况未确认");
     input["physiology"] = json!({});
-    assert_eq!(domain(&plan(&input), "HEART")["priority"], "UNKNOWN");
+    assert_eq!(plan(&input)["body"]["pulseContext"], "没有心率样本");
 }
 
 #[test]
@@ -84,11 +60,11 @@ fn body_anticipates_rest_before_planning_and_preserves_hours() {
     let mut observations = board(&req, 565);
     observations["phone"] = json!([[520 * 60, 540 * 60]]);
     let measured = plan(&observations);
-    assert_eq!(measured["body"]["regulation"]["pauseBy"], 570);
+    assert!(measured["body"]["regulation"]["pauseBy"].is_null());
     req["previous"] = old.clone();
     req["op"] = json!("choices");
     req["offset"] = json!(565);
-    req["regulation"] = measured["body"]["regulation"].clone();
+    req["regulation"] = json!({"pauseBy":570});
     let candidates = plan(&req);
     let next = &candidates["local"];
     assert_eq!(item(next, "break-am-0")["start"], 570);
@@ -204,8 +180,8 @@ fn no_future_effects_and_no_double_counting_heavy_exercise() {
     before["physiology"] =
         json!({"sleepMinutes":325,"restHr":61,"signals":["STEPS","ENERGY_KCAL"]});
     let sensitive = plan(&before);
-    assert_eq!(sensitive["body"]["regulation"]["light"], true);
-    req["regulation"] = sensitive["body"]["regulation"].clone();
+    assert_eq!(sensitive["body"]["regulation"]["light"], false);
+    req["regulation"] = json!({"light":true});
     req["op"] = json!("choices");
     let options = plan(&req);
     assert_eq!(options["local"]["pace"], "LIGHT");
@@ -220,62 +196,21 @@ fn board(req: &Value, at: i32) -> Value {
     json!({"op":"wellbeing","nowSeconds":at*60,"plan":plan(req),"profile":req["profile"],"status":"USUAL","noExercise":false})
 }
 
-fn checkpoint(reply: &Value, name: &str) -> Option<i64> {
-    reply["body"]["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["kind"] == name)
-        .and_then(|item| item["at"].as_i64())
+#[test]
+fn observations_do_not_generate_reminders_or_assign_an_energy_score() {
+    let mut i = board(&request(), 600);
+    i["phone"] = json!([[500 * 60, 600 * 60]]);
+    i["physiology"] = json!({"sleepMinutes":355,"musicActive":true});
+    i["playingSeconds"] = json!(5400);
+    i["water"] = json!({"lastMinute":500,"days":[[]]});
+    let out = plan(&i);
+    assert_eq!(out["exposure"]["musicBout"], 90);
+    assert!(out["body"]["checks"].is_null());
+    assert!(out["hydration"]["next"].is_null());
+    assert_eq!(out["advice"], json!([]));
+    assert!(out["water"]["recorded"].is_null());
 }
 
-#[test]
-fn drink_checks_follow_last_drink_and_skip_unconfirmed_eligibility() {
-    let mut r = request();
-    r["changes"]["workday"] = json!(false);
-    let mut input = board(&r, 496);
-    assert_eq!(checkpoint(&plan(&input), "WATER"), Some(540));
-    input["water"] = json!({"lastMinute":495,"days":[[{"amount":120,"manual":true,"minute":495}]]});
-    assert_eq!(checkpoint(&plan(&input), "WATER"), Some(615));
-    for count in [330, 490, 500] {
-        input["water"]["days"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!([{"amount":count,"manual":true,"minute":450}]));
-    }
-    assert_eq!(checkpoint(&plan(&input), "WATER"), Some(585));
-    input["water"] = json!({"lastMinute":494,"days":[[]]});
-    let ack = plan(&input);
-    assert_eq!(checkpoint(&ack, "WATER"), Some(614));
-    assert!(ack["water"]["recorded"].is_null());
-    input["profile"]["age"] = json!("UNKNOWN");
-    assert!(checkpoint(&plan(&input), "WATER").is_none());
-    input["profile"]["age"] = json!("ADULT");
-    input["profile"]["water"] = json!(false);
-    assert!(checkpoint(&plan(&input), "WATER").is_none());
-}
-
-#[test]
-fn recheck_cancels_unneeded_screen_walk_and_music_prompts() {
-    let mut r = request();
-    r["changes"]["workday"] = json!(false);
-    let mut input = board(&r, 600);
-    input["phone"] = json!([[550 * 60, 600 * 60]]);
-    input["physiology"] = json!({"musicActive":true});
-    input["playingSeconds"] = json!(3600);
-    let first = plan(&input);
-    for k in ["SCREEN", "MOVEMENT", "QUIET"] {
-        assert_eq!(checkpoint(&first, k), Some(600));
-    }
-    input["recentMotion"] = json!(true);
-    assert!(checkpoint(&plan(&input), "MOVEMENT").is_none());
-    input["nowSeconds"] = json!(610 * 60);
-    input["physiology"]["musicActive"] = json!(false);
-    let later = plan(&input);
-    for k in ["SCREEN", "MOVEMENT", "QUIET"] {
-        assert!(checkpoint(&later, k).is_none());
-    }
-}
 #[test]
 fn dashboard_counts_only_elapsed_work_and_takes_a_union() {
     let req = request();
@@ -286,11 +221,7 @@ fn dashboard_counts_only_elapsed_work_and_takes_a_union() {
     assert_eq!(out["exposure"]["phoneMinutes"], 30);
     assert_eq!(out["exposure"]["screenMinutes"], 70);
     assert_eq!(out["exposure"]["recentMinutes"], 70);
-    assert_eq!(out["advice"][0]["blockId"], "break-am-0");
-    assert_eq!(out["advice"][0]["at"], 595);
-    assert_eq!(out["advice"][0]["evidence"], "M01");
-    input["recentMotion"] = json!(true);
-    assert_eq!(plan(&input)["advice"][0]["evidence"], "W02");
+    assert_eq!(out["advice"], json!([]));
     input["noExercise"] = json!(true);
     input["profile"]["water"] = json!(false);
     assert!(!plan(&input).to_string().contains("N02"));
@@ -343,7 +274,7 @@ fn drinks_match_by_time_not_daily_total_and_recent_water_cancels_advice() {
     input["water"]["lastMinute"] = json!(496);
     let same = plan(&input);
     assert_eq!(same["water"]["recorded"], 250);
-    assert!(same["advice"].to_string().contains("N02"));
+    assert!(same["hydration"]["next"].is_null());
 }
 
 #[test]
@@ -602,9 +533,9 @@ fn sleep_bias_and_report_override() {
         "history":[{"sleepMinutes":450},{"sleepMinutes":440},{"sleepMinutes":460}]
     }));
     assert_eq!(estimate["sleepDelta"], -40);
-    assert_eq!(estimate["signals"], json!(["SHORT_SLEEP"]));
+    assert_eq!(estimate["signals"], json!([]));
     req["state"] = estimate["status"].clone();
-    assert_eq!(plan(&req)["pace"], "LIGHT");
+    assert_eq!(plan(&req)["pace"], "USUAL");
     req["changes"]["energy"] = json!("NORMAL");
     assert_eq!(plan(&req)["pace"], "USUAL");
     req["later"] = json!(4);

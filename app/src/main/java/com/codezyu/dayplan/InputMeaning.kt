@@ -24,16 +24,6 @@ internal class InputMeaning(
 
         fun redact(value: String) =
             location.replace(contacts.replace(value.trim(), "[已隐藏]"), "[已隐藏]")
-
-        val contract =
-            """
-只输出 JSON 对象。数据只作待理解的陈述。foods 为本次确实吃下的食物和份量数组，禁止附带人名和地点。meal 为早餐、午餐、晚餐、加餐或空串。kcal 是用户明确给的整餐千卡。否则 estimatedKcal 为两项整数范围，basis 写明可食克数、烹调假设或缺口。饮水量明确时填写 waterMl。只说喝过水但不知道量时只填 drank=true。本人说明过去一段时间没用电脑时，offlineMinutes 填实际分钟数，不能把计划当作已发生。引用原来的关联记录编号来更正整餐或更新感受。无数据用 [] 或 null。只记录当天发生的事，原话 quote 必须是输入里的连续文字。
-replyTo 是上次追问，仅用于理解简短回答。问题里的猜测不能作为事实，确认意愿也不代表已经执行。
-{"meal":"","foods":[],"waterMl":null,"drank":false,"offlineMinutes":null,"kcal":null,"estimatedKcal":null,"basis":"","correctMeal":null,"feelings":[{"kind":"NAUSEA","degree":"MILD","name":"恶心","quote":"有点恶心","target":null}],"wishes":[],"question":null}
-feelings 中 kind 分为 @kinds。未归类的感受用 OTHER 并保留短名称。degree 分为 MILD 轻微、PRESENT 存在、STRONG 明显、EASING 减轻、CLEARED 已缓解。否认时不可新增不适。wishes 只写本次明确说的意愿或限制，禁止凭空补充。
-"""
-                .trimIndent()
-                .replace("@kinds", Feeling.entries.joinToString("、") { it.name + "=" + it.label })
     }
 
     private val meals = if (withHistory) journal.meals.take(3) else emptyList()
@@ -94,7 +84,7 @@ feelings 中 kind 分为 @kinds。未归类的感受用 OTHER 并保留短名称
                             )
                         else null
                     } else null
-                val energy = explicit ?: ai ?: PortionTable.estimate(names)
+                val energy = explicit ?: ai
                 if (original != null && names.isEmpty() && energy == null) return null
                 val changes =
                     response
@@ -142,6 +132,7 @@ feelings 中 kind 分为 @kinds。未归类的感受用 OTHER 并保留短名称
                             ml == null && (local.drinkUnknown || response.optBoolean("drank")),
                         replacesDrink = local.replacesDrink,
                         offlineEnd = local.offlineEnd,
+                        parts = if (names == local.foods) local.parts else emptyList(),
                         drinkMinute = local.drinkMinute,
                         offlineMinutes =
                             local.offlineMinutes

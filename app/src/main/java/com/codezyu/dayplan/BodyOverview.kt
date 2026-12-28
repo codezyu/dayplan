@@ -46,6 +46,17 @@ private fun BodyDomain.shortName() =
         else -> name
     }
 
+private fun BodyDomain.cardState(board: DailyBoard): String =
+    when (id) {
+        "FUEL" ->
+            if (priority == Priority.RECORDED && board.energy.display != null)
+                "${board.energy.display} 千卡"
+            else state
+        "WATER" ->
+            if (board.hydration?.next != null) "${board.hydration.next.clock()} 复查" else state
+        else -> state
+    }
+
 @Composable
 private fun tone(priority: Priority) =
     when (priority) {
@@ -60,27 +71,20 @@ private fun tone(priority: Priority) =
 internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val body = board.body
-    val top = body.domains.firstOrNull { it.priority <= Priority.WATCH }
-    val firstTip = board.advice.firstOrNull()
+    val review = vm.ai.review?.takeIf { it.day == board.plan.date }
     val now = vm.now.toLocalTime().minuteOfDay()
     val title =
-        when {
-            board.journal.holdActivity -> "先照顾当前感受"
-            top == null -> if (d.insight.status == Status.UNKNOWN) "按作息安排" else "按平常节奏"
-            top.id == "SLEEP" -> "优先恢复"
-            top.id == "MIND" -> "让精神放松"
-            top.id == "EYES" -> "让眼睛歇一歇"
-            top.id == "EARS" -> "给耳朵一点安静"
-            top.id == "WATER" -> "留意水分补给"
-            top.id == "POSTURE" -> "活动一下肩颈"
-            top.id == "EXERCISE" -> top.state
-            else -> top.name + " · " + top.state
-        }
+        review?.result?.action?.label
+            ?: when {
+                vm.ai.pending -> "AI 正在逐项分析"
+                !vm.ai.settings.enabled -> "AI 分析未开启"
+                else -> "本轮尚未分析"
+            }
     Box(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(Color(0xFF3442AF))
-            .clickable { if (top != null) selected = top.id else vm.show(Panel.SOURCES) }
+            .clickable { if (review != null) selected = "MIND" else vm.show(Panel.AI) }
     ) {
         Sky(vm.now.hour, Modifier.matchParentSize())
         Column(
@@ -91,13 +95,12 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    top?.icon() ?: DayIcons.Vitality,
-                    null,
-                    Modifier.size(17.dp),
-                    tint = Color(0xFFFFD397),
+                Icon(DayIcons.Vitality, null, Modifier.size(17.dp), tint = Color(0xFFFFD397))
+                Text(
+                    review?.let { "AI 身体分析 · ${it.minute.clock()}" } ?: "身体记录 · ${now.clock()}",
+                    fontSize = 13.sp,
+                    color = Color.White,
                 )
-                Text("身体状态 · ${now.clock()} 估计", fontSize = 13.sp, color = Color.White)
             }
             Text(
                 title,
@@ -108,16 +111,8 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
                 color = Color.White,
             )
             val text =
-                when {
-                    board.journal.holdActivity -> "已暂缓可选活动。感受发生变化时，可在上方更新。"
-                    top != null &&
-                        top.id in listOf("MIND", "SLEEP") &&
-                        d.insight.signals.isNotEmpty() -> d.insight.description
-                    top != null -> top.basis
-                    firstTip != null ->
-                        "${if(firstTip.at<=now)"现在" else firstTip.at.clock()} · ${firstTip.title}"
-                    else -> d.insight.description
-                }
+                review?.result?.action?.detail?.ifBlank { "点下方各项查看判断依据和下一步。" }
+                    ?: if (vm.ai.pending) "记录已保存，等待本轮结果。" else "已保留实际记录，点此配置或重新分析。"
             Text(
                 text,
                 Modifier.fillMaxWidth(.72f),
@@ -164,7 +159,12 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
-                        Text(part.state, color = accent, fontSize = 12.sp, lineHeight = 17.sp)
+                        Text(
+                            part.cardState(board),
+                            color = accent,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                        )
                     }
                 }
             }

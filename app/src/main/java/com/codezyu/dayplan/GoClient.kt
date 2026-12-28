@@ -6,7 +6,7 @@ import org.json.JSONObject
 /** OpenCode Go chat. Only the explicitly constructed JSON below can leave the device. */
 internal class GoClient(
     private val send: (String, JSONObject) -> JSONObject? = { key, body ->
-        GoHttp.post("https://opencode.ai/inference/go/openai/v1/chat/completions", key, body, 45000)
+        GoHttp.post("https://opencode.ai/inference/go/openai/v1/chat/completions", key, body, 90000)
     }
 ) {
     companion object {
@@ -16,10 +16,11 @@ internal class GoClient(
     fun request(settings: AiSettings, task: PromptTask, payload: JSONObject): JSONObject {
         val protocol =
             when (task) {
-                PromptTask.UNDERSTAND -> InputMeaning.contract
-                PromptTask.ANALYSE -> AnalysisResult.contract
+                PromptTask.UNDERSTAND -> Prompts.understand
+                PromptTask.ANALYSE -> Prompts.analyse
             }
-        val message = JSONObject().put("format", protocol).put("data", payload)
+        val message =
+            JSONObject().put("task", task.name).put("format", protocol).put("data", payload)
         return JSONObject()
             .put("model", MODEL)
             .put("stream", false)
@@ -27,7 +28,7 @@ internal class GoClient(
             .put(
                 "messages",
                 JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", settings.prompt(task)))
+                    .put(JSONObject().put("role", "system").put("content", settings.systemPrompt))
                     .put(JSONObject().put("role", "user").put("content", message.toString())),
             )
     }

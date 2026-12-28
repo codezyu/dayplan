@@ -18,6 +18,7 @@ data class BandResult(
     val access: BandAccess,
     val days: List<BandDay> = emptyList(),
     val local: BandLocal? = null,
+    val hours: Map<Int, String> = emptyMap(),
 ) {
     val label
         get() =

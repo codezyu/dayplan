@@ -67,11 +67,16 @@ internal class DailyAnalysis(
         val offset = at.offsetFrom(day)
         val sleeping = offset < input.frame.profile.wake || offset >= input.frame.profile.night
         if (
-            !options.enabled || !db.hasKey() || (sleeping && !force) || input.board.journal.urgent
+            !options.enabled || !db.hasKey() || input.board.journal.urgent
         ) {
             ++serial
             attempted = null
             state.value = AnalysisView(options)
+            return
+        }
+        if (sleeping && !force) {
+            if (state.value.review?.day!=day && !state.value.pending)
+                state.value=AnalysisView(options,db.reviews(day,1).firstOrNull{it.day==day})
             return
         }
         val turn = context(input, options)
@@ -98,7 +103,31 @@ internal class DailyAnalysis(
                         key?.let { client.complete(it, request) }
                     }
                     .getOrNull()
-            val report = answer?.let { AnalysisResult.parse(it, turn) }
+            val report =
+                answer?.let { json ->
+                    runCatching {
+                            val coverage = Coverage(turn)
+                            coverage.add(json)
+                            coverage.repair()?.let { missing ->
+                                val key =
+                                    synchronized(owner) {
+                                        if (serial == number && options == db.aiSettings()) db.key()
+                                        else null
+                                    }
+                                if (key != null)
+                                    runCatching {
+                                            client.complete(
+                                                key,
+                                                client.request(options, PromptTask.ANALYSE, missing),
+                                            )
+                                        }
+                                        .getOrNull()
+                                        ?.let(coverage::add)
+                            }
+                            AnalysisResult.parse(coverage.merge(json), turn)
+                        }
+                        .getOrNull()
+                }
             synchronized(owner) {
                 if (number != serial) return@synchronized
                 val now = clock()
@@ -114,7 +143,7 @@ internal class DailyAnalysis(
                     return@synchronized
                 }
                 if (report == null) {
-                    val reason = if (answer == null) "AI 未响应，已保留本机安排" else "AI 返回的依据或格式不完整，已保留本机安排"
+                    val reason = if (answer == null) "AI 暂未返回，尚未分析" else "AI 返回的依据或格式不完整，尚未分析"
                     state.value = AnalysisView(options, message = reason)
                     return@synchronized
                 }
@@ -124,7 +153,7 @@ internal class DailyAnalysis(
                                 input.frame.profile,
                                 record,
                                 report,
-                                input.board.journal.holdActivity,
+                                false,
                                 now.offsetFrom(day),
                                 offset,
                             )
