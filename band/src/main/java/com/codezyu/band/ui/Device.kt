@@ -44,12 +44,17 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
         }
     }
     val message=when {
+        edits.active is DeviceEdit.Install -> "${s.message} · 无需在手环上操作"
         waiting>0 -> {
             val status=if(s.busy && !s.holdingLink)s.message else "已排队，等待连接手环"
             "$status · 待确认 $waiting 项。可离开页面。"
         }
         s.busy -> s.message
-        errors.isNotEmpty() -> errors.entries.last().let { "上次${it.key}未确认，${it.value}" }
+        errors.isNotEmpty() -> errors.entries.last().let {
+            if(it.key=="安装表盘" && "等手环退出安装" in it.value)
+                "上次表盘传输中断。请读取已安装表盘，核对结果。"
+            else "上次${it.key}未确认，${it.value}"
+        }
         page==Page.FACES && "表盘" !in s.message -> ""
         page==Page.ALARMS && "闹钟" !in s.message -> ""
         else -> s.message
@@ -68,7 +73,15 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
             .padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             if (waiting>0 || (s.busy && !s.holdingLink) || s.scanning) CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp)
             else Icon(if(failed)Icons.Rounded.ErrorOutline else Icons.Rounded.Info,null,Modifier.size(18.dp),if(failed)scheme.onErrorContainer else accent)
-            Caption(message,color=if(failed)scheme.onErrorContainer else ink)
+            val expandable=failed && "28/0" in message && '\n' in message
+            if(expandable) {
+                var expanded by remember(message){mutableStateOf(false)}
+                Column(Modifier.weight(1f)) {
+                    Caption(message.substringBefore('\n'),color=scheme.onErrorContainer)
+                    TextButton({expanded=!expanded}){Text(if(expanded)"收起" else "传输详情")}
+                    if(expanded) SelectionContainer { Caption(message.substringAfter('\n'),color=scheme.onErrorContainer) }
+                }
+            } else Caption(message,color=if(failed)scheme.onErrorContainer else ink)
         }
     }
 }

@@ -52,7 +52,12 @@ fun watchfaceBytes(input:InputStream):ByteArray = readFacePackage(input).data
 
 internal data class InstalledFace(val face:Face,val list:List<Face>)
 
-private class FaceWindow(var position:Int,val end:Int,var sequence:Int=0)
+private class FaceWindow(val start:Int,val end:Int) {
+    var position=start
+    var sequence=0
+    var requestedAgain=false
+    fun sameRange(other:FaceWindow)=start==other.start && end==other.end
+}
 
 internal suspend fun Session.installFace(data:ByteArray,idleMillis:Long=30_000):InstalledFace {
     val name=String.format(Locale.ROOT,"%09d_1.0.0",Random.nextInt(1_000_000_000))
@@ -78,39 +83,82 @@ private suspend fun Session.transferFace(data:ByteArray,idleMillis:Long) {
     var fileId:Byte?=null
     var transfer:FileUpload.FileUploadParams?=null
     var window:FaceWindow?=null
-    val queued=ArrayDeque<FileUpload.FileNextChunkParams>()
+    val queued=ArrayDeque<FaceWindow>()
+    var deferredRequest:FaceWindow?=null
     val sender=FileUpload.FileNextChunkSend(params)
     var sent=0
     var confirmed=0
-    var retransmitting=false
-    var advanced=TimeSource.Monotonic.markNow()
+    var lastRange:FaceWindow?=null
+    var repeats=0
+    var replays=0
+    var waitingSince=TimeSource.Monotonic.markNow()
+    var replaySince:kotlin.time.TimeMark?=null
     fun percent(bytes:Int=sent)=(bytes*100L/data.size).toInt()
-    fun stalled():Nothing {
+    fun stalled(repeated:Boolean=false):Nothing {
         val stage=when {
             sent==0 -> "手环未开始接收表盘"
-            window!=null && retransmitting -> "手环请求补发后进度未推进（28/05）"
+            repeated -> "补发后手环仍在请求同一段（28/05）"
             sent<data.size -> "手机已发 ${percent()}%，" +
                 (if(confirmed==0)"手环未确认首段" else "手环确认到 ${percent(confirmed)}%") + "（28/05）"
             else -> "手机已发完，手环未确认接收（28/07）"
         }
-        throw BandError("$stage。等手环退出安装后刷新表盘列表，未安装再重试。")
+        val detail=lastRange?.let { part ->
+            listOf("请求 ${part.start}+${part.end-part.start} B","单元 ${transfer?.unit_size} B",
+                "间隔 ${transfer?.interval} ms",link.fileWriteInfo(),"重复 $repeats 次","补发 $replays 次")
+                .filter { it.isNotBlank() }.joinToString(" · ")
+        }
+        throw BandError("$stage。传输已停止，请刷新表盘列表核对。"+detail?.let { "\n$it" }.orEmpty())
+    }
+    fun begin(range:FaceWindow) {
+        deferredRequest=null
+        val offset=range.start
+        if(offset>confirmed) {
+            confirmed=offset
+            replaySince=null
+        }
+        if(offset<sent){
+            // Time spent sending a legitimate correction does not consume the reply wait.
+            // Stop a loop of fully replayed requests only BETWEEN passes, never mid-unit.
+            val since=replaySince
+            if(range.end<=sent && since!=null && since.elapsedNow().inWholeMilliseconds>=idleMillis)
+                stalled(repeated=true)
+            if(since==null) replaySince=TimeSource.Monotonic.markNow()
+            replays++
+            link.retryFileWrites()
+            report("按手环请求补发 · 从 ${percent(offset)}% 继续")
+        }
+        lastRange=range
+        window=range
     }
     while(true){
-        // Unrelated events and repeated requests for the same bytes do not extend the deadline.
-        val remaining=idleMillis-advanced.elapsedNow().inWholeMilliseconds
-        if(remaining<=0) stalled()
+        if(window==null && queued.isNotEmpty()) begin(queued.removeFirst())
         val active=window
         // A 28/05 can correct the offset while a burst is still in flight. Give it and
         // 28/08 priority at unit boundaries, without splitting an on-wire unit or
         // introducing a second consumer of the session's notifications.
-        val packet=when {
-            active!=null -> pollNext()
-            queued.isNotEmpty() -> queued.removeFirst()
-            else -> withTimeoutOrNull(remaining) { next() } ?: stalled()
+        val waiting=waitingSince.elapsedNow().inWholeMilliseconds
+        if(active!=null && waiting>=idleMillis) stalled(repeated=true)
+        val packet=if(active!=null) pollNext() else {
+            // Only charge silence while the phone is waiting for the next device command.
+            // Individual Android characteristic writes already have their own timeout.
+            val duplicate=deferredRequest
+            // A repeated demand can also mean the first pass really was lost. Give the
+            // next offset priority for one second. If it doesn't arrive, service exactly
+            // one outstanding peer request. Silence by itself never causes another write.
+            val limit=if(duplicate!=null) minOf(idleMillis,1_000L) else idleMillis
+            val received=withTimeoutOrNull(limit-waiting) { next() }
+            if(received==null) {
+                if(duplicate==null) stalled()
+                begin(duplicate)
+                waitingSince=TimeSource.Monotonic.markNow()
+                continue
+            }
+            received
         }
         if(packet==null) {
             checkNotNull(active)
             val config=checkNotNull(transfer)
+            val started=TimeSource.Monotonic.markNow()
             val length=minOf(config.unit_size,active.end-active.position)
             val parts=sender.serializeFileUnit(data,active.position,length,config.file_id,
                 active.sequence++,config.no_encrypt.toInt()==0)
@@ -119,17 +167,21 @@ private suspend fun Session.transferFace(data:ByteArray,idleMillis:Long) {
             if(active.position>sent){
                 val before=percent()
                 sent=active.position
-                advanced=TimeSource.Monotonic.markNow()
+                replaySince=null
                 if(percent()!=before) report("手机正在发送表盘 · ${percent()}%")
             }
             if(active.position==active.end){
                 window=null
+                if(active.requestedAgain && active.end<data.size)
+                    deferredRequest=FaceWindow(active.start,active.end)
                 report(if(sent==data.size) "表盘已发送，等待手环确认…"
                     else "手机已发 ${percent()}%，等待手环请求下一段…")
             } else {
-                val pause=if(retransmitting) maxOf(config.interval,10) else config.interval
-                if(pause>0) delay(pause.toLong())
+                // Count the time spent waiting for GATT towards the negotiated unit spacing.
+                val pause=config.interval-started.elapsedNow().inWholeMilliseconds
+                if(pause>0) delay(pause)
             }
+            waitingSince=TimeSource.Monotonic.markNow()
             continue
         }
         if(packet.serviceId!=FileUpload.id){
@@ -147,14 +199,15 @@ private suspend fun Session.transferFace(data:ByteArray,idleMillis:Long) {
         packet.parseTlv()
         when (packet) {
             is FileUpload.FileHashSend.Response -> {
-                if(fileId==null) advanced=TimeSource.Monotonic.markNow()
+                if(fileId==null) waitingSince=TimeSource.Monotonic.markNow()
                 fileId=packet.fileId
                 val sha=MessageDigest.getInstance("SHA-256").digest(data)
                 send(FileUpload.FileHashSend.Request(params,sha,packet.fileId).serialize())
             }
             is FileUpload.FileUploadConsultAck.Response -> {
-                if(transfer==null) advanced=TimeSource.Monotonic.markNow()
+                if(transfer==null) waitingSince=TimeSource.Monotonic.markNow()
                 window=null
+                deferredRequest=null
                 queued.clear()
                 transfer=packet.fileUploadParams
                 fileId=transfer.file_id
@@ -164,14 +217,21 @@ private suspend fun Session.transferFace(data:ByteArray,idleMillis:Long) {
                 val config=transfer ?: throw BandError("未完成传输协商")
                 val pos=packet.bytesUploaded
                 if(pos !in data.indices || packet.nextchunkSize<=0 || config.unit_size<=0) throw BandError("表盘传输进度异常")
-                if(active!=null && pos>=active.end) {
-                    queued.addLast(packet)
-                    continue
+                val range=FaceWindow(pos,pos+minOf(packet.nextchunkSize,data.size-pos))
+                when {
+                    // Repeated 28/05 while this exact window is streaming is not a new
+                    // window. Resetting its sequence here can prevent reaching its end.
+                    active!=null && active.sameRange(range) -> {
+                        repeats++
+                        if(active.sequence>0 && replaySince==null) active.requestedAgain=true
+                    }
+                    queued.any { it.sameRange(range) } -> repeats++
+                    active!=null && pos>=active.end -> queued.addLast(range)
+                    else -> {
+                        begin(range)
+                        waitingSince=TimeSource.Monotonic.markNow()
+                    }
                 }
-                confirmed=pos
-                retransmitting=pos<sent
-                if(retransmitting) report("手环请求补发，从 ${percent(pos)}% 继续")
-                window=FaceWindow(pos,pos+minOf(packet.nextchunkSize,data.size-pos))
             }
             is FileUpload.FileUploadResult.Response -> {
                 send(FileUpload.FileUploadResult.Request(params,fileId ?: throw BandError("缺少表盘编号")).serialize())

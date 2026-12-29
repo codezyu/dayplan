@@ -10,6 +10,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -76,11 +77,58 @@ private val cccd=uuid4("2902")
 // fragments within the requested ATT payload, and within the two reported limits.
 internal fun fileWriteSize(payload:Int,peer:Int) = minOf(244,payload,peer).coerceAtLeast(1)
 
+/** Keep just one GATT operation outstanding, even for a write command. A repeated range
+ * after a complete pass selects acknowledged writes if the characteristic supports them.
+ * A command-only band gets more spacing instead. This is reset for each installation. */
+internal data class FileWriteMode(val type:Int,val spacingMillis:Long)
+
+internal fun fileWriteMode(properties:Int,retry:Boolean):FileWriteMode {
+    val acknowledged=properties and BluetoothGattCharacteristic.PROPERTY_WRITE!=0
+    val command=properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0
+    return if(command && (!retry || !acknowledged))
+        FileWriteMode(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,if(retry) 10L else 5L)
+    else FileWriteMode(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,0L)
+}
+
+/** Huawei framing and Android characteristic writes are two different boundaries.
+ * Never change the on-wire file offset or sequence when splitting a frame for ATT. */
+internal class FileWriteStream(
+    private val properties:Int,
+    private val clock:()->Long={SystemClock.elapsedRealtime()},
+    private val wait:suspend (Long)->Unit={delay(it)}
+) {
+    var mode=fileWriteMode(properties,false)
+        private set
+    var limit=0
+        private set
+    private var lastStart:Long?=null
+
+    fun retry() { mode=fileWriteMode(properties,true) }
+
+    suspend fun send(frame:ByteArray,peer:Int,payload:()->Int,
+                     write:suspend (ByteArray,Int)->Unit) {
+        var offset=0
+        while(offset<frame.size) {
+            val previous=lastStart
+            if(previous!=null && mode.spacingMillis>0) {
+                val gap=mode.spacingMillis-(clock()-previous)
+                if(gap>0) wait(gap)
+            }
+            limit=fileWriteSize(payload(),peer)
+            val end=minOf(offset+limit,frame.size)
+            val part=if(offset==0 && end==frame.size) frame else frame.copyOfRange(offset,end)
+            lastStart=clock()
+            write(part,mode.type)
+            offset=end
+        }
+    }
+}
+
 @SuppressLint("MissingPermission")
 private class GattLink : BluetoothGattCallback(),BandLink {
     private lateinit var gatt:BluetoothGatt
     private lateinit var writer:BluetoothGattCharacteristic
-    private var maxWrite=20
+    @Volatile private var maxWrite=20
     private val connected=CompletableDeferred<Unit>()
     private val disconnected=CompletableDeferred<Unit>()
     private val discovered=CompletableDeferred<Unit>()
@@ -89,6 +137,7 @@ private class GattLink : BluetoothGattCallback(),BandLink {
     private val writes=AtomicReference<CompletableDeferred<Unit>?>(null)
     private val inbox=Channel<ByteArray>(Channel.UNLIMITED)
     private var priorityRaised=false
+    private var file:FileWriteStream?=null
 
     private fun fail(e:IOException){
         connected.completeExceptionally(e)
@@ -110,7 +159,9 @@ private class GattLink : BluetoothGattCallback(),BandLink {
     }
     override fun onServicesDiscovered(g:BluetoothGatt,status:Int) = finish(discovered,status)
     override fun onMtuChanged(g:BluetoothGatt,size:Int,status:Int) {
-        mtu.complete(if(status==BluetoothGatt.GATT_SUCCESS) size else 23)
+        // A late callback must still update the write ceiling after the initial wait.
+        if(status==BluetoothGatt.GATT_SUCCESS) maxWrite=size-3
+        mtu.complete(maxWrite)
     }
     override fun onDescriptorWrite(g:BluetoothGatt,d:BluetoothGattDescriptor,status:Int) = finish(subscribed,status)
     override fun onCharacteristicWrite(g:BluetoothGatt,c:BluetoothGattCharacteristic,status:Int) {
@@ -128,7 +179,7 @@ private class GattLink : BluetoothGattCallback(),BandLink {
         gatt=remote.connectGatt(ctx,false,this,BluetoothDevice.TRANSPORT_LE)
             ?: throw IOException("无法创建蓝牙连接")
         withTimeoutOrNull(16_000){ connected.await() } ?: throw IOException("未连接到手环，请靠近手机并断开其他运动应用")
-        if(gatt.requestMtu(247)) maxWrite=(withTimeoutOrNull(3_000){ mtu.await() } ?: 23)-3
+        if(gatt.requestMtu(247)) withTimeoutOrNull(3_000){ mtu.await() }
         if(!gatt.discoverServices() || withTimeoutOrNull(10_000){ discovered.await() }==null)
             throw IOException("读取手环蓝牙服务超时")
         val service = gatt.getService(serviceId) ?: throw IOException("未找到华为手环服务 FE86")
@@ -142,32 +193,59 @@ private class GattLink : BluetoothGattCallback(),BandLink {
             else { descriptor.value=payload;gatt.writeDescriptor(descriptor) }
         if(!ok || withTimeoutOrNull(8_000){subscribed.await()}==null) throw IOException("订阅手环数据失败")
     }
-    override suspend fun send(bytes:ByteArray,maxBlock:Int)=write(bytes,maxBlock,false)
-    override suspend fun sendFile(bytes:ByteArray,maxBlock:Int)=write(bytes,maxBlock,true)
+    override suspend fun send(bytes:ByteArray,maxBlock:Int) {
+        val mode=if(writer.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0)
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        val size=minOf(maxWrite,maxBlock).coerceAtLeast(1)
+        for(i in bytes.indices step size)
+            writePart(bytes.copyOfRange(i,minOf(i+size,bytes.size)),mode,false)
+    }
+    override suspend fun sendFile(bytes:ByteArray,maxBlock:Int) {
+        checkNotNull(file).send(bytes,maxBlock,{maxWrite}) { part,type-> writePart(part,type,true) }
+    }
     override fun fileTransfer(active:Boolean) {
+        file=if(active) FileWriteStream(writer.properties) else null
         if(active==priorityRaised) return
         val priority=if(active) BluetoothGatt.CONNECTION_PRIORITY_HIGH
                      else BluetoothGatt.CONNECTION_PRIORITY_BALANCED
         val accepted=runCatching { gatt.requestConnectionPriority(priority) }.getOrDefault(false)
         priorityRaised=active && accepted
     }
-    private suspend fun write(bytes:ByteArray,maxBlock:Int,file:Boolean) {
-        val size=if(file) fileWriteSize(maxWrite,maxBlock) else minOf(maxWrite,maxBlock).coerceAtLeast(1)
-        // A long file burst can outrun the peripheral when Android only confirms local queuing.
-        val acknowledged=file && writer.properties and BluetoothGattCharacteristic.PROPERTY_WRITE!=0
-        val mode=if(!acknowledged && writer.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0)
-            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-        for (i in bytes.indices step size) {
-            val part=bytes.copyOfRange(i,minOf(i+size,bytes.size))
-            val done=CompletableDeferred<Unit>()
-            writes.set(done)
-            val ok=if(Build.VERSION.SDK_INT>=33) gatt.writeCharacteristic(writer,part,mode)==BluetoothStatusCodes.SUCCESS
-                else { writer.writeType=mode; writer.value=part;gatt.writeCharacteristic(writer) }
-            if (!ok || withTimeoutOrNull(8_000){ done.await() }==null) throw IOException("写入手环失败")
-            // Without an ATT response this callback can be immediate. Pace each physical
-            // fragment, including those inside a single multi-fragment 28/06 unit.
-            if(file && mode==BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) delay(5)
+    override fun retryFileWrites() {
+        file?.retry()
+    }
+    override fun fileWriteInfo():String {
+        val stream=file ?: return ""
+        val style=if(stream.mode.type==BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) "逐包回执" else "连续写入"
+        return "蓝牙 ${stream.limit} B · $style"
+    }
+    private suspend fun writePart(part:ByteArray,mode:Int,bulk:Boolean) {
+        val completed=withTimeoutOrNull(8_000) {
+            while(true) {
+                val done=CompletableDeferred<Unit>()
+                writes.set(done)
+                try {
+                    if(Build.VERSION.SDK_INT>=33) {
+                        val status=gatt.writeCharacteristic(writer,part,mode)
+                        // BUSY explicitly means this part was not submitted. Never retry
+                        // an accepted write on a missing callback or a device error.
+                        if(bulk && status==BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY) {
+                            writes.compareAndSet(done,null)
+                            delay(10)
+                            continue
+                        }
+                        if(status!=BluetoothStatusCodes.SUCCESS) throw IOException("蓝牙写入未提交（$status）")
+                    } else {
+                        writer.writeType=mode
+                        writer.value=part
+                        if(!gatt.writeCharacteristic(writer)) throw IOException("写入手环失败")
+                    }
+                    done.await()
+                    break
+                } finally { writes.compareAndSet(done,null) }
+            }
         }
+        if(completed==null) throw IOException("蓝牙写入超时")
     }
 
     override fun poll()=inbox.tryReceive().getOrNull()

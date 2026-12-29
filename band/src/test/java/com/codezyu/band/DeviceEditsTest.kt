@@ -4,11 +4,29 @@ import com.codezyu.band.ble.AlarmSlot
 import com.codezyu.band.ble.Face
 import com.codezyu.band.ble.Setting
 import com.codezyu.band.ble.SettingValue
+import com.codezyu.band.ui.Page
+import com.codezyu.band.ui.statusFor
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.LocalTime
 
 class DeviceEditsTest {
+    @Test fun aTransferIsNotWaitingForTheUserToConfirmOnTheWatch(){
+        val task=DeviceEdit.Install("asset:Band-Frostworks.hwt")
+        val pending=DeviceEdits(pending=listOf(task),running=true)
+        val active=BandState(edits=pending,busy=true,message="手机已发 26%，等待手环请求下一段…")
+        val (text,error)=active.statusFor(Page.FACES)
+        assertFalse(error)
+        assertTrue("26%" in text && "无需在手环上操作" in text)
+        assertFalse("待确认" in text)
+        val old=pending.finished("手环请求补发后进度未推进（28/05）。等手环退出安装后刷新表盘列表，未安装再重试。")
+        val restored=BandState(edits=DeviceEdits.decode(old.encode()))
+        assertTrue(restored.edits.pending.isEmpty())
+        val warning=restored.statusFor(Page.FACES)
+        assertTrue(warning.second && "上次" in warning.first)
+        assertFalse("退出安装" in warning.first)
+        assertEquals("",restored.statusFor(Page.ALARMS).first)
+    }
     @Test fun replacingAnOperationClearsOnlyTheSameScreenAndOldHexCodesCanBeResolved() {
         val edits=DeviceEdits(failures=mapOf(
             "读取表盘" to "手环拒绝读取已安装的表盘（27/02 · 186A4）",

@@ -2,10 +2,12 @@ package com.codezyu.band
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import android.bluetooth.BluetoothGattCharacteristic as Gatt
 import com.codezyu.band.data.BuiltInFace
 import com.codezyu.band.ble.*
 import com.codezyu.band.wire.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -35,6 +37,18 @@ class WatchfaceTransferTest {
         var units=0
         var requestEarlyAt:Int?=null
         var stopAt:Int?=null
+        val repeatAt=mutableSetOf<Int>()
+        var discardPassAt:Int?=null
+        var prefetchAt:Int?=null
+        var unitTime=0L
+        var radioPayload:Int?=null
+        var milliseconds=0L
+        val writeTypes=mutableSetOf<Int>()
+        val writeSizes=mutableSetOf<Int>()
+        private val stream=FileWriteStream(Gatt.PROPERTY_WRITE or Gatt.PROPERTY_WRITE_NO_RESPONSE,
+            {milliseconds},{milliseconds+=it})
+        override fun retryFileWrites(){ stream.retry() }
+        private var rangeStart=0
         val transferModes=mutableListOf<Boolean>()
         override fun fileTransfer(active:Boolean){ transferModes+=active }
         private var file=""
@@ -63,9 +77,14 @@ class WatchfaceTransferTest {
                 return
             }
             val (start,size)=ranges.removeFirst()
+            rangeStart=start
             offset=start
             end=start+size
             sequence=0
+            askFor(start,size)
+        }
+
+        private fun askFor(start:Int,size:Int){
             val fields=HuaweiTLV().put(1,id).put(2,start)
             if(size<32768) fields.put(3,size.toShort()) else fields.put(3,size)
             reply(0x28,5,fields)
@@ -100,6 +119,16 @@ class WatchfaceTransferTest {
         }
 
         override suspend fun sendFile(bytes:ByteArray,maxBlock:Int) {
+            if(radioPayload==null) return receivePart(bytes)
+            stream.send(bytes,maxBlock,{checkNotNull(radioPayload)}) { fragment,mode ->
+                writeTypes+=mode
+                writeSizes+=fragment.size
+                milliseconds+=2
+                receivePart(fragment)
+            }
+        }
+
+        private suspend fun receivePart(bytes:ByteArray) {
             if(!part.parse(bytes).complete)return
             val body=part.body()
             part=UnitPacket(peer)
@@ -112,14 +141,124 @@ class WatchfaceTransferTest {
             unit.get(received,offset,size)
             offset+=size
             units++
+            if(unitTime>0) delay(unitTime)
             when {
                 stopAt==units -> reply(0x28,8,HuaweiTLV().put(1,id).put(127,100005))
+                discardPassAt==units -> {
+                    assertEquals(end,offset)
+                    // The previously repeated 28/05 is the band's only request to resend.
+                    received.fill(0,rangeStart,end)
+                    offset=rangeStart
+                    sequence=0
+                }
+                prefetchAt==units -> {
+                    val (start,count)=ranges.first()
+                    repeat(3){askFor(start,count)}
+                }
+                units in repeatAt -> askFor(rangeStart,end-rangeStart)
                 requestEarlyAt==units || offset==end -> requestWindow()
             }
         }
         override fun poll()=responses.tryReceive().getOrNull()
         override suspend fun read()=responses.receive()
         override fun close()=Unit
+    }
+
+    @Test fun anExplicitMidFlightRepeatIsHonoredOnceIfTheFirstPassWasLost()=runBlocking {
+        val data=spectrum()
+        val band=Receiver(data,unitSize=1024)
+        band.radioPayload=182
+        band.repeatAt.addAll(listOf(7,12,30))
+        band.discardPassAt=48
+        band.ranges.addAll(listOf(0 to 49152,49152 to data.size-49152))
+        withTimeout(12000){band.session.installFace(data,500)}
+        assertTrue(band.confirmed)
+        assertArrayEquals(data,band.received)
+        assertEquals(48+(data.size+1023)/1024,band.units)
+        assertEquals(1,band.registrations)
+        assertEquals(setOf(Gatt.WRITE_TYPE_NO_RESPONSE,Gatt.WRITE_TYPE_DEFAULT),band.writeTypes)
+    }
+
+    @Test fun repeatedPrefetchDoesNotRestartAnAlreadyQueuedFollowingWindow()=runBlocking {
+        val data=spectrum()
+        val band=Receiver(data,unitSize=1024)
+        band.prefetchAt=4
+        band.ranges.addAll(listOf(0 to 65536,65536 to data.size-65536))
+        withTimeout(12000){band.session.installFace(data)}
+        assertTrue(band.confirmed)
+        assertArrayEquals(data,band.received)
+        assertEquals((data.size+1023)/1024,band.units)
+        assertEquals(1,band.registrations)
+    }
+
+    @Test fun smallWindowsAt19And26And31PercentSurviveBleFragmentationAndReplay()=runBlocking {
+        val assets=InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val data=assets.open("Band-Frostworks.hwt").use(::watchfaceBytes)
+        val band=Receiver(data,unitSize=1024)
+        band.radioPayload=20
+        band.session.params.mtu=244
+        band.session.params.sliceSize=244
+        for(offset in data.indices step 4096) {
+            val size=minOf(4096,data.size-offset)
+            band.ranges.addLast(offset to size)
+            if(offset+size in setOf(49152,65536,77824))
+                band.ranges.addLast(offset to size)
+        }
+        withTimeout(20_000){ band.session.installFace(data) }
+        for(value in listOf(19,26,31))assertTrue(band.messages.any { "$value%" in it && "等待" in it })
+        assertArrayEquals(data,band.received)
+        assertEquals(setOf(Gatt.WRITE_TYPE_NO_RESPONSE,Gatt.WRITE_TYPE_DEFAULT),band.writeTypes)
+        assertEquals(20,band.writeSizes.maxOrNull())
+        assertEquals(1,band.registrations)
+        assertEquals(listOf(true,false),band.transferModes)
+        assertTrue(band.confirmed)
+    }
+
+    @Test fun aBandThatRequestsTheSameCompletedRangeForeverStopsBetweenPasses()=runBlocking {
+        val band=Receiver(spectrum(),encrypted=false,unitSize=512)
+        band.unitTime=5
+        repeat(5){band.ranges.addLast(0 to 49152)}
+        val failure=runCatching { withTimeout(8000){ band.session.installFace(band.data,300) } }.exceptionOrNull()
+        assertTrue(failure is BandError && "仍在请求同一段" in failure.message.orEmpty())
+        assertTrue("0+49152 B" in failure!!.message.orEmpty())
+        assertEquals(2*96,band.units)
+        assertEquals(1,band.registrations)
+        assertFalse(band.confirmed)
+        assertEquals(listOf(true,false),band.transferModes)
+    }
+
+    @Test fun repeatedDemandsDuringTheSameWindowMustNotRewindTheUnitIndex()=runBlocking {
+        val assets=InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val data=assets.open("Band-Frostworks.hwt").use(::watchfaceBytes)
+        val band=Receiver(data,encrypted=false,unitSize=256)
+        // Synthetic request boundaries matching the three percentages reported on Band 8.
+        val ends=listOf(49152,65536,77824,143360,208896,data.size)
+        var start=0
+        for(end in ends){
+            band.ranges.addLast(start to end-start)
+            start=end
+        }
+        band.repeatAt.addAll(listOf(12,13,74,171,207,243,270,296,322,484,640))
+        withTimeout(15_000){band.session.installFace(data)}
+        assertArrayEquals(data,band.received)
+        assertEquals((data.size+255)/256,band.units)
+        assertEquals(1,band.registrations)
+        assertTrue(band.confirmed)
+    }
+
+    @Test fun requestedReplayMayTakeLongerThanAnIdleWait()=runBlocking {
+        val data=spectrum()
+        val band=Receiver(data,encrypted=false,unitSize=1024)
+        band.unitTime=8
+        // A complete new pass at the same offset is a legitimate retransmission.
+        // 64 slow writes outlast a 300 ms receive timeout, but the link is never idle.
+        band.ranges.addAll(listOf(0 to 65536,0 to 65536,65536 to data.size-65536))
+        withTimeout(15_000){band.session.installFace(data,300)}
+        assertEquals(64+(data.size+1023)/1024,band.units)
+        assertArrayEquals(data,band.received)
+        assertTrue(band.confirmed)
+        assertEquals(1,band.registrations)
+        assertEquals(listOf(true,false),band.transferModes)
     }
 
     @Test fun frostworksHonorsACorrectionDuringTheFirstWindowAt31Percent()=runBlocking {

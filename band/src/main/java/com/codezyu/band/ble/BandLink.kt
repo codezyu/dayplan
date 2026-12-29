@@ -14,6 +14,9 @@ interface BandLink : AutoCloseable {
     suspend fun sendFile(bytes:ByteArray,maxBlock:Int) = send(bytes,maxBlock)
     /** The file writer has exclusive use of the link until it restores normal operation. */
     fun fileTransfer(active:Boolean) {}
+    /** Only a new request for bytes already sent can change how this transfer is written. */
+    fun retryFileWrites() {}
+    fun fileWriteInfo():String = ""
     fun poll():ByteArray? = null
     suspend fun read(): ByteArray
     suspend fun disconnect() = close()
