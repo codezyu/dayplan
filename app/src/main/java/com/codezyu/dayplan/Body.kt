@@ -57,7 +57,17 @@ internal data class BodyAssessment(
         fun from(data: JSONObject): BodyAssessment {
             val domains =
                 AI_DOMAINS.filterKeys { it != "OUTSIDE" }
-                    .map { (id, name) -> BodyDomain(id, name, Priority.UNKNOWN, "", "", "", "") }
+                    .map { (id, name) ->
+                        BodyDomain(
+                            id,
+                            name,
+                            Priority.UNKNOWN,
+                            "",
+                            "",
+                            "",
+                            ObservationModel.research[id].orEmpty(),
+                        )
+                    }
             return BodyAssessment(
                 domains,
                 BodyPolicy(data.getJSONObject("regulation").toString()),

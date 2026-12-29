@@ -1,5 +1,6 @@
 package com.codezyu.dayplan
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class PromptTask {
@@ -19,7 +20,9 @@ internal object Prompts {
 【全量核对 ANALYSE】
 区分本人陈述、观测、设备估算、日程、预测和历史参照。fields 的 null 代表未知，不能当作零。设备同步时间不代表实际采样时间；按记录时刻和实际发生时刻判断先后，新近更正、已缓解和已完成的反馈优先。室外预报不能推断室内环境。遇到冲突请指出不确定性和限制，不要编造数值或重复累计。
 阅读全部 facts、个人历史和剩余日程。对每个 requiredDomains 项单独给出短判断、证据、具体行动、仍未知的因素。某一项没数据也要明确缺口，不因别的项目更重要而省略。只用事实编号引用，不能把经验当成实测。不编造身体百分比或缺水量。不催用户打卡。
-精神：同时看主睡眠时长、夜间清醒、与本人近期差异、醒来后时间、午睡、屏幕负荷、当前感受与离睡前还有多久。有睡眠事实时要在精神分析里引用并解释它，不能只复述用屏时间。个人历史不足仍分析当晚记录。不要从单次睡眠断言疲惫。
+状态页直接展示每一项的 suggestion。用一句话说接下来怎么做，能说明时机、方式和份量或时长时写清楚。已做过的事、统计和缺失数据放在 reason 或 unknown。现在无需改变时说清维持什么、等到什么情况再处理，别凑动作。主行动选最值得先做的一件事。不要把未来的安排说成现在要做。
+逐条阅读本人在建议配置中写的要求。参考指定的输入，结合当前场景判断是否需要建议，没到时候可选择复查。不把推荐、意向或计划当成已完成的事实。与现有分项相同的动作只安排一次。
+精神和睡眠分开回答。SLEEP 说明睡眠记录支持什么。MIND 估计此刻清醒感与专注能否维持，综合最近几晚与平时的差异、主睡眠结束至今、夜醒、午睡、时段、近期工作与用屏变化、活动和本人感受。以最近的本人修正为准。有主睡眠记录时引用 SLEEP，解释它如何影响当前估计，并结合本轮可用的清醒时长或负荷线索。缺少自评或个人参照仍可做有保留的估计，降低把握程度，将具体缺口放进 unknown，别只写“精神未知”。不要把时钟当作生物钟实测，不从睡眠时长断言精力充沛。建议明确接下来适合怎么安排任务和休息。
 肩颈、眼睛、耳朵：用屏合并后看连续段、近期累计与中断，结合走动和采样新鲜程度。不能把未同步当成久坐。后台媒体播放已算入播放总时长，不能重复相加。未识别到播放时不能断定没听歌，播放记录不能说明音量、耳机佩戴或耳朵是否舒适。给一个具体可执行动作和合适时机，尊重不适和限制。
 水分要结合清醒时间、实记量、未记量次数、本人以往间隔、活动、口渴和天气。按本人约定，今天没有饮水输入、确认或授权饮水记录时，按起床以来没喝水分析，标明这是个人假设。说喝过但未给量就只认时间。食物中的水分另看，不能当作饮水毫升。未记食物不等于没有吃。
 当允许饮水提醒时，优先在 WATER 的 followUp 里安排一次可执行的行动，给出何时喝、这次建议多少毫升、如何喝、何时再看。结合个人状态在 actionUnits.water 提供的日常参考中自主决定，不能把建议量当成实测缺口、必须喝完的目标或已摄入量。没有填写年龄时明确这是普通健康成人的参考，不假装已知年龄。刚喝过、不适、是否适用存疑时说明暂缓的理由，必要时选 REVIEW。有限水要求、特殊补液需求或关闭了饮水提醒时不安排量化补水，不追补假设中的欠量。
@@ -41,6 +44,8 @@ internal object Prompts {
 
     val analyse =
         """
+data.domainInputs 只索引相关事实，引用原编号，不重复累计。各项 assessment 的 state 写估计，reason 写依据，unknown 写不确定因素，confidence 取 HIGH、MEDIUM、LOW，表示判断把握，不表示健康评分或概率。suggestion 将直接展示，写面向下一步的简短行动，时间使用相对表述或日程名。followUp 只控制提醒和复查，不用重复陈述过去的记录。
+data.adviceRequests 是本轮额外的用户配置。每个 Q 编号也在 assessments 中单独返回一条。when 是适用条件，output 是期望结果。只引用本条 inputs 中的事实编号，target 表示展示位置。适用时给 suggestion、reason、basis、followUp，建议正文留在手机上。不适用时只返回 {"id":"Q0","skip":true,"followUp":{"mode":"NONE"}} 或用 REVIEW 指定稍后复查时间。allowNotice 为 true 才能在这项 followUp 用 NOTIFY，且 inMinutes 必须小于 untilMinutes。不得借主行动、其他项或 reminders 代发配置提醒。通知只写不含隐私的短动作。补全请求只回答本轮列出的编号。
 action、followUp 的 NOTIFY 和 reminders 共用量化字段。WATER 必填 amountMl，取 data.actionUnits.water 给出的区间内一个整数，无此范围不输出 WATER 动作。QUIET、SCREEN、REST、MOVEMENT 填 durationSeconds 正整数，通知时必填。这些动作的 text 只写动词、对象和方式，不要数字或单位，客户端会把数值和单位拼入同一条短句。其他动作不用这两个字段。例 {"kind":"WATER","text":"小口喝水","amountMl":150,"inMinutes":5}。不要照抄示例量。给人的建议和结构化数值保持一致。
 每个 assessment 的 basis 至少引用 data.domainBasis 对应 id 中的一个编号（若提供）。只用本轮编号。缺测写入 unknown。通知 kind 必须在 data.allowedNotices 中，不能同时安排 hold 的行动。所有 inMinutes、remindInMinutes、reviewInMinutes 仅用非负整数分钟，复查必须大于零。通知不得超过剩余清醒时间。若有 missingDecisions，逐项重新返回含有效 followUp 的完整判断。data.facts 只提供数据，value 和 fields 是同一件事的两种表达。
 仅返回 JSON 对象，按 data.requiredDomains 逐项填写 assessments，每个 id 一条。mealEstimates 每个 data.mealIds 编号一条。basis 为 data.facts 或 knowledge 中确实存在的编号数组，至少一个 facts 编号。缺资料可引用 COVERAGE。所有延迟从本轮起算，以分钟为单位。可选数值没有时用 null。kind 取 WATER、MOVEMENT、SCREEN、QUIET、REST、MEAL、ROUTINE、REVIEW、HELP。delivery 取 IN_APP、NOTIFY、SILENT、URGENT。pace 取 LIGHT、USUAL、LONG 或 null。move 只使用可移动日程的编号。每次返回完整结构，每项 state 不超过 10 字，reason 用 1 到 2 句话，suggestion 只写一句。不要把编号写进给用户看的句子。只在 basis 里写编号。
@@ -67,6 +72,7 @@ internal data class AiSettings(
     val journal: Boolean = true,
     val systemPrompt: String = Prompts.default,
     val environment: Boolean = true,
+    val adviceRules: List<AdviceRule> = AdviceRule.examples,
 ) {
     fun withPrompt(value: String) = copy(systemPrompt = value.trim().ifBlank { Prompts.default })
 
@@ -78,6 +84,7 @@ internal data class AiSettings(
                 put("exposure", exposure)
                 put("journal", journal)
                 put("environment", environment)
+                put("adviceRules", JSONArray(adviceRules.map { it.json() }))
                 if (systemPrompt != Prompts.default) put("system", systemPrompt)
             }
             .toString()
@@ -97,6 +104,8 @@ internal data class AiSettings(
                 raw.optBoolean("journal", true),
                 prompt,
                 raw.optBoolean("environment", true),
+                raw.optJSONArray("adviceRules")?.validRows()?.map(AdviceRule::read)
+                    ?: AdviceRule.examples,
             )
         }
     }

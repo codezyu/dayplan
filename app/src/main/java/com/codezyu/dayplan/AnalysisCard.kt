@@ -39,7 +39,6 @@ internal fun AnalysisStatus(vm: Assistant, board: DailyBoard) {
                     onClick = { vm.show(Panel.AI) },
                 )
             }
-        review != null && review.day == board.plan.date -> ResultCard(vm, review)
     }
 }
 
@@ -59,9 +58,14 @@ private fun FindingRow(item: Finding, result: AnalysisResult) {
 }
 
 @Composable
-private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) {
+internal fun ResultCard(
+    vm: Assistant,
+    review: Review,
+    history: Boolean = false,
+    onQuestion: () -> Unit = {},
+) {
     val r = review.result
-    var expanded by remember(review.id) { mutableStateOf(false) }
+    var expanded by remember(review.id) { mutableStateOf(!history) }
     Tile {
         Column(
             Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -95,7 +99,15 @@ private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) 
             )
             r.question?.let {
                 if (history) Label(it)
-                else TextButton(onClick = { vm.show(Panel.CHECKIN, it) }) { Text("$it  补充") }
+                else
+                    TextButton(
+                        onClick = {
+                            onQuestion()
+                            vm.show(Panel.CHECKIN, it)
+                        }
+                    ) {
+                        Text("$it  补充")
+                    }
             }
             if (expanded) {
                 HorizontalDivider(color = palette.outlineVariant)

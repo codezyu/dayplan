@@ -127,6 +127,12 @@ internal constructor(
     }
 
     @Synchronized
+    internal fun setAdviceRules(rules: List<AdviceRule>): Outcome {
+        configure(db.aiSettings().copy(adviceRules = rules))
+        return Outcome(summary = "建议配置已保存")
+    }
+
+    @Synchronized
     internal fun changeFacts(write: Store.() -> Unit) {
         userRequestedAnalysis = true
         db.updateRange {
@@ -146,12 +152,18 @@ internal constructor(
             if (ai.enabled && ai.health && db.hasKey())
                 record.plan.afterWork(profile, record.changes)?.reviewAt
             else null
+        val ruleAt =
+            if (ai.enabled && db.hasKey())
+                ai.nextAdviceWindow(record.plan, profile, now.offsetFrom(day))
+            else null
         app.alarms.schedule(
             profile,
             record.plan,
             db.responses(day),
             now,
-            db.notificationState(day).next,
+            listOfNotNull(db.notificationState(day).next, ruleAt)
+                .filter { it > now.offsetFrom(day) }
+                .minOrNull(),
             afterWork,
         )
     }

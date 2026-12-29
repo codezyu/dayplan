@@ -60,6 +60,7 @@ internal data class PlannedNotice(
     val delay: Int,
     val text: String,
     val refs: List<String>,
+    val until: Int? = null,
 ) {
     fun encode() =
         JSONObject()
@@ -67,6 +68,7 @@ internal data class PlannedNotice(
             .put("inMinutes", delay)
             .put("text", text)
             .put("basis", JSONArray(refs))
+            .put("until", until)
 
     companion object {
         fun parse(o: JSONObject): PlannedNotice? {
@@ -114,6 +116,11 @@ internal class Coverage(private val context: AnalysisContext) {
     val domains =
         context.payload.optJSONObject("requiredDomains")?.keys()?.asSequence()?.toList().orEmpty()
     val meals = context.payload.optJSONArray("mealIds").strings()
+    private val questions =
+        context.payload.optJSONArray("adviceRequests").validRows().associateBy {
+            it.getString("id")
+        }
+    private val expected = domains + questions.keys
     private val observations = linkedMapOf<String, JSONObject>()
     private val estimates = linkedMapOf<String, JSONObject>()
     private val requested = context.payload.optBoolean("requireFollowUp")
@@ -148,7 +155,24 @@ internal class Coverage(private val context: AnalysisContext) {
             return result
         }
         val action = notice(wire) ?: return null
-        return result.copy(notice = action.copy(refs = result.notice.refs))
+        val question = questions[row.optString("id").uppercase()]
+        if (
+            question != null &&
+                (!question.optBoolean("allowNotice") ||
+                    row.optBoolean("skip") ||
+                    action.delay >= question.optInt("untilMinutes"))
+        )
+            return null
+        return result.copy(
+            notice =
+                action.copy(
+                    refs = result.notice.refs,
+                    until =
+                        question?.let {
+                            context.time.toLocalTime().minuteOfDay() + it.getInt("untilMinutes")
+                        },
+                )
+        )
     }
 
     private fun complete(row: JSONObject) = !requested || decision(row) != null
@@ -157,7 +181,7 @@ internal class Coverage(private val context: AnalysisContext) {
         get() = if (requested) observations.values.mapNotNull(::decision) else emptyList()
 
     val decisionsComplete: Boolean
-        get() = !requested || domains.all { observations[it]?.let(::complete) == true }
+        get() = !requested || expected.all { observations[it]?.let(::complete) == true }
 
     private fun parseExercise(row: JSONObject) =
         context.afterWork?.let {
@@ -177,17 +201,31 @@ internal class Coverage(private val context: AnalysisContext) {
         for ((id, rows) in grouped) {
             // Re-request an ambiguous section rather than choosing between conflicting actions.
             val o = rows.singleOrNull() ?: continue
+            val question = questions[id]
             val cited = o.optJSONArray("basis").strings()
             val required = requiredBasis?.optJSONArray(id).strings()
-            if (
-                id in domains &&
-                    (id != "EXERCISE" || context.afterWork == null || parseExercise(o) != null) &&
-                    o.textOrNull("state")?.isFindingLabel() == true &&
-                    o.textOrNull("reason") != null &&
-                    o.textOrNull("suggestion") != null &&
-                    valid(cited) &&
-                    (required.isEmpty() || required.any(cited::contains))
-            ) {
+            val usable =
+                if (question != null) {
+                    // The phone supplies the destination and allowed sources. A skipped condition
+                    // can request a later review, but can never create a card or notification.
+                    val inputs = question.getJSONArray("inputs").strings()
+                    o.optBoolean("skip") ||
+                        (o.textOrNull("suggestion") != null &&
+                            o.textOrNull("reason") != null &&
+                            cited.isNotEmpty() &&
+                            cited.all { it in inputs } &&
+                            valid(cited))
+                } else
+                    id in domains &&
+                        (id != "EXERCISE" ||
+                            context.afterWork == null ||
+                            parseExercise(o) != null) &&
+                        o.textOrNull("state")?.isFindingLabel() == true &&
+                        o.textOrNull("reason") != null &&
+                        o.textOrNull("suggestion") != null &&
+                        valid(cited) &&
+                        (required.isEmpty() || required.any(cited::contains))
+            if (usable) {
                 val prior = observations[id]
                 if (prior == null || (!complete(prior) && complete(o))) observations[id] = o
             }
@@ -208,21 +246,35 @@ internal class Coverage(private val context: AnalysisContext) {
     fun missingMeals() = meals.filterNot(estimates::containsKey)
 
     fun findings(): List<Finding> =
-        observations.map { (id, it) ->
+        observations.mapNotNull { (id, it) ->
+            val question = questions[id]
+            if (question != null && it.optBoolean("skip")) return@mapNotNull null
             val scheduled = if (requested) decision(it)?.notice else null
             Finding(
-                it.getString("state"),
+                question?.getString("name") ?: it.getString("state"),
                 it.textOrNull("unknown").orEmpty(),
                 it.getJSONArray("basis").strings(),
                 kind = scheduled?.kind,
                 domain = id,
                 reason = it.getString("reason"),
-                suggestion = scheduled?.text ?: it.getString("suggestion"),
+                suggestion =
+                    if (question != null) it.getString("suggestion")
+                    else scheduled?.text ?: it.getString("suggestion"),
+                plannedAt =
+                    scheduled?.let { notice ->
+                        context.time.toLocalTime().minuteOfDay() + notice.delay
+                    },
+                adviceTitle = question?.getString("name"),
+                target = question?.textOrNull("target"),
+                confidence =
+                    Confidence.entries.firstOrNull { level ->
+                        level.name == it.optString("confidence").uppercase()
+                    },
             )
         }
 
     fun repair(): JSONObject? {
-        val absent = domains.filter { observations[it]?.let(::complete) != true }
+        val absent = expected.filter { observations[it]?.let(::complete) != true }
         val unpriced = missingMeals()
         if (absent.isEmpty() && unpriced.isEmpty()) return null
         return JSONObject(context.payload.toString())
@@ -231,6 +283,10 @@ internal class Coverage(private val context: AnalysisContext) {
                 val basis = optJSONObject("domainBasis")
                 for (id in domains - absent.toSet()) basis?.remove(id)
                 put("missingDecisions", JSONArray(absent.filter(observations::containsKey)))
+                put(
+                    "adviceRequests",
+                    JSONArray(questions.filterKeys { it in absent }.values.toList()),
+                )
             }
             .put("requiredDomains", JSONObject(AI_DOMAINS.filterKeys { it in absent }))
             .put("mealIds", JSONArray(unpriced))
@@ -238,7 +294,7 @@ internal class Coverage(private val context: AnalysisContext) {
     }
 
     fun merge(first: JSONObject): JSONObject {
-        if (domains.isNotEmpty()) first.put("assessments", JSONArray(observations.values.toList()))
+        if (expected.isNotEmpty()) first.put("assessments", JSONArray(observations.values.toList()))
         return first.put("mealEstimates", JSONArray(estimates.values.toList()))
     }
 }

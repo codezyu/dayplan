@@ -235,9 +235,11 @@ class PlannerReceiver : BroadcastReceiver() {
                             val afterWork = review >= 0 && now.offsetFrom(day) >= review
                             app.engine.refresh(now, alarmId = slot, waitForWrist = afterWork)
                             if (afterWork) WorkoutWorker.start(app, day, review)
+                            else WorkoutWorker.joinIfPending(app, day)
                             return@launch
                         }
                         app.engine.refresh(now)
+                        WorkoutWorker.joinIfPending(app, day)
                         if (slot == "morning" && now.offsetFrom(day) in p.wake until p.wake + 10) {
                             val today = app.store.read(day)?.plan ?: return@launch
                             val next = today.next(p.wake)

@@ -30,6 +30,12 @@ internal enum class ActionEffect(val label: String) {
     UNSUITABLE("不合适"),
 }
 
+internal enum class Confidence(val label: String) {
+    HIGH("把握较高"),
+    MEDIUM("有一定把握"),
+    LOW("仅供参考"),
+}
+
 internal data class Finding(
     val label: String,
     val detail: String,
@@ -38,6 +44,10 @@ internal data class Finding(
     val domain: String? = null,
     val reason: String = "",
     val suggestion: String = "",
+    val plannedAt: Int? = null,
+    val adviceTitle: String? = null,
+    val target: String? = null,
+    val confidence: Confidence? = null,
 ) {
     fun json() =
         JSONObject()
@@ -48,6 +58,10 @@ internal data class Finding(
             .put("domain", domain)
             .put("reason", reason)
             .put("suggestion", suggestion)
+            .put("plannedAt", plannedAt)
+            .put("adviceTitle", adviceTitle)
+            .put("target", target)
+            .put("confidence", confidence?.name)
 
     companion object {
         fun read(o: JSONObject) =
@@ -59,6 +73,10 @@ internal data class Finding(
                 o.textOrNull("domain"),
                 o.optString("reason"),
                 o.optString("suggestion"),
+                o.whole("plannedAt"),
+                o.textOrNull("adviceTitle"),
+                o.textOrNull("target"),
+                Confidence.entries.firstOrNull { it.name == o.optString("confidence") },
             )
     }
 }
@@ -235,7 +253,12 @@ internal data class AnalysisResult(
                             .distinctBy { it.kind to it.delay }
                     AnalysisResult(
                         findings,
-                        action,
+                        action.copy(
+                            plannedAt =
+                                if (delivery == Delivery.NOTIFY && delay != null)
+                                    context.time.toLocalTime().minuteOfDay() + delay
+                                else null
+                        ),
                         kind,
                         holds,
                         delivery,
@@ -311,7 +334,10 @@ internal data class AnalysisResult(
                 refs.keys().asSequence().associateWith { refs.getString(it) },
                 applied = o.getString("applied"),
                 remindInMinutes = o.optInt("remindInMinutes"),
-                reminders = o.optJSONArray("reminders").objects().mapNotNull(PlannedNotice::parse),
+                reminders =
+                    o.optJSONArray("reminders").objects().mapNotNull {
+                        PlannedNotice.parse(it)?.copy(until = it.whole("until"))
+                    },
                 requested =
                     if (o.has("requested")) o.optJSONArray("requested").strings() else emptyList(),
                 mealIds = o.optJSONArray("mealIds").strings(),

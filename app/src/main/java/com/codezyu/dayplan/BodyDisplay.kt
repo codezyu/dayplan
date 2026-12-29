@@ -131,6 +131,19 @@ internal fun DailyBoard.reading(id: String, day: BandDay?): Reading {
             if (items.isEmpty()) missing("今日未记餐食", "还没有记录摄入。计划用餐不代表已经吃过。")
             else Reading(items.first(), items.joinToString(" · "))
         }
+        "OUTSIDE" ->
+            outside?.let { x ->
+                val detail =
+                    listOfNotNull(
+                            x.temperature?.let { "气温 $it °C" },
+                            x.apparent?.let { "体感 $it °C" },
+                            x.humidity?.let { "湿度 $it%" },
+                            x.wind?.let { "风速 $it m/s" },
+                            x.aqi?.let { "美标 AQI $it" },
+                        )
+                        .joinToString(" · ")
+                Reading("室外预报", detail)
+            } ?: missing("无预报", "本时段还没有可用的室外预报。")
         else -> missing("暂无记录", "尚无这个项目的记录。")
     }
 }
@@ -150,7 +163,15 @@ internal fun AnalysisView.display(
     day: BandDay?,
     domain: BodyDomain,
 ): BodyDisplay {
-    val fresh = review?.takeIf { it.day == board.plan.date }
+    val fresh =
+        review?.takeIf {
+            it.day == board.plan.date &&
+                settings.enabled &&
+                settings.inScope(domain.id) &&
+                !board.journal.urgent
+        }
+    val present =
+        fresh?.let { r -> r.result.finding(domain.id)?.let { DatedFinding(r.day, r.minute, it) } }
     val previous =
         latest[domain.id]?.takeIf {
             settings.enabled &&
@@ -158,14 +179,9 @@ internal fun AnalysisView.display(
                 it.day <= board.plan.date &&
                 !board.journal.urgent
         }
-    val current =
-        previous != null &&
-            fresh?.result?.finding(domain.id) == previous.finding &&
-            fresh.minute == previous.minute &&
-            previous.day == fresh.day &&
-            !pending &&
-            message == null
-    return BodyDisplay(domain, board.reading(domain.id, day), previous, current)
+    val shown = if (pending || message != null) previous ?: present else present ?: previous
+    val current = present != null && present == shown && !pending && message == null
+    return BodyDisplay(domain, board.reading(domain.id, day), shown, current)
 }
 
 internal fun List<BodyPoint>.changesFor(id: String): List<Pair<BodyPoint, String>> {

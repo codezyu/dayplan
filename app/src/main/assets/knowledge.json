@@ -1,10 +1,70 @@
 {
-  "version": "0.5",
+  "version": "0.6",
   "checked_on": "2026-12-29",
   "status": "reference",
   "scope": "日常生活建议，未经过临床审校。",
   "matching": "when 中各字段均需显式相等。缺失不匹配，具体限制优先。",
   "sources": {
+    "VIGILANCE": {
+      "publisher": "PLOS ONE · Bermudez 等",
+      "title": "Sleep history and vigilant attention",
+      "kind": "实验研究",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/27019198/"
+    },
+    "SLEEP_TRACKER": {
+      "publisher": "Sleep · Chinoy 等",
+      "title": "Consumer sleep trackers compared with polysomnography",
+      "kind": "实验室对照研究",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/33378539/"
+    },
+    "DIGITAL_EYE": {
+      "publisher": "BMJ Open Ophthalmology · Sheppard 与 Wolffsohn",
+      "title": "Digital eye strain",
+      "kind": "综述",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6020759/"
+    },
+    "SCREEN_NECK": {
+      "publisher": "Occupational and Environmental Medicine · Coenen 等",
+      "title": "Screen work and neck or upper limb symptoms",
+      "kind": "系统综述与荟萃分析",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/30894425/"
+    },
+    "SOUND_DOSE": {
+      "publisher": "世界卫生组织与国际电信联盟",
+      "title": "Safe listening devices and systems",
+      "kind": "技术标准",
+      "url": "https://www.who.int/publications/i/item/9789241515276"
+    },
+    "WRIST_PULSE": {
+      "publisher": "Journal of Sports Sciences · Zhang 等",
+      "title": "Wrist photoplethysmography and heart rate",
+      "kind": "系统综述与荟萃分析",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/32552580/"
+    },
+    "WEARABLES": {
+      "publisher": "JMIR mHealth and uHealth · Fuller 等",
+      "title": "Wearable steps, heart rate and energy expenditure",
+      "kind": "系统综述",
+      "url": "https://mhealth.jmir.org/2020/9/e18694/"
+    },
+    "WATER_TURNOVER": {
+      "publisher": "Science · Yamada 等",
+      "title": "Human water turnover and environmental and lifestyle factors",
+      "kind": "多地区人群研究",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/36423296/"
+    },
+    "PORTION": {
+      "publisher": "Advances in Nutrition · Whitton 等",
+      "title": "Errors in self-reported food and drink intake",
+      "kind": "系统综述",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/36041186/"
+    },
+    "AIR_EXPOSURE": {
+      "publisher": "Environmental Pollution · Chen 等",
+      "title": "Ambient concentrations and individual exposure",
+      "kind": "系统综述与荟萃分析",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/36037851/"
+    },
     "BJ_WATER": {
       "publisher": "北京市卫生健康委员会 · 北京清华长庚医院",
       "title": "超大保温杯不等于大口猛灌：喝水要喝出医学范儿",
@@ -69,6 +129,116 @@
     }
   },
   "cards": [
+    {
+      "id": "B02",
+      "revision": 1,
+      "source": "VIGILANCE",
+      "section": "研究结论与适用范围",
+      "when": {"day_schedule": true},
+      "claim": "清醒时间、睡眠经历和昼夜节律能补充主观清醒感，对不同认知任务的解释力不同。",
+      "source_values": {},
+      "action": "用于解释估计的依据和限制。",
+      "limit": "手环不测生物钟相位和任务表现。睡够时长不能单独证明此刻精神好。"
+    },
+    {
+      "id": "S07",
+      "revision": 1,
+      "source": "SLEEP_TRACKER",
+      "section": "研究结论与适用范围",
+      "when": {"day_schedule": true},
+      "claim": "多种消费设备的睡眠分期与多导睡眠监测的一致性不稳定，睡眠中断时估计可能变差。",
+      "source_values": {},
+      "action": "用于解释估计的依据和限制。",
+      "limit": "研究没有验证这只手环。分期、夜醒和时长均按估计处理。"
+    },
+    {
+      "id": "W03",
+      "revision": 1,
+      "source": "DIGITAL_EYE",
+      "section": "研究结论与适用范围",
+      "when": {"day_schedule": true},
+      "claim": "屏幕相关不适可有眼干、视物吃力等不同表现。中断近距离注视是一种可考虑的调整。",
+      "source_values": {},
+      "action": "用于解释估计的依据和限制。",
+      "limit": "用屏时间无法说明注视距离、眨眼或本人症状。"
+    },
+    {
+      "id": "W04",
+      "revision": 1,
+      "source": "SCREEN_NECK",
+      "section": "研究结论与适用范围",
+      "when": {"day_schedule": true},
+      "claim": "屏幕工作时长与颈肩、上肢症状的关系在不同研究及测量方法间不一致。",
+      "source_values": {},
+      "action": "用于解释估计的依据和限制。",
+      "limit": "无步数或连续用屏不能确认姿势、久坐或疼痛。"
+    },
+    {
+      "id": "A02",
+      "revision": 1,
+      "source": "SOUND_DOSE",
+      "section": "Dosimetry",
+      "when": {"day_schedule": true},
+      "claim": "评估声暴露剂量需要声级与持续时间。",
+      "source_values": {},
+      "action": "用于解释估计的依据和限制。",
+      "limit": "没有声级和实际收听信息时，不给出听力损伤判断或剩余安全时长。"
+    },
+    {
+      "id": "H02",
+      "revision": 1,
+      "source": "WRIST_PULSE",
+      "section": "研究结论与适用范围",
+      "when": {"day_schedule": true},
+      "claim": "腕式光学心率计的测量偏差随活动场景而异。",
+      "source_values": {},
+      "action": "用于解释估计的依据和限制。",
+      "limit": "一次读数不能替代静息心率，缺少同步运动记录时标明背景未确认。"
+    },
+    {
+      "id": "M05",
+      "revision": 1,
+      "source": "WEARABLES",
+      "section": "研究结论与适用范围",
+      "when": {"day_schedule": true},
+      "claim": "综述所纳入的消费级设备中，能量消耗的估计误差不宜忽略。",
+      "source_values": {},
+      "action": "用于解释估计的依据和限制。",
+      "limit": "当日活动热量只作参考，不作为强制运动或补吃的差额。"
+    },
+    {
+      "id": "N06",
+      "revision": 1,
+      "source": "WATER_TURNOVER",
+      "section": "研究结论与适用范围",
+      "when": {"day_schedule": true},
+      "claim": "日常水周转与活动、环境和个体因素相关。",
+      "source_values": {},
+      "action": "用于解释估计的依据和限制。",
+      "limit": "水周转不等于饮水量。饮水日志与室外天气不足以反推身体缺水多少。"
+    },
+    {
+      "id": "N07",
+      "revision": 1,
+      "source": "PORTION",
+      "section": "研究结论与适用范围",
+      "when": {"day_schedule": true},
+      "claim": "短期饮食回忆可能漏报、错分，也可能高估或低估份量。",
+      "source_values": {},
+      "action": "用于解释估计的依据和限制。",
+      "limit": "菜名无法确定份量和用油。说清假设和区间，不能把漏记当作没吃。"
+    },
+    {
+      "id": "E01",
+      "revision": 1,
+      "source": "AIR_EXPOSURE",
+      "section": "研究结论与适用范围",
+      "when": {"day_schedule": true},
+      "claim": "室外环境颗粒物浓度与个体实际暴露有相关性，但二者有差异。",
+      "source_values": {},
+      "action": "用于解释估计的依据和限制。",
+      "limit": "结合外出安排。不把室外预报当作室内空气或个人暴露量。"
+    },
     {
       "id": "B01",
       "revision": 1,

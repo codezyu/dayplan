@@ -228,6 +228,16 @@ internal class DailyAnalysis(
                     update(next, false)
                     return@synchronized
                 }
+                if (
+                    options.adviceAt(record.plan, offset) !=
+                        options.adviceAt(record.plan, now.offsetFrom(day))
+                ) {
+                    // The model was still answering when the selected slot changed.
+                    // A delayed response must not schedule instructions for an expired slot.
+                    invalidate()
+                    owner.refresh(now, readBand = false)
+                    return@synchronized
+                }
                 if (report == null) {
                     val error = response.exceptionOrNull()
                     val temporary =

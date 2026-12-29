@@ -127,6 +127,110 @@ class GoAnalysisTest {
         )
 
     @Test
+    fun ruleQuestionsCanShareATurnWithoutLeakingInactiveInputsOrCallingEveryMinute() {
+        val meal = AdviceRule.examples.single()
+        val timed =
+            AdviceRule(
+                name = "通勤前准备",
+                trigger = AdviceTrigger.BLOCK,
+                block = Kind.DINNER,
+                before = 15,
+                condition = "需要准备时",
+                output = "给我准备清单",
+            )
+        val opts =
+            options.copy(
+                adviceRules = listOf(meal, timed, timed.copy(name = "已暂停的要求", enabled = false))
+            )
+        val early = turn(opts)
+        assertEquals(
+            listOf("Q0"),
+            early.payload.getJSONArray("adviceRequests").objects().map { it.getString("id") },
+        )
+        assertFalse(early.payload.toString().contains("给我准备清单"))
+        val due = turn(opts, 5)
+        val requests = due.payload.getJSONArray("adviceRequests").objects()
+        assertEquals(listOf("Q0", "Q1"), requests.map { it.getString("id") })
+        assertFalse(due.payload.toString().contains("已暂停的要求"))
+        assertTrue("R0" in requests.first().getJSONArray("inputs").strings())
+        assertTrue("R0" !in requests.last().getJSONArray("inputs").strings())
+        val mealSlot =
+            due.payload
+                .getJSONArray("facts")
+                .objects()
+                .single { it.getString("id") == "MEALS" }
+                .getJSONObject("fields")
+                .getJSONArray("slots")
+                .objects()
+                .single()
+        assertEquals(15, mealSlot.getInt("fromMinutes"))
+        assertEquals("晚餐", mealSlot.getString("name"))
+        assertNotEquals(early.token, due.token)
+        assertEquals(due.token, turn(opts, 6).token)
+        val restricted = turn(opts.copy(journal = false), 5)
+        assertEquals(
+            "Q1",
+            restricted.payload.getJSONArray("adviceRequests").objects().single().getString("id"),
+        )
+        assertFalse(restricted.payload.toString().contains(meal.name))
+        assertFalse(restricted.payload.toString().contains(meal.output))
+        assertEquals(opts, AiSettings.decode(opts.encode()))
+        assertTrue(
+            AiSettings.decode(opts.copy(adviceRules = emptyList()).encode()).adviceRules.isEmpty()
+        )
+    }
+
+    @Test
+    fun actionableMealDoesNotReplaceIntakeOrSendAnUnrequestedNotice() {
+        val ctx = turn()
+        val extra =
+            JSONObject()
+                .put("id", "Q0")
+                .put("basis", JSONArray().put("MEALS").put("R0"))
+                .put("suggestion", "晚餐可以点番茄鸡蛋、青菜和一小碗米饭")
+                .put("reason", "快到下一餐，有饥饿感")
+                .put("confidence", "MEDIUM")
+                .put(
+                    "followUp",
+                    JSONObject()
+                        .put("mode", "NOTIFY")
+                        .put("kind", "MEAL")
+                        .put("text", "看一下用餐建议")
+                        .put("inMinutes", 5),
+                )
+        val reply = answer().apply { getJSONArray("assessments").put(extra) }
+        val parsed = AnalysisResult.parse(reply, ctx)!!
+        val saved = AnalysisResult.decode(parsed.encode())
+        val tip = saved.finding("Q0")!!
+        assertEquals("FUEL", tip.target)
+        assertEquals("下一餐怎么吃", tip.adviceTitle)
+        assertEquals(Confidence.MEDIUM, tip.confidence)
+        assertTrue(tip.suggestion.contains("一小碗米饭"))
+        assertTrue(saved.mealEstimates.isEmpty())
+        assertTrue(saved.reminders.isEmpty())
+        val scope = Coverage(ctx)
+        scope.add(reply)
+        assertEquals(1, scope.repair()!!.getJSONArray("adviceRequests").length())
+        val allowed =
+            turn(
+                options.copy(adviceRules = listOf(AdviceRule.examples.single().copy(notify = true)))
+            )
+        val accepted = AnalysisResult.parse(reply, allowed)!!
+        assertEquals("看一下用餐建议", accepted.reminders.single().text)
+        assertEquals(1095, accepted.finding("Q0")!!.plannedAt)
+        assertEquals(tip.suggestion, accepted.finding("Q0")!!.suggestion)
+        extra.put("basis", JSONArray().put("PULSE"))
+        assertNull(AnalysisResult.parse(reply, allowed)!!.finding("Q0"))
+        extra
+            .put("skip", true)
+            .put("followUp", JSONObject().put("mode", "REVIEW").put("reviewInMinutes", 10))
+        val deferred = AnalysisResult.parse(reply, allowed)!!
+        assertNull(deferred.finding("Q0"))
+        assertEquals(10, deferred.nextReview)
+        assertTrue(deferred.reminders.isEmpty())
+    }
+
+    @Test
     fun observationOriginUnitsAgeAndSourceRequirementsAreScoped() {
         val ctx = turn()
         val data = ctx.payload

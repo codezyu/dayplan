@@ -63,6 +63,19 @@ class ActionTimingTest {
     }
 
     @Test
+    fun customNoticeExpiresInAMeetingAndMergingCannotMoveItPastItsWindow() {
+        val check = ActionCheck(ActionKind.ROUTINE, 620, "准备一下", until = 670)
+        assertNull(next(610, listOf(check)))
+        assertNull(next(710, listOf(check)))
+        val lunch = ActionCheck(ActionKind.MEAL, 778, "选择午餐", until = 780)
+        assertEquals(778, next(750, listOf(lunch))!!.at)
+        val state = NoticeState(date)
+        state.queue =
+            listOf(ModelNotice(check.kind, 550, check.at, check.text, until = check.until))
+        assertEquals(670, NoticeState.read(date, state.encode()).queue.single().until)
+    }
+
+    @Test
     fun confirmWaterDoesNotSetVolumeAndAnOldButtonCannotReissueAnAction() {
         val st = NoticeState(date)
         val ready = next(705, listOf(water(700)), st)!!

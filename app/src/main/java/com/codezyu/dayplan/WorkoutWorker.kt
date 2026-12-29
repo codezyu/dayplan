@@ -9,7 +9,10 @@ import java.time.LocalDateTime
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** A single scheduled review can outlive the alarm receiver. No periodic exercise polling. */
+/**
+ * Keep the existing worker name for previously enqueued jobs. A scheduled AI turn can outlive the
+ * broadcast. Only the after-work review calls for a fresh wrist reading.
+ */
 class WorkoutWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as DayApp
@@ -19,26 +22,39 @@ class WorkoutWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val profile = app.store.profile() ?: return Result.success()
         val settings = app.store.aiSettings()
         val record = app.store.read(day) ?: return Result.success()
-        val window = record.plan.afterWork(profile, record.changes) ?: return Result.success()
-        if (
-            !settings.enabled ||
+        if (!settings.enabled || !profile.reminders || !app.store.hasKey()) return Result.success()
+        if (inputData.getBoolean("joinAnalysis", false)) {
+            // Join the request started by the receiver. After process death rebuild from
+            // current settings and facts; the input token reuses a saved answer if present.
+            if (app.engine.analysis.state.value.date == null) app.engine.refresh(readBand = false)
+        } else {
+            val window = record.plan.afterWork(profile, record.changes) ?: return Result.success()
+            if (
                 !settings.health ||
-                !profile.reminders ||
-                !app.store.hasKey() ||
-                window.reviewAt != inputData.getInt("minute", -1) ||
-                window.request(now.offsetFrom(day)) == null
-        )
-            return Result.success()
-        val watch = app.wrist
-        if (app.permitted(false)) watch.sync(background = true, reason = HealthRefresh.SCHEDULED)
-        // The sync callback may have started the same analysis already. The normal token
-        // deduplicates it.
-        app.engine.refresh()
+                    window.reviewAt != inputData.getInt("minute", -1) ||
+                    window.request(now.offsetFrom(day)) == null
+            )
+                return Result.success()
+            val watch = app.wrist
+            if (app.permitted(false))
+                watch.sync(background = true, reason = HealthRefresh.SCHEDULED)
+            app.engine.refresh()
+        }
         withTimeoutOrNull(210_000L) { app.engine.analysis.state.first { !it.pending } }
         return Result.success()
     }
 
     companion object {
+        internal fun joinIfPending(app: DayApp, day: LocalDate) {
+            if (!app.engine.analysis.state.value.pending) return
+            val job =
+                OneTimeWorkRequestBuilder<WorkoutWorker>()
+                    .setInputData(workDataOf("day" to day.toString(), "joinAnalysis" to true))
+                    .build()
+            WorkManager.getInstance(app)
+                .enqueueUniqueWork("dayplan-analysis-$day", ExistingWorkPolicy.KEEP, job)
+        }
+
         fun start(context: Context, day: LocalDate, minute: Int) {
             val task =
                 OneTimeWorkRequestBuilder<WorkoutWorker>()

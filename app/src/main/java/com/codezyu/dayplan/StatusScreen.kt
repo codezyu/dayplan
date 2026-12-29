@@ -22,7 +22,6 @@ import java.time.ZoneId
 @Composable
 fun StatusScreen(vm: Assistant, d: Dashboard) {
     val board = vm.board?.takeIf { it.plan == d.calendarToday.plan }
-    var entry by rememberSaveable { mutableStateOf<IntakeKind?>(null) }
     Column(
         Modifier.fillMaxSize()
             .verticalScroll(rememberScrollState())
@@ -35,6 +34,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                 CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(11.dp))
             }
+            TextButton({ vm.show(Panel.TODAY_RECORDS) }) { Text("今日记录") }
             FilledTonalButton(
                 onClick = { vm.show(Panel.SOURCES) },
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
@@ -48,15 +48,9 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             return@Column
         }
-        EntryTile(vm)
-        if (board.journal.urgent || vm.ai.settings.enabled) AnalysisStatus(vm, board)
-        if (board.journal.today.isNotEmpty()) JournalRows(vm, board.journal)
-        BodyOverview(vm, d, board)
-        SectionTitle("AI 提醒安排")
-        ReminderSummary(vm, d)
-        if (d.profile.activeKcalGoal != null) ActivityGoalCard(vm, d, board)
-        PersonalOverview(d, board)
-        OutdoorPanel(vm, board)
+        AnalysisStatus(vm, board)
+        BodyOverview(vm, d, board) { EntryTile(vm) }
+        if (d.profile.reminders && vm.ai.settings.enabled) ReminderSummary(vm, d)
         if (
             board.advice.isNotEmpty() &&
                 vm.ai.review == null &&
@@ -127,6 +121,25 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                     }
             }
         }
+    }
+}
+
+@Composable
+internal fun TodayRecords(vm: Assistant, d: Dashboard) {
+    var entry by rememberSaveable { mutableStateOf<IntakeKind?>(null) }
+    PanelPage("今日记录", vm) {
+        val board = vm.board?.takeIf { it.plan == d.calendarToday.plan }
+        if (board == null) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            return@PanelPage
+        }
+        EntryTile(vm)
+        if (board.journal.urgent) UrgentHint()
+        if (board.journal.today.isNotEmpty() || board.journal.active.isNotEmpty())
+            JournalRows(vm, board.journal)
+        if (d.profile.activeKcalGoal != null) ActivityGoalCard(vm, d, board)
+        PersonalOverview(d, board)
+        OutdoorPanel(vm, board)
         var screens by rememberSaveable { mutableStateOf(false) }
         var activityDetails by rememberSaveable { mutableStateOf(false) }
         Tile {
@@ -230,7 +243,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                 onClick = { activityDetails = !activityDetails },
             )
         }
-        if (!activityDetails) return@Column
+        if (!activityDetails) return@PanelPage
         SectionTitle("手环数据") { TextButton(onClick = { vm.show(Panel.BAND) }) { Text("查看手环") } }
         if (d.profile.activeKcalGoal == null) ActivityGoalCard(vm, d, board)
         val band = d.insight.today

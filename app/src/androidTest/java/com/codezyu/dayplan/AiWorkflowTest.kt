@@ -121,7 +121,13 @@ class AiWorkflowTest {
                                     .JSONArray()
                                     .put(groups.optJSONArray(k)?.optString(0) ?: "DAY"),
                             )
-                    }
+                    } +
+                        data.optJSONArray("adviceRequests").validRows().map {
+                            JSONObject()
+                                .put("id", it.getString("id"))
+                                .put("skip", true)
+                                .put("followUp", JSONObject().put("mode", "NONE"))
+                        }
                 ),
             )
     }
@@ -141,7 +147,19 @@ class AiWorkflowTest {
             val dinner =
                 payload.getJSONArray("schedule").objects().single { it.getString("kind") == "晚餐" }
             assertFalse(dinner.getBoolean("movable"))
-            envelope(response(body))
+            val reply = response(body)
+            val request = payload.getJSONArray("adviceRequests").objects().single()
+            assertEquals("FUEL", request.getString("target"))
+            val suggestion =
+                reply.getJSONArray("assessments").objects().single {
+                    it.getString("id") == request.getString("id")
+                }
+            suggestion.remove("skip")
+            suggestion
+                .put("reason", "接下来是晚餐，你说现在有点饿")
+                .put("basis", JSONArray().put("MEALS").put("R0"))
+                .put("suggestion", "晚餐可以点番茄鸡蛋、炒青菜和一小碗米饭")
+            envelope(reply)
         }
         val engine = Engine(app, fake) { now }
         try {
@@ -163,6 +181,7 @@ class AiWorkflowTest {
                 }
             }
             assertNotNull(done.message, done.review)
+            assertTrue(done.review!!.result.finding("Q0")!!.suggestion.contains("番茄鸡蛋"))
             assertEquals(
                 "回答简短",
                 sent!!.getJSONArray("messages").getJSONObject(0).getString("content"),

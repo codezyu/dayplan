@@ -10,6 +10,7 @@ internal data class ActionCheck(
     val at: Int,
     val text: String,
     val workoutMinutes: Int? = null,
+    val until: Int? = null,
 )
 
 internal data class TimedAction(val at: Int, val kinds: Set<ActionKind>, val text: String)
@@ -23,6 +24,7 @@ internal data class ModelNotice(
     val drinkAtDecision: Int? = null,
     val workoutMinutes: Int? = null,
     val workoutTarget: Int? = null,
+    val until: Int? = null,
 ) {
     fun satisfiedByWater(last: Int?): Boolean {
         if (kind != ActionKind.WATER || last == null) return false
@@ -84,7 +86,15 @@ internal class NoticeState(val date: LocalDate) {
                 else emptySet()
         val queued =
             decision.reminders
-                .map { ModelNotice(it.kind, requestedAt, requestedAt + it.delay, it.text) }
+                .map {
+                    ModelNotice(
+                        it.kind,
+                        requestedAt,
+                        requestedAt + it.delay,
+                        it.text,
+                        until = it.until,
+                    )
+                }
                 .toMutableList()
         if (decision.delivery == Delivery.NOTIFY)
             queued.add(
@@ -154,6 +164,7 @@ internal class NoticeState(val date: LocalDate) {
                     .put("drinkAtDecision", it.drinkAtDecision)
                     .put("workoutMinutes", it.workoutMinutes)
                     .put("workoutTarget", it.workoutTarget)
+                    .put("until", it.until)
             }
         )
 
@@ -167,6 +178,7 @@ internal class NoticeState(val date: LocalDate) {
                 it.whole("drinkAtDecision"),
                 it.whole("workoutMinutes"),
                 it.whole("workoutTarget"),
+                it.whole("until"),
             )
         }
 
@@ -255,7 +267,8 @@ internal object ActionTiming {
                                 plan.current(it.at)?.let { b -> allowed(b, check.kind) } == true
                         }
                         ?.at
-                check.copy(at = anchor ?: at)
+                val scheduled = anchor?.takeIf { check.until == null || it < check.until } ?: at
+                check.copy(at = scheduled).takeIf { check.until == null || scheduled < check.until }
             }
         return upcoming
             .groupBy { it.at }
@@ -291,7 +304,7 @@ internal object ActionTiming {
                         else -> true
                     }
             }
-            .map { ActionCheck(it.kind, it.due, it.text, it.workoutMinutes) }
+            .map { ActionCheck(it.kind, it.due, it.text, it.workoutMinutes, it.until) }
     }
 }
 
@@ -313,7 +326,8 @@ internal class ActionOutput(private val app: DayApp) {
         val urgent = decision?.delivery == Delivery.URGENT
         state.queue =
             state.queue.filterNot { notice ->
-                notice.satisfiedByWater(board.lastDrinkMinute) ||
+                (notice.until != null && minute >= notice.until) ||
+                    notice.satisfiedByWater(board.lastDrinkMinute) ||
                     (notice.kind == ActionKind.WORKOUT &&
                         (notice.workoutTarget != p.activeKcalGoal ||
                             board.afterWork?.available(

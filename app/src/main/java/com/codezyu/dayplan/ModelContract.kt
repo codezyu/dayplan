@@ -42,6 +42,7 @@ internal object ModelContract {
             "RESTHR" -> "DEVICE_ESTIMATE"
             "OUTSIDE" -> "FORECAST"
             "HISTORY",
+            "NIGHTS",
             "RHYTHM" -> "REFERENCE"
             "ENERGY",
             "PRIOR" -> "SELF_REPORT"

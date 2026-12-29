@@ -75,6 +75,7 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
                 DayIcons.AutoAwesome,
                 onClick = { vm.show(Panel.AI) },
             )
+            Item("建议配置", "触发条件、参考资料和输出方式", DayIcons.Vitality, onClick = { vm.show(Panel.ADVICE) })
             Item("数据来源", "管理用屏、聆听和环境权限", DayIcons.Tune, onClick = { vm.show(Panel.SOURCES) })
             Item(
                 "应用管理",
@@ -131,6 +132,9 @@ fun Panels(vm: Assistant, activity: MainActivity, d: Dashboard) {
         Panel.OPEN -> Apps(vm, activity, d)
         Panel.BAND -> BandScreen(vm, d, activity)
         Panel.AI -> GoScreen(vm, d)
+        Panel.ADVICE -> AdviceSettings(vm, d)
+        Panel.ADVICE_EDIT -> AdviceEditor(vm, d)
+        Panel.TODAY_RECORDS -> TodayRecords(vm, d)
         Panel.CHECKIN -> CheckInScreen(vm, d)
         Panel.HISTORY -> History(vm, d)
         Panel.UPDATE -> UpdateScreen(vm, activity)

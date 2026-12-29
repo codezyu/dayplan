@@ -108,9 +108,10 @@ class AssistantScreenTest {
                         }
                     }
                 }
-                visible(By.text("今日身体记录"))
+                visible(By.text("分项详情"))
                 app.engine.analysis.state.value = previous
-                visible(By.text("最近判断 · 10:40"))
+                visible(By.text("上次建议 · 10:40"))
+                visible(By.text("保留当时建议"))
                 assertFalse(device.hasObject(By.text("待 AI 分析")))
                 press("眼睛")
                 visible(By.text("当时的建议 · 10:40"))
@@ -139,6 +140,122 @@ class AssistantScreenTest {
                 app.engine.analysis.state.value = replacement
                 visible(By.text("本次依据"))
                 assertFalse(device.hasObject(By.text("保留上次依据")))
+            }
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
+    fun adviceShowsTheActionFirstAndKeepsTheBasisInDetails() {
+        assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        try {
+            assertNull(app.engine.setProfile(Profile(reminders = false)).error)
+            val view = app.engine.snapshot()!!
+            val board = app.engine.refresh(readBand = false)!!
+            val day = board.plan.date
+            val report =
+                AnalysisResult(
+                    listOf(
+                        Finding(
+                            "恢复信号尚可",
+                            "未直接报告清醒感",
+                            listOf("SLEEP"),
+                            domain = "MIND",
+                            reason = "依据主睡眠和近期用屏",
+                            suggestion = "下一段先处理一件短任务",
+                            confidence = Confidence.MEDIUM,
+                        ),
+                        Finding(
+                            "已记午餐",
+                            "",
+                            listOf("FOOD"),
+                            domain = "FUEL",
+                            reason = "午餐已记录",
+                            suggestion = "查看下一餐",
+                        ),
+                        Finding(
+                            "下一餐怎么吃",
+                            "",
+                            listOf("MEALS"),
+                            domain = "Q0",
+                            reason = "晚餐临近",
+                            suggestion = "晚餐可以点番茄鸡蛋和青菜",
+                            adviceTitle = "下一餐怎么吃",
+                            target = "FUEL",
+                        ),
+                    ),
+                    Finding("下一次短休去窗边远眺", "", listOf("EYES")),
+                    ActionKind.SCREEN,
+                    emptyList(),
+                    Delivery.IN_APP,
+                    null,
+                    emptyList(),
+                    emptyMap(),
+                )
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                visible(By.text("记一下"))
+                scenario.onActivity { activity ->
+                    val vm = ViewModelProvider(activity)[Assistant::class.java]
+                    activity.setContent {
+                        DayTheme {
+                            androidx.compose.foundation.layout.Column {
+                                BodyOverview(vm, view, board)
+                            }
+                        }
+                    }
+                }
+                visible(By.text("分项详情"))
+                app.engine.analysis.state.value =
+                    AnalysisView(
+                        AiSettings(enabled = true),
+                        Review(1, day, 620, "test", report),
+                        date = day,
+                    )
+                visible(By.text("下一次短休去窗边远眺"))
+                visible(By.text("下一段先处理一件短任务"))
+                visible(By.text("晚餐可以点番茄鸡蛋和青菜"))
+                assertFalse(device.hasObject(By.text("恢复信号尚可")))
+                assertFalse(device.hasObject(By.text("已记午餐")))
+                assertFalse(device.hasObject(By.text("查看下一餐")))
+                press("精神")
+                visible(By.text("恢复信号尚可"))
+                visible(By.text("AI 估计 · 有一定把握"))
+                visible(By.text("依据主睡眠和近期用屏"))
+                assertTrue(app.store.checkIns(0, Long.MAX_VALUE).isEmpty())
+            }
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
+    fun adviceConfigurationCanBeEditedWithoutActivatingTheModel() {
+        assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        try {
+            assertNull(app.engine.setProfile(Profile(reminders = false)).error)
+            ActivityScenario.launch(MainActivity::class.java).use {
+                press("档案")
+                press("建议配置")
+                visible(By.text("新增建议"))
+                press("下一餐怎么吃")
+                visible(By.text("编辑建议"))
+                press("跟随日程")
+                press("日程类型")
+                press("早餐")
+                visible(By.text("早餐"))
+                press("保存建议")
+                visible(By.textStartsWith("早餐期间"))
+                assertEquals(Kind.BREAKFAST, app.store.aiSettings().adviceRules.single().block)
+                assertFalse(app.store.aiSettings().enabled)
+                press("新增建议")
+                visible(By.text("保存建议"))
+                press("每天时段")
+                visible(By.text("开始"))
+                visible(By.text("结束"))
+                visible(By.desc("返回")).click()
+                visible(By.text("下一餐怎么吃"))
+                assertEquals(1, app.store.aiSettings().adviceRules.size)
             }
         } finally {
             app.engine.clear()
@@ -180,6 +297,8 @@ class AssistantScreenTest {
                     app.store.checkIns(0, Long.MAX_VALUE).size < 2 &&
                         android.os.SystemClock.elapsedRealtime() < stop
                 ) android.os.SystemClock.sleep(50)
+                assertFalse(device.hasObject(By.text("饮水 230 毫升")))
+                press("今日记录")
                 visible(By.text("饮水 230 毫升"))
                 assertEquals(2, app.store.checkIns(0, Long.MAX_VALUE).size)
             }
@@ -288,6 +407,7 @@ class AssistantScreenTest {
                 val buttons = device.findObjects(By.text("移除").pkg(app.packageName))
                 buttons.minBy { it.visibleBounds.top }.click()
                 press("确认记录")
+                press("今日记录")
                 visible(By.text("已缓解"))
                 val data = app.store.checkIns(0, Long.MAX_VALUE).single().data
                 assertEquals("午餐", data.meal)
@@ -372,6 +492,7 @@ class AssistantScreenTest {
                 editor().text = "刚喝过水"
                 visible(By.text("只更新时间，不增加毫升数"))
                 press("确认记录")
+                press("今日记录")
                 visible(By.text("已喝水 · 量未知"))
                 val first = app.store.checkIns(0, Long.MAX_VALUE).single()
                 assertTrue(first.data.drinkUnknown)
@@ -408,6 +529,7 @@ class AssistantScreenTest {
                 editor().text = "今晚吃了一碗米饭和两个鸡蛋，现在有点恶心"
                 visible(By.text("轻微恶心"))
                 press("确认记录")
+                press("今日记录")
                 press("已缓解")
                 visible(By.text("恶心已缓解"))
                 val rows = app.store.checkIns(0, Long.MAX_VALUE)

@@ -46,8 +46,11 @@ internal object AnalysisInput {
         fun age(ms: Long) = ((stamp - ms) / 60_000).coerceAtLeast(0)
         val labels = linkedMapOf<String, String>()
         val facts = JSONArray()
+        val sourcesById = linkedMapOf<String, AdviceSource>()
+        var group: AdviceSource? = AdviceSource.PLAN
         fun fact(id: String, source: String, value: String, values: JSONObject? = null) {
             labels[id] = value
+            group?.let { sourcesById[id] = it }
             facts.put(
                 JSONObject()
                     .put("id", id)
@@ -79,7 +82,13 @@ internal object AnalysisInput {
             "本人偏好",
             "短休${if(p.shortBreaks)"开启" else "关闭"}，可选活动${if(p.movement && !c.noExercise)"开启" else "关闭"}，午睡${if(p.nap)"开启" else "关闭"}。",
         )
-        fact("MEALS", "日常作息", "早餐、午餐和晚餐由本人设置。用餐不计工时，不能自动改期，安排不等于已吃。")
+        fact("MEALS", "用餐安排", "用餐时间按日程，安排不等于已吃。", ObservationModel.meals(board.plan, minute))
+        fact(
+            "LOAD",
+            "已过去的计划时段",
+            "近两小时排定的工作分钟数，不能证明实际专注。",
+            ObservationModel.recentPlan(board.plan, minute),
+        )
         fact(
             "COVERAGE",
             "本轮范围",
@@ -112,6 +121,7 @@ internal object AnalysisInput {
                 ModelContract.VERSION,
                 workout != null,
             )
+        group = AdviceSource.HEALTH
         if (settings.health) {
             val today = i.today
             p.activeKcalGoal?.let { goalKcal ->
@@ -168,10 +178,33 @@ internal object AnalysisInput {
                     "主睡眠 ${today.sleepMinutes} 分钟，个人参照未提供。",
                     fields("value" to today.sleepMinutes, "unit" to "分钟", "referenceMedian" to null),
                 )
+            if (
+                today?.sleepMinutes != null ||
+                    today?.sleepEnd != null ||
+                    frame.band.days.any { it.sleepMinutes != null }
+            ) {
+                val nights =
+                    ObservationModel.recentSleep(
+                        board.plan.date,
+                        frame.band.days,
+                        today,
+                        i.baselineMinutes ?: i.metrics.firstOrNull { it.key == "SLEEP" }?.median,
+                        stamp,
+                    )
+                fact("NIGHTS", "手环睡眠变化", "按醒来日期对齐近七晚，缺测留空。主睡眠结束后可能还有午睡。", nights)
+                markers.add(nights.getJSONArray("nights").toString())
+            }
             today
                 ?.sleepEnd
                 ?.takeIf { it <= stamp }
-                ?.let { fact("AWAKE_SINCE", "主睡眠结束", "距今 ${age(it)} 分钟，按结束时刻计算。") }
+                ?.let {
+                    fact(
+                        "AWAKE_SINCE",
+                        "主睡眠结束",
+                        "距今 ${age(it)} 分钟，按结束时刻计算。",
+                        fields("elapsedMinutes" to age(it)),
+                    )
+                }
             if (frame.band.hours.isNotEmpty()) {
                 val midnight = now.toLocalDate().atStartOfDay(sources.zone).toEpochSecond()
                 fact(
@@ -242,7 +275,13 @@ internal object AnalysisInput {
                 fact(
                     "WALK",
                     "手环",
-                    "最后有步数距今 ${today.lastStepMs?.let(::age)?:"未知"} 分钟。最近活动采样距今 ${today.activitySampleMs?.let(::age)?:"未知"} 分钟。",
+                    "分别记录走动与采样时间。采样空白不能证明没动。",
+                    fields(
+                        "lastStepAgeMinutes" to
+                            today.lastStepMs?.takeIf { it <= stamp }?.let(::age),
+                        "sampleAgeMinutes" to
+                            today.activitySampleMs?.takeIf { it <= stamp }?.let(::age),
+                    ),
                 )
             }
             today?.activeMinutes?.let { fact("ACTIVE", "手环", "今日活动时长 $it 分钟，与运动时段可能重合。") }
@@ -277,6 +316,7 @@ internal object AnalysisInput {
                 )
             )
         }
+        group = AdviceSource.EXPOSURE
         if (settings.exposure) {
             fact(
                 "EYES",
@@ -294,6 +334,7 @@ internal object AnalysisInput {
                     "BOUT",
                     "今天可见的用屏区间",
                     "近半小时用屏 ${board.screen30} 分钟，近一小时 ${board.screen60} 分钟，近两小时 ${board.screen120} 分钟，当前连续用屏 ${board.visualMinutes} 分钟。本人报告的非电脑时段已扣除，不据此推定已休息。",
+                    ObservationModel.screen(board, minute),
                 )
             fact(
                 "MEDIA",
@@ -322,6 +363,7 @@ internal object AnalysisInput {
                 )
             )
         }
+        group = AdviceSource.JOURNAL
         if (settings.journal) {
             val journal = board.journal
             if (c.energy != Energy.AUTO) fact("ENERGY", "本人修正", c.energy.label)
@@ -368,6 +410,20 @@ internal object AnalysisInput {
                         "reportedAgeMinutes" to age(meal.event.ms),
                         "energySource" to meal.event.data.energy?.origin?.name,
                         "needsEstimate" to meal.needsEstimate,
+                        "mealNames" to
+                            JSONArray(
+                                meal.parts
+                                    .map { InputMeaning.redact(it.name) }
+                                    .filter(String::isNotBlank)
+                            ),
+                        "consumedAgeMinutes" to
+                            JSONArray(
+                                meal.parts.map { part ->
+                                    part.minute
+                                        ?.let { minute - it + if (meal.previousDay) DAY else 0 }
+                                        ?.takeIf { it >= 0 } ?: JSONObject.NULL
+                                }
+                            ),
                     ),
                 )
             }
@@ -420,6 +476,12 @@ internal object AnalysisInput {
                     "RHYTHM",
                     "饮水记录习惯，不能推断缺水量",
                     h.reference + "。" + h.conditional.orEmpty() + "仅作为下次复查参考。",
+                    fields(
+                        "intervalMinutes" to h.interval,
+                        "typicalMinutes" to h.typical,
+                        "referenceDays" to h.samples,
+                        "unquantifiedCount" to h.unknownCount,
+                    ),
                 )
             }
             val startOfDay = now.toLocalDate().atStartOfDay(sources.zone).toInstant().toEpochMilli()
@@ -449,6 +511,7 @@ internal object AnalysisInput {
                 )
             )
         }
+        group = AdviceSource.OUTSIDE
         if (settings.environment)
             board.outside?.let { x ->
                 val values = x.json().apply { remove("hour") }
@@ -456,9 +519,11 @@ internal object AnalysisInput {
                     "OUTSIDE",
                     "本小时室外预报，温度与体感 °C、湿度 %、风速和阵风 m/s、风向角、降水 mm、美标 AQI、PM 浓度 μg/m³",
                     values.toString(),
+                    values,
                 )
                 markers.add(x)
             }
+        group = null
         // Preserve the due times of existing suggestions when the facts still support them.
         fun disclose(kind: String) =
             when (kind) {
@@ -537,7 +602,9 @@ internal object AnalysisInput {
                         .put("working", b.work)
                 )
             }
+        val domains = AI_DOMAINS.filterKeys(settings::inScope)
         val topics = buildSet {
+            addAll(domains.keys.mapNotNull(ObservationModel.research::get))
             add("B01")
             add("W01")
             add("W02")
@@ -571,7 +638,11 @@ internal object AnalysisInput {
                     labels[k.id] = k.claim
                     JSONObject().put("id", k.id).put("claim", k.claim).put("limit", k.limit)
                 }
-        val domains = AI_DOMAINS.filterKeys(settings::inScope)
+        val requests = settings.adviceAt(board.plan, minute)
+        // A timer boundary matters even with unchanged measurements. Relative countdowns
+        // inside one window do not cause a request on every clock tick.
+        markers.add(requests.map { it.id to it.window })
+        val requested = JSONArray(requests.map { it.fields(sourcesById, minute, p.reminders) })
         val quantities = JSONObject().put("durationUnit", "seconds")
         if ("N05" in labels)
             knowledge.drinkReference?.let {
@@ -593,6 +664,11 @@ internal object AnalysisInput {
             JSONObject()
                 .put("period", period)
                 .put("requiredDomains", JSONObject(domains))
+                .put(
+                    "domainInputs",
+                    ObservationModel.domainInputs(domains.keys, personal, todayFoods),
+                )
+                .put("adviceRequests", requested)
                 .put(
                     "domainBasis",
                     ModelContract.evidenceFor(domains.keys, personal, todayFoods, workout != null),

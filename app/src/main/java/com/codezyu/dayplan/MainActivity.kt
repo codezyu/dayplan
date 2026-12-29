@@ -230,6 +230,9 @@ enum class Panel {
     BAND,
     ASK,
     AI,
+    ADVICE,
+    ADVICE_EDIT,
+    TODAY_RECORDS,
     CHECKIN,
     CLEAR,
     HISTORY,
@@ -259,6 +262,7 @@ class Assistant(application: Application) : AndroidViewModel(application) {
     internal var ai by mutableStateOf(app.engine.analysis.state.value)
     internal var board by mutableStateOf<DailyBoard?>(null)
     internal var drinkPrompt by mutableStateOf<DrinkPrompt?>(null)
+    internal var editingAdvice: Int? = null
 
     internal fun quickWater(ml: Int, prompt: DrinkPrompt? = null) {
         run(
