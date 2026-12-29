@@ -111,14 +111,17 @@ internal fun ResultCard(
             }
             if (expanded) {
                 HorizontalDivider(color = palette.outlineVariant)
-                val responses by
-                    produceState<Map<String, Response>?>(null, review.id, vm.sourceRevision) {
-                        value = withContext(Dispatchers.IO) { vm.app.store.responses(review.day) }
+                val today = vm.data?.takeIf { it.today.plan.date == review.day }?.responses
+                var past by remember(review.day) { mutableStateOf<Map<String, Response>?>(null) }
+                if (today == null) {
+                    LaunchedEffect(review.day, vm.sourceRevision) {
+                        past = withContext(Dispatchers.IO) { vm.app.store.responses(review.day) }
                     }
+                }
                 val steps = review.steps().associateBy { it.domain }
                 fun state(id: String?): String? {
                     val step = steps[id] ?: return null
-                    val answers = responses ?: return null
+                    val answers = today ?: past ?: return null
                     return if (answers[step.key] == Response.DONE) "已完成" else "未完成"
                 }
                 FindingRow(r.action, r, state("MAIN"))
