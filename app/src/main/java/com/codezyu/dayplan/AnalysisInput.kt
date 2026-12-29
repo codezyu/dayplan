@@ -1,5 +1,6 @@
 package com.codezyu.dayplan
 
+import com.codezyu.dayplan.ModelContract.fields
 import java.security.MessageDigest
 import java.time.LocalDateTime
 import org.json.JSONArray
@@ -45,9 +46,16 @@ internal object AnalysisInput {
         fun age(ms: Long) = ((stamp - ms) / 60_000).coerceAtLeast(0)
         val labels = linkedMapOf<String, String>()
         val facts = JSONArray()
-        fun fact(id: String, source: String, value: String) {
+        fun fact(id: String, source: String, value: String, values: JSONObject? = null) {
             labels[id] = value
-            facts.put(JSONObject().put("id", id).put("source", source).put("value", value))
+            facts.put(
+                JSONObject()
+                    .put("id", id)
+                    .put("source", source)
+                    .put("type", ModelContract.sourceType(id))
+                    .put("value", value)
+                    .put("fields", values)
+            )
         }
         val period =
             when {
@@ -101,7 +109,7 @@ internal object AnalysisInput {
                 p.json(),
                 knowledge.version,
                 settings.encode(),
-                "complete-domains-5",
+                ModelContract.VERSION,
                 workout != null,
             )
         if (settings.health) {
@@ -140,7 +148,26 @@ internal object AnalysisInput {
                         else "今天没有排定工作，不触发下班提醒。",
                     )
             }
-            for (metric in i.metrics) fact(metric.key, "同源手环摘要", metric.description())
+            for (metric in i.metrics) fact(
+                metric.key,
+                "同源手环摘要",
+                metric.description(),
+                fields(
+                    "value" to metric.value,
+                    "unit" to metric.unit,
+                    "referenceMedian" to metric.median,
+                    "referenceDays" to metric.samples,
+                    "windowDays" to metric.windowDays,
+                    "delta" to metric.delta,
+                ),
+            )
+            if ("SLEEP" !in labels && today?.sleepMinutes != null)
+                fact(
+                    "SLEEP",
+                    "手环主睡眠",
+                    "主睡眠 ${today.sleepMinutes} 分钟，个人参照未提供。",
+                    fields("value" to today.sleepMinutes, "unit" to "分钟", "referenceMedian" to null),
+                )
             today
                 ?.sleepEnd
                 ?.takeIf { it <= stamp }
@@ -165,25 +192,50 @@ internal object AnalysisInput {
                     )
                     .mapNotNull { (k, v) -> v?.let { "$k $it 分钟" } }
             if (sleepParts.isNotEmpty()) fact("PHASES", "手环摘要", sleepParts.joinToString("，"))
-            today?.lastSync?.let { fact("SYNC", "手环", "最近同步距今 ${age(it)} 分钟，独立于实际采样。") }
+            today
+                ?.lastSync
+                ?.takeIf { it <= stamp }
+                ?.let {
+                    fact(
+                        "SYNC",
+                        "手环",
+                        "最近同步距今 ${age(it)} 分钟，独立于实际采样。",
+                        fields("syncAgeMinutes" to age(it)),
+                    )
+                }
             if (board.steps != null)
                 fact(
                     "STEPS",
                     "累计记录",
                     "今日已记录 ${board.steps} 步。${board.stepReference.orEmpty()}无法确认连续坐姿。",
+                    fields(
+                        "steps" to board.steps,
+                        "sampleAgeMinutes" to
+                            today?.activitySampleMs?.takeIf { it <= stamp }?.let(::age),
+                    ),
                 )
             val pulseTime =
-                listOfNotNull(today?.latestHrMs, sources.platform.pulse?.ms)
+                listOfNotNull(
+                        today?.latestHrMs?.takeIf { today.latestHr != null },
+                        sources.platform.pulse?.ms,
+                    )
                     .filter { it <= stamp }
                     .maxOrNull()
             if (pulseTime != null) {
                 val beats =
-                    if (today?.latestHrMs == pulseTime) today.latestHr
+                    if (today?.latestHrMs == pulseTime && today.latestHr != null) today.latestHr
                     else sources.platform.pulse?.bpm
                 fact(
                     "PULSE",
                     "最近一次样本",
                     "距今 ${age(pulseTime)} 分钟测得 $beats 次/分，${board.body.pulseContext}。不能替代静息心率。",
+                    fields(
+                        "bpm" to beats,
+                        "sampleAgeMinutes" to age(pulseTime),
+                        "from" to
+                            if (today?.latestHrMs == pulseTime && today.latestHr != null) "BAND"
+                            else "PLATFORM",
+                    ),
                 )
             }
             if (today?.lastStepMs != null || today?.activitySampleMs != null) {
@@ -209,6 +261,7 @@ internal object AnalysisInput {
                     "BURN",
                     "设备估算",
                     "今日活动消耗 ${board.activeKcal?:"未知"} 千卡，总消耗 ${board.totalKcal?:"未知"} 千卡。不可相加。",
+                    fields("activeKcal" to board.activeKcal, "totalKcal" to board.totalKcal),
                 )
             markers.addAll(
                 listOf(
@@ -229,6 +282,12 @@ internal object AnalysisInput {
                 "EYES",
                 "手机观测与工作推算",
                 "手机 ${board.phoneMinutes?:"未知"} 分钟，按已经过去的工作时段估计电脑 ${board.computerMinutes} 分钟，去重后今天 ${board.screenMinutes} 分钟，最近一段 ${board.boutMinutes} 分钟。",
+                fields(
+                    "phoneObservedMinutes" to board.phoneMinutes,
+                    "computerEstimatedMinutes" to board.computerMinutes,
+                    "unionMinutes" to board.screenMinutes,
+                    "currentMinutes" to board.visualMinutes,
+                ),
             )
             if (board.phoneMinutes != null || board.computerMinutes > 0)
                 fact(
@@ -236,7 +295,18 @@ internal object AnalysisInput {
                     "今天可见的用屏区间",
                     "近半小时用屏 ${board.screen30} 分钟，近一小时 ${board.screen60} 分钟，近两小时 ${board.screen120} 分钟，当前连续用屏 ${board.visualMinutes} 分钟。本人报告的非电脑时段已扣除，不据此推定已休息。",
                 )
-            fact("MEDIA", "播放会话", board.music.exposureFact())
+            fact(
+                "MEDIA",
+                "播放会话",
+                board.music.exposureFact(),
+                fields(
+                    "connected" to (board.music.granted && board.music.connected),
+                    "totalSeconds" to board.music.seconds,
+                    "playingSeconds" to board.music.playingSeconds,
+                    "includedBackgroundSeconds" to
+                        board.music.seconds?.let { board.music.backgroundSeconds },
+                ),
+            )
             markers.addAll(
                 listOf(
                     board.screen.authorized,
@@ -263,6 +333,12 @@ internal object AnalysisInput {
                         "R$n",
                         "本人报告（按记录从新到旧）",
                         "记录于 ${age(a.ms)} 分钟前 · ${InputMeaning.redact(a.change.label)}",
+                        fields(
+                            "reportedAgeMinutes" to age(a.ms),
+                            "kind" to a.change.kind.name,
+                            "degree" to a.change.degree.name,
+                            "cleared" to a.change.resolved,
+                        ),
                     )
                 }
             if (journal.earlier.isNotEmpty())
@@ -287,6 +363,12 @@ internal object AnalysisInput {
                     meal.key,
                     if (meal.previousDay) "前一日餐食，勿计入今天" else "今日餐食",
                     meal.describe(minute, age(meal.event.ms)),
+                    fields(
+                        "day" to if (meal.previousDay) "YESTERDAY" else "TODAY",
+                        "reportedAgeMinutes" to age(meal.event.ms),
+                        "energySource" to meal.event.data.energy?.origin?.name,
+                        "needsEstimate" to meal.needsEstimate,
+                    ),
                 )
             }
             fun amount(id: String, name: String, x: Amount, unit: String) {
@@ -305,7 +387,20 @@ internal object AnalysisInput {
                         x.recorded != null -> "，另有未记量的饮水"
                         else -> ""
                     }
-                fact(id, "本人及健康平台", "今日$name 已知部分 $recorded$typical$unknown。")
+                fact(
+                    id,
+                    "本人及健康平台",
+                    "今日$name 已知部分 $recorded$typical$unknown。",
+                    fields(
+                        "recorded" to x.recorded,
+                        "unit" to unit,
+                        "hasUnquantified" to x.unquantified,
+                        "estimatedLow" to x.estimates?.first,
+                        "estimatedHigh" to x.estimates?.last,
+                        "referenceMedian" to x.typical,
+                        "referenceDays" to x.samples,
+                    ),
+                )
             }
             fact(
                 "DRINK",
@@ -315,6 +410,10 @@ internal object AnalysisInput {
                         (board.lastDrinkMinute?.let { "距上次饮水记录或确认 ${minute-it} 分钟，确认不代表已知饮水量。" }
                             ?: "今日饮水记录为空，按本人提示词中的饮水约定处理。")
                 else "不安排饮水提醒。",
+                fields(
+                    "allowed" to p.waterAllowed,
+                    "minutesSinceLastRecord" to board.lastDrinkMinute?.let { minute - it },
+                ),
             )
             board.hydration?.let { h ->
                 fact(
@@ -457,6 +556,7 @@ internal object AnalysisInput {
             if (settings.journal) {
                 add("N02")
                 add("N04")
+                if (p.waterAllowed) add("N05")
             }
             if (period == "晚间") {
                 add("N03")
@@ -471,10 +571,36 @@ internal object AnalysisInput {
                     labels[k.id] = k.claim
                     JSONObject().put("id", k.id).put("claim", k.claim).put("limit", k.limit)
                 }
+        val domains = AI_DOMAINS.filterKeys(settings::inScope)
+        val quantities = JSONObject().put("durationUnit", "seconds")
+        if ("N05" in labels)
+            knowledge.drinkReference?.let {
+                quantities.put(
+                    "water",
+                    fields(
+                        "minMl" to it.first,
+                        "maxMl" to it.last,
+                        "reference" to "N05",
+                        "adultConfirmed" to (p.age != Age.UNKNOWN),
+                    ),
+                )
+            }
+        val todayFoods =
+            if (settings.journal)
+                board.journal.mealInputs.filterNot { it.previousDay }.map { it.key }
+            else emptyList()
         return AnalysisContext(
             JSONObject()
                 .put("period", period)
-                .put("requiredDomains", JSONObject(AI_DOMAINS.filterKeys(settings::inScope)))
+                .put("requiredDomains", JSONObject(domains))
+                .put(
+                    "domainBasis",
+                    ModelContract.evidenceFor(domains.keys, personal, todayFoods, workout != null),
+                )
+                .put("allowedNotices", ModelContract.permittedNotifications(p, board, settings))
+                .put("actionUnits", quantities)
+                .put("minutesUntilBed", (p.night - minute).coerceAtLeast(0))
+                .put("requireFollowUp", p.reminders)
                 .put("mealIds", mealIds)
                 .put("afterWork", workout)
                 .put("facts", facts)

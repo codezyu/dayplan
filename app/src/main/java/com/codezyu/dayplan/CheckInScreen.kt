@@ -1,14 +1,22 @@
 package com.codezyu.dayplan
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
@@ -17,20 +25,58 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
-    val journal = vm.board?.journal ?: return
-    var text by remember { mutableStateOf("") }
+internal fun EntryTile(vm: Assistant) {
+    Tile {
+        Item("记一下", "饮食、感受或日程变化", DayIcons.EditCalendar, onClick = { vm.show(Panel.CHECKIN) }) {
+            FilledTonalButton(
+                onClick = { vm.saveReport(CheckIn(drinkUnknown = true), false) },
+                enabled = !vm.busy,
+                contentPadding = PaddingValues(horizontal = 12.dp),
+            ) {
+                Icon(DayIcons.Drop, null, Modifier.size(17.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("已喝水", fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CheckInScreen(vm: Assistant, d: Dashboard, scheduleFirst: Boolean = false) {
+    val journal = vm.board?.journal
+    if (journal == null) {
+        PanelPage("记一下", vm) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        return
+    }
+    var field by remember { mutableStateOf(TextFieldValue()) }
+    val text = field.text
+    val focus = remember { FocusRequester() }
     var revised by remember(text, journal.revision) { mutableStateOf<CheckIn?>(null) }
     val settings = vm.ai.settings
-    val local =
-        remember(text, journal.revision) {
-            CheckInParser.parse(
+    val input =
+        remember(
+            text,
+            journal.revision,
+            d.calendarToday.changes,
+            d.calendarTomorrow.changes,
+            d.profile,
+            vm.now.toLocalDate(),
+        ) {
+            DailyInput.parse(
                 text,
+                vm.now.toLocalDate(),
+                d.profile,
+                { day ->
+                    if (day == d.calendarTomorrow.plan.date) d.calendarTomorrow.changes
+                    else d.calendarToday.changes
+                },
                 journal.active.map { it.change.kind }.toSet(),
                 journal.lastUnknownDrink?.id,
             )
         }
-    val draft = revised ?: local
+    val draft = revised ?: input.local
+    var omitted by remember(text) { mutableStateOf(emptySet<java.time.LocalDate>()) }
+    val edits = input.edits.filterNot { it.date in omitted }
     val future =
         listOfNotNull(draft.drinkMinute, draft.offlineEnd).any {
             it > vm.now.toLocalTime().minuteOfDay()
@@ -46,34 +92,33 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
     var preview by remember(text) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val meaning =
-        remember(text, journal.revision, settings, vm.followUp) {
-            InputMeaning(text, journal, settings.journal, vm.followUp)
+        remember(input.observation, journal.revision, settings, vm.followUp) {
+            InputMeaning(input.observation, journal, settings.journal, vm.followUp)
         }
     val client = remember { GoClient() }
-    val request =
-        remember(meaning) { client.request(settings, PromptTask.UNDERSTAND, meaning.payload) }
-    val tomorrow = "明天" in text || "明日" in text || "明晚" in text
-    val target = if (tomorrow) d.calendarTomorrow else d.calendarToday
-    val edit =
-        if (text.isBlank() || !draft.empty) null
-        else IntentParser.parse(text, vm.now.toLocalDate(), d.profile, target.changes)
+    LaunchedEffect(Unit) { focus.requestFocus() }
     PanelPage(
-        "记一下",
+        if (scheduleFirst) "临时调整" else "记一下",
         vm,
         footer = {
             WideButton(
-                if (edit != null) "确认调整" else "确认记录",
-                (!draft.empty || edit != null) && !future && !running && !vm.busy,
+                when {
+                    edits.isEmpty() -> "确认记录"
+                    !draft.empty -> "确认记录并调整日程"
+                    else -> "确认调整"
+                },
+                (!draft.empty || edits.isNotEmpty()) && !future && !running && !vm.busy,
             ) {
                 kb?.hide()
-                if (edit != null)
+                if (edits.isNotEmpty())
                     vm.run(
                         onSaved = {
-                            vm.tab = 1
-                            vm.preview = tomorrow
+                            vm.refreshSources()
+                            vm.tab = if (draft.empty) 1 else 2
+                            vm.preview = edits.first().date != vm.now.toLocalDate()
                         }
                     ) {
-                        vm.app.engine.change(edit)
+                        vm.app.engine.saveInput(edits, draft)
                     }
                 else vm.saveReport(draft)
             }
@@ -81,28 +126,39 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
     ) {
         if (vm.followUp != null)
             Tile { Item("补充这条信息", vm.followUp.orEmpty(), DayIcons.AutoAwesome) }
-        else Label("说说当前感受、刚吃喝的东西或日程变化。可以把感受和饮食写在一起。")
         OutlinedTextField(
-            text,
+            field,
             {
-                text = it
+                field = it
                 vm.error = null
             },
-            modifier = Modifier.fillMaxWidth().testTag("check-in"),
-            placeholder = { Text("今晚吃了什么？现在感觉怎么样？") },
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("check-in"),
+            placeholder = { Text(if (scheduleFirst) "比如明天休假，或今晚加班到九点半" else "刚吃了碗面，有点困，今晚加班到九点半") },
             enabled = !running,
-            minLines = 3,
-            maxLines = 6,
+            minLines = 1,
+            maxLines = 4,
             shape = RoundedCornerShape(18.dp),
         )
         if (future) Label("只能更正今天已经发生的时段。", color = palette.error)
         if (emergency) UrgentHint()
-        if (edit != null) {
-            Tile { Item("调整日程", edit.summary, DayIcons.EditCalendar) }
-        } else if (text.isNotBlank()) {
+        if (edits.isNotEmpty()) {
+            Tile {
+                for (edit in edits) {
+                    PreviewLine(
+                        if (edit.date == vm.now.toLocalDate()) "今天" else "明天",
+                        edit.summary,
+                        running,
+                    ) {
+                        omitted = omitted + edit.date
+                        vm.error = null
+                    }
+                }
+            }
+        }
+        if (input.observation.isNotBlank()) {
             if (!draft.empty) {
-                SectionTitle(if (fromModel) "AI 识别结果" else "确认这次记录") {
-                    if (fromModel)
+                if (fromModel)
+                    SectionTitle("AI 识别结果") {
                         TextButton(
                             onClick = {
                                 revised = null
@@ -112,7 +168,7 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
                         ) {
                             Text("用本机结果")
                         }
-                }
+                    }
                 DraftSummary(
                     draft,
                     journal,
@@ -140,6 +196,12 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
                                     val result =
                                         withContext(Dispatchers.IO) {
                                             val key = vm.app.store.key() ?: return@withContext null
+                                            val request =
+                                                client.request(
+                                                    settings,
+                                                    PromptTask.UNDERSTAND,
+                                                    meaning.payload,
+                                                )
                                             client.complete(key, request)?.let(meaning::parse)
                                         }
                                     if (
@@ -166,17 +228,20 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
                         }
                     },
                 ) {
-                    Text(if (preview) "确认发送给 OpenCode Go" else "用 AI 理解和估算")
+                    Text(if (preview) "确认发送给 OpenCode Go" else "让 AI 补充识别")
                 }
                 if (preview) {
-                    Label("下面是本次将发送的文字和关联记录。请核对并移除不想分享的内容。")
-                    SelectionContainer { Label(meaning.payload.toString(2)) }
+                    Label("仅发送以下脱敏文字和已授权的相关记录，日程调整在本机处理。")
+                    SelectionContainer { Label(meaning.payload.getString("text")) }
+                    var full by remember { mutableStateOf(false) }
+                    TextButton({ full = !full }) { Text(if (full) "收起" else "查看完整发送内容") }
+                    if (full) SelectionContainer { Label(meaning.payload.toString(2)) }
                     TextButton(onClick = { preview = false }) { Text("取消发送") }
                 }
-            } else if (!d.hasKey) Label("当前使用本机识别。可在「档案 → OpenCode Go」配置 AI 理解和餐食估算。")
+            }
             if (draft.empty && !running) {
                 Label("暂时没有识别到记录。可换个说法，或直接把这句话作为体感记下。")
-                val short = InputMeaning.redact(text)
+                val short = InputMeaning.redact(input.observation)
                 TextButton(
                     onClick = {
                         revised =
@@ -188,23 +253,27 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
                     Text("记为本人感受")
                 }
             }
-            if (settings.enabled && settings.journal) Label("保存后，提取的记录会参与 AI 综合分析。原输入框内容不会单独保存。")
+            if (settings.enabled && settings.journal) Label("保存后，确认的记录将参与 AI 分析。")
         }
         if (text.isBlank()) {
-            SectionTitle("试试这样说")
-            Tile {
-                listOf(
-                        "今晚吃了一碗米饭和两个鸡蛋，现在有点恶心",
-                        "有点饿，能等到晚饭，眼睛也有点酸",
-                        "刚喝了 300 毫升水",
-                        "我感觉有点恶心",
-                        "刚喝过水",
-                        "今天很清醒，刚才 45 分钟是线下会议",
-                        "今晚加班到九点半",
-                    )
-                    .forEach { example -> Item(example, onClick = { text = example }) }
+            Label("饮食、感受和日程可以写在一起，确认后再保存。")
+            val examples =
+                if (scheduleFirst) listOf("明天休假", "今晚加班到九点半", "下午三点到四点开会")
+                else listOf("刚喝了 300 毫升水", "有点困", "明天休假")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                for (example in examples) SuggestionChip(
+                    onClick = {
+                        field = TextFieldValue(example, TextRange(example.length))
+                        focus.requestFocus()
+                    },
+                    label = { Text(example) },
+                )
             }
-            if (journal.today.isNotEmpty()) JournalRows(vm, journal)
+            if (scheduleFirst) ScheduleEntries(vm, d)
+            else TextButton({ vm.show(Panel.ASK) }) { Text("管理已有调整和休假") }
         }
     }
 }
@@ -212,6 +281,19 @@ internal fun CheckInScreen(vm: Assistant, d: Dashboard) {
 @Composable
 internal fun UrgentHint() {
     Label("如果突发胸口紧压样疼痛或呼吸困难，请立即寻求急救，中国大陆可拨 120。不要等待 AI 回复。", color = palette.error)
+}
+
+@Composable
+private fun PreviewLine(category: String, value: String, locked: Boolean, remove: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Label(category, color = palette.primary)
+        Text(value, Modifier.weight(1f), fontSize = 15.sp)
+        TextButton(remove, enabled = !locked) { Text("移除") }
+    }
 }
 
 @Composable
@@ -224,6 +306,9 @@ private fun DraftSummary(
 ) {
     val target = journal.meals.firstOrNull { it.id == value.replacesMeal }
     Tile {
+        value.feelings.forEach { f ->
+            PreviewLine("感受", f.label, locked) { change(value.copy(feelings = value.feelings - f)) }
+        }
         if (value.foods.isNotEmpty() || value.energy != null) {
             Item(
                 value.foodDescription,
@@ -262,24 +347,30 @@ private fun DraftSummary(
                     end = "取消更正",
                     onClick = { if (!locked) change(value.copy(replacesMeal = null)) },
                 )
-            else
-                journal.meals.take(3).forEach { row ->
-                    Item(
-                        if (row.data.mealParts.size > 1)
-                            "更正 ${value.meal.takeIf{n->row.data.mealParts.any{p->p.name==n}}?: "整条餐食"}"
-                        else "更正 ${row.ms.localClock()} 的餐食",
-                        row.data.foods.joinToString("、"),
-                        onClick = {
-                            if (!locked)
-                                change(
-                                    value.copy(
-                                        replacesMeal = row.id,
-                                        meal = value.meal.ifBlank { row.data.meal },
-                                    )
-                                )
-                        },
-                    )
+            else if (journal.meals.isNotEmpty()) {
+                var corrections by remember(value.foods) { mutableStateOf(false) }
+                TextButton(onClick = { corrections = !corrections }, enabled = !locked) {
+                    Text(if (corrections) "收起更正" else "更正之前的一餐")
                 }
+                if (corrections)
+                    journal.meals.take(3).forEach { row ->
+                        Item(
+                            if (row.data.mealParts.size > 1)
+                                "更正 ${value.meal.takeIf{n->row.data.mealParts.any{p->p.name==n}}?: "整条餐食"}"
+                            else "更正 ${row.ms.localClock()} 的餐食",
+                            row.data.foods.joinToString("、"),
+                            onClick = {
+                                if (!locked)
+                                    change(
+                                        value.copy(
+                                            replacesMeal = row.id,
+                                            meal = value.meal.ifBlank { row.data.meal },
+                                        )
+                                    )
+                            },
+                        )
+                    }
+            }
         }
         if (value.drinkUnknown)
             Item(value.drinkTime + "已喝水", "只更新时间，不增加毫升数") {
@@ -326,16 +417,6 @@ private fun DraftSummary(
                         )
                     )
             }
-        value.feelings.forEach { f ->
-            Item(f.label, "本人感受") {
-                TextButton(
-                    enabled = !locked,
-                    onClick = { change(value.copy(feelings = value.feelings - f)) },
-                ) {
-                    Text("移除")
-                }
-            }
-        }
         value.preferences.forEach { pref ->
             Item(pref, "当前意愿") {
                 TextButton(
@@ -375,11 +456,15 @@ internal fun JournalRows(vm: Assistant, journal: Journal) {
             }
         }
     }
-    SectionTitle("今天的补充记录")
+    var all by remember(journal.today.size) { mutableStateOf(false) }
+    SectionTitle("今天的补充记录") {
+        if (journal.today.size > 2)
+            TextButton({ all = !all }) { Text(if (all) "收起" else "查看全部 ${journal.today.size} 条") }
+    }
     val assessed =
         journal.assessedMeals(vm.ai.review?.takeIf { it.day == vm.board?.plan?.date }?.result)
     Tile {
-        for (e in journal.today) {
+        for (e in if (all) journal.today else journal.today.take(2)) {
             val item = e.data
             val estimates = assessed.filter { it.input.event.id == e.id }
             val details =

@@ -36,7 +36,7 @@ fun DayScreen(vm: Assistant, activity: MainActivity) {
         vm.toast = null
     }
     BackHandler(vm.panel != null || vm.tab != 0) {
-        if (vm.panel != null) vm.show(null) else vm.tab = 0
+        if (vm.panel != null) vm.closePanel() else vm.tab = 0
     }
     Scaffold(
         containerColor = palette.background,
@@ -299,6 +299,7 @@ fun Home(vm: Assistant, d: Dashboard) {
         ) {
             Logo()
             Spacer(Modifier.weight(1f))
+            QuickHelp(vm)
             Text(
                 vm.now.format(shortDay),
                 color = palette.onSurfaceVariant,
@@ -308,65 +309,11 @@ fun Home(vm: Assistant, d: Dashboard) {
         }
         NowPanel(vm, d, block, next, offset)
         val measured = vm.board?.takeIf { it.plan == plan }
-        val upcoming =
-            measured
-                ?.nextAction
-                ?.takeIf { it.at >= offset }
-                ?.let { Advice("", it.at, it.text, "", "") }
-                ?: measured?.advice?.firstOrNull()?.takeIf {
-                    it.id != block.id && it.at >= offset && vm.ai.review == null && !vm.ai.pending
-                }
-        upcoming?.let { tip ->
-            Row(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.surface)
-                    .clickable { vm.tab = 2 }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(DayIcons.Vitality, null, Modifier.size(19.dp), tint = palette.primary)
-                Text(
-                    tip.at.clock(),
-                    fontSize = 14.sp,
-                    color = palette.primary,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(tip.title, Modifier.weight(1f), fontSize = 14.sp)
-                Icon(
-                    DayIcons.ChevronRight,
-                    null,
-                    Modifier.size(15.dp),
-                    tint = palette.onSurfaceVariant,
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = { vm.show(Panel.CHECKIN) },
-                modifier = Modifier.weight(1f).heightIn(min = 54.dp),
-                shape = RoundedCornerShape(17.dp),
-            ) {
-                Icon(DayIcons.Vitality, null, Modifier.size(19.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("记一下", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            }
-            FilledTonalButton(
-                onClick = { vm.show(Panel.ASK) },
-                modifier = Modifier.weight(1f).heightIn(min = 54.dp),
-                shape = RoundedCornerShape(17.dp),
-            ) {
-                Icon(DayIcons.EditCalendar, null, Modifier.size(19.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("临时调整", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
+        EntryTile(vm)
+        ReminderSummary(vm, d)
         if (vm.board?.journal?.urgent == true) UrgentHint()
-        if (vm.ai.pending) LinearProgressIndicator(Modifier.fillMaxWidth())
-        vm.ai.message?.let { Label(it) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionTitle("今日状态") { Label(calendar.plan.pace.label + "节奏 · " + calendar.decision) }
+            SectionTitle("今日状态") { TextButton(onClick = { vm.tab = 2 }) { Text("查看详情") } }
             Tile {
                 StateSummary(vm, d)
                 if (d.profile.activeKcalGoal != null && measured != null) {

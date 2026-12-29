@@ -20,7 +20,11 @@ internal class GoClient(
                 PromptTask.ANALYSE -> Prompts.analyse
             }
         val message =
-            JSONObject().put("task", task.name).put("format", protocol).put("data", payload)
+            JSONObject()
+                .put("contract", ModelContract.VERSION)
+                .put("task", task.name)
+                .put("format", protocol)
+                .put("data", payload)
         return JSONObject()
             .put("model", MODEL)
             .put("stream", false)

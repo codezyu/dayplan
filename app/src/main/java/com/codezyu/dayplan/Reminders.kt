@@ -76,7 +76,10 @@ class Reminders(private val context: Context) {
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
     }
 
-    fun dismiss() = notifications.cancel(1)
+    fun dismiss() {
+        (context.applicationContext as? DayApp)?.wrist?.connection?.cancelReminder(1)
+        notifications.cancel(1)
+    }
 
     fun cancel() {
         alarms.cancel(pending())
@@ -106,6 +109,9 @@ class Reminders(private val context: Context) {
             return false
         if (!available()) return false
         val test = cue.id == "test"
+        val slot = if (test) 2 else 1
+        val posted = System.currentTimeMillis()
+        val lifetime = if (test) 120_000L else 600_000L
         notifications.createNotificationChannel(
             NotificationChannel(CHANNEL, "日程提醒", NotificationManager.IMPORTANCE_DEFAULT)
         )
@@ -126,7 +132,8 @@ class Reminders(private val context: Context) {
                 .setStyle(Notification.BigTextStyle().bigText(cue.body))
                 .setContentIntent(entry)
                 .setAutoCancel(true)
-                .setTimeoutAfter(if (test) 120_000L else 600_000L)
+                .setWhen(posted)
+                .setTimeoutAfter(lifetime)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
         val care = cue.id.startsWith("care-")
         if (cue.item?.fixed == false || care || cue.waterFeedbackId != null) {
@@ -161,11 +168,11 @@ class Reminders(private val context: Context) {
                 button(Response.SKIP, "跳过")
             }
         }
-        notifications.notify(if (test) 2 else 1, builder.build())
+        notifications.notify(slot, builder.build())
         (context.applicationContext as? DayApp)
             ?.wrist
             ?.connection
-            ?.offerReminder(cue.at.clock() + "  " + cue.title, cue.body)
+            ?.offerReminder(cue.at.clock() + "  " + cue.title, cue.body, slot, posted, lifetime)
         return true
     }
 }

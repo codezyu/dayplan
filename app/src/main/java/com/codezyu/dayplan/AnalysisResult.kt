@@ -142,19 +142,16 @@ internal data class AnalysisResult(
                             o.textOrNull(extra).orEmpty(),
                             basis(o),
                         )
-                    val findings =
-                        json.getJSONArray("assessments").objects().map {
-                            finding(it, "state", "unknown")
-                                .copy(
-                                    domain = it.textOrNull("id")?.uppercase(),
-                                    reason = it.optString("reason"),
-                                    suggestion = it.optString("suggestion"),
-                                )
-                        }
-                    require(findings.isNotEmpty())
                     val coverage = Coverage(context)
+                    coverage.add(json)
+                    val findings = coverage.findings()
+                    require(findings.isNotEmpty())
+                    findings
+                        .flatMap { it.ids }
+                        .forEach { labels[it] = context.evidence.getValue(it) }
+                    val decisions = coverage.decisions
                     val advice = json.getJSONObject("action")
-                    val action = finding(advice, "text", "reason")
+                    val main = finding(advice, "text", "reason")
                     val kind = ActionKind.valueOf(advice.getString("kind").uppercase())
                     require(kind != ActionKind.WORKOUT)
                     val holds =
@@ -168,6 +165,27 @@ internal data class AnalysisResult(
                                 )
                         }
                     val delivery = Delivery.valueOf(json.getString("delivery").uppercase())
+                    val action =
+                        main.copy(
+                            label =
+                                requireNotNull(
+                                    ModelContract.actionText(
+                                        advice,
+                                        kind,
+                                        context.payload,
+                                        delivery == Delivery.NOTIFY,
+                                    )
+                                )
+                        )
+                    val delay = json.whole("remindInMinutes")?.takeIf { it in 0..DAY }
+                    if (delivery == Delivery.NOTIFY) {
+                        require(
+                            delay != null &&
+                                delay < (context.payload.whole("minutesUntilBed") ?: DAY) &&
+                                coverage.permitted(kind) &&
+                                holds.none { it.kind == kind }
+                        )
+                    }
                     val plan = json.optJSONObject("plan") ?: JSONObject()
                     val shift = plan.optJSONObject("move")
                     val moveId = shift?.let { context.movable.getValue(it.getString("target")) }
@@ -192,11 +210,29 @@ internal data class AnalysisResult(
                             target,
                         )
                     if (intent.adjusts) basis(plan)
+                    if (
+                        delivery == Delivery.NOTIFY &&
+                            intent.holdActivity &&
+                            kind == ActionKind.MOVEMENT
+                    )
+                        return null
                     val raw = json.optJSONArray("reminders")
                     val reminders =
-                        raw.validRows().mapNotNull(PlannedNotice::parse).filter {
-                            it.kind != ActionKind.WORKOUT && coverage.valid(it.refs)
+                        raw.validRows().mapNotNull(coverage::notice).filter {
+                            coverage.valid(it.refs)
                         }
+                    val suppressed = holds.mapNotNull { it.kind }.toSet()
+                    val directed = decisions.mapNotNull { it.notice }
+                    val notices =
+                        (directed + reminders)
+                            .filter {
+                                it.kind !in suppressed &&
+                                    !(it.kind == ActionKind.MOVEMENT && intent.holdActivity) &&
+                                    !(delivery == Delivery.NOTIFY &&
+                                        kind == it.kind &&
+                                        delay == it.delay)
+                            }
+                            .distinctBy { it.kind to it.delay }
                     AnalysisResult(
                         findings,
                         action,
@@ -207,14 +243,22 @@ internal data class AnalysisResult(
                         json.optJSONArray("reviewOn").strings(),
                         labels,
                         intent,
-                        remindInMinutes = json.whole("remindInMinutes")?.coerceIn(0, DAY) ?: 0,
-                        reminders = reminders,
+                        remindInMinutes = delay ?: 0,
+                        reminders = notices,
                         // A missing or truncated list cannot cancel pending actions.
-                        replacesReminders = raw != null && raw.length() == reminders.size,
+                        replacesReminders =
+                            raw != null &&
+                                raw.length() == reminders.size &&
+                                coverage.decisionsComplete,
                         requested = coverage.domains,
                         afterWork = coverage.workout(json),
                         mealIds = coverage.meals,
-                        nextReview = json.whole("nextReviewInMinutes")?.takeIf { it in 1..DAY },
+                        nextReview =
+                            listOfNotNull(
+                                    json.whole("nextReviewInMinutes")?.takeIf { it in 1..DAY },
+                                    decisions.mapNotNull { it.reviewIn }.minOrNull(),
+                                )
+                                .minOrNull(),
                         mealEstimates =
                             json
                                 .optJSONArray("mealEstimates")

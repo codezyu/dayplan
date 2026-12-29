@@ -633,7 +633,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
 }
 
 /** Android Keystore key is local to this installation. */
-private object Keeper {
+internal object Keeper {
     private const val ALIAS = "dayplan.go"
 
     private fun key(): SecretKey {

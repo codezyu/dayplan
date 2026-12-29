@@ -121,7 +121,10 @@ internal class NoticeState(val date: LocalDate) {
                 if (it.kind == ActionKind.WORKOUT)
                     workout == null ||
                         (later[it.kind] == it.due && workout.decision == WorkoutDecision.MOVE)
-                else !decision.replacesReminders || later[it.kind] == it.due
+                else
+                    later[it.kind] == it.due ||
+                        (!decision.replacesReminders &&
+                            queued.none { fresh -> fresh.kind == it.kind && fresh.due == it.due })
             }
         queue =
             (retained +
@@ -134,8 +137,10 @@ internal class NoticeState(val date: LocalDate) {
                         })
                 .distinctBy { it.kind to it.due }
                 .sortedBy { it.due }
-        if (decision.replacesReminders || decision.nextReview != null)
-            reviewAt = decision.nextReview?.let { maxOf(minute + 1, requestedAt + it) }
+        val review = decision.nextReview?.let { maxOf(minute + 1, requestedAt + it) }
+        reviewAt =
+            if (decision.replacesReminders) review
+            else listOfNotNull(reviewAt?.takeIf { it > minute }, review).minOrNull()
     }
 
     private fun encodeItems(values: List<ModelNotice>) =

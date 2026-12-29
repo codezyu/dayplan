@@ -12,7 +12,8 @@ import java.io.IOException
 open class BandError(message:String):IOException(message)
 
 internal class CommandRejected(val service:Int,val command:Int,val status:Int):
-    BandError("手环拒绝指令（%02X/%02X · %X）".format(service,command,status))
+    BandError(if(status==NO_PERMISSION) "$CONTROL_DENIED（%02X/%02X · 100004）".format(service,command)
+        else "手环拒绝指令（%02X/%02X · %X）".format(service,command,status))
 
 internal class LinkTimeout:BandError("读取连接参数超时（01/01），请将手环靠近手机并确认其他运动应用已断开。")
 internal class ResponseTimeout(service:Int,command:Int):
@@ -64,6 +65,8 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
     var stressFileV2=false
     internal var watchfaceListMode:Byte?=null
     internal var unfinishedUpload=false
+    internal var ownerError:String?=null
+        private set
     fun hasExtension(n:Int) = ((extensions.getOrNull(n/8)?.toInt() ?: 0) and (1 shl (n%8))) != 0
     var power: Int?=null
         private set
@@ -161,7 +164,7 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
         params.pinCode=pin.pinCode
     }
 
-    suspend fun identify() {
+    internal suspend fun identify(owner:BandOwner?=null,deviceName:String="HUAWEI Band 8") {
         report("正在读取电量与设备能力")
         firmware=optional { (ask(DeviceConfig.ProductInfo.Request(params, GB.HuaweiDeviceType.BLE)) as DeviceConfig.ProductInfo.Response).softwareVersion }
         optional { ask(DeviceConfig.TimeRequest(params)) }
@@ -187,6 +190,12 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
         }
         if(supports(1,0x37)) optional {
             extensions=(ask(DeviceConfig.ExpandCapability.Request(params)) as DeviceConfig.ExpandCapability.Response).expandCapabilities ?: byteArrayOf()
+        }
+        // A control failure must not prevent access to the user's existing health records.
+        if(owner!=null) {
+            try { setupOwner(owner,deviceName) }
+            catch(e:BandError) { ownerError=e.message }
+            catch(_:HuaweiPacket.ParseException) { ownerError="手环未确认账号核对结果" }
         }
         if(supports(1,0x31)) optional {
             val settings=ask(DeviceConfig.SettingRelated.Request(params)) as DeviceConfig.SettingRelated.Response

@@ -40,6 +40,74 @@ class StateReminderTest {
         )
 
     @Test
+    @SdkSuppress(minSdkVersion = 33)
+    fun aListeningDecisionPostsAnActionEvenWhenTheMainActionStaysInApp() {
+        assumeTrue(app.store.profile() == null)
+        try {
+            instrumentation.uiAutomation.grantRuntimePermission(
+                app.packageName,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val at = sunday.atMinute(590)
+            assertNull(app.engine.setProfile(profile.copy(reminders = false), at).error)
+            val board = app.engine.refresh(at, false)!!
+            val turn =
+                AnalysisContext(
+                    org.json.JSONObject(
+                        """{"requireFollowUp":true,"requiredDomains":{"EARS":"耳朵"},"actionUnits":{"durationUnit":"seconds"}}"""
+                    ),
+                    mapOf("MEDIA" to "后台播放"),
+                    setOf("MEDIA"),
+                    emptyMap(),
+                    "test",
+                    at,
+                )
+            val reply =
+                org.json.JSONObject(
+                    """{"assessments":[{"id":"EARS","state":"持续播放","reason":"仍在播放","suggestion":"暂停一会","basis":["MEDIA"],"followUp":{"mode":"NOTIFY","kind":"QUIET","text":"暂停播放，安静休息","durationSeconds":300,"inMinutes":0,"reviewInMinutes":25}}],"action":{"kind":"ROUTINE","text":"查看日程","basis":["MEDIA"]},"delivery":"IN_APP","reminders":[]}"""
+                )
+            val report = AnalysisResult.parse(reply, turn)!!
+            ActionOutput(app).update(profile, board, 590, null, report)
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val cutoff = SystemClock.elapsedRealtime() + 5000
+            while (
+                manager.activeNotifications.none { it.id == 1 } &&
+                    SystemClock.elapsedRealtime() < cutoff
+            ) SystemClock.sleep(50)
+            val notification = manager.activeNotifications.single { it.id == 1 }.notification
+            assertTrue(
+                notification.extras.getString(Notification.EXTRA_TITLE)!!.contains("暂停播放，安静休息 5 分钟")
+            )
+            assertEquals(615, app.store.notificationState(sunday).reviewAt)
+            assertEquals(590, app.store.notificationState(sunday).sent[ActionKind.QUIET])
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
+    fun oneConfirmationCommitsTheCalendarAndReportTogetherOrNeither() {
+        assumeTrue(app.store.profile() == null)
+        try {
+            val at = sunday.plusDays(1).atMinute(750)
+            val p = profile.copy(reminders = false)
+            assertNull(app.engine.setProfile(p, at).error)
+            val date = at.toLocalDate()
+            val input = DailyInput.parse("刚喝过水，明天休假，上午九点到十点开会", date, p, { Changes() })
+            assertEquals(2, input.edits.size)
+            val before = app.store.read(date.plusDays(1))!!.changes
+            assertNotNull(app.engine.saveInput(input.edits, input.local, at).error)
+            assertEquals(before, app.store.read(date.plusDays(1))!!.changes)
+            assertTrue(app.store.checkIns(0, Long.MAX_VALUE).isEmpty())
+            assertNull(app.engine.saveInput(input.edits.take(1), input.local, at).error)
+            assertEquals(false, app.store.read(date.plusDays(1))!!.changes.workday)
+            assertTrue(app.store.checkIns(0, Long.MAX_VALUE).single().data.drinkUnknown)
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
     fun reportedScheduleSurvivesDatabaseRoundTrip() {
         assumeTrue(app.store.profile() == null)
         try {

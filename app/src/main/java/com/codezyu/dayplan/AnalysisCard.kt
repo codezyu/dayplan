@@ -83,7 +83,8 @@ private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) 
                 TextButton({ expanded = !expanded }) { Text(if (expanded) "收起" else "依据") }
             }
             Text(r.action.label, fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 27.sp)
-            Label(r.applied, color = palette.primary)
+            if (!expanded && r.action.detail.isNotBlank()) Label(r.action.detail)
+            if (expanded || history) Label(r.applied, color = palette.primary)
             if (history && r.delivery == Delivery.NOTIFY && r.remindInMinutes > 0)
                 Label("建议在 ${(review.minute+r.remindInMinutes).clock()} 提醒，到时根据最新状态复核。")
             if (history && r.unpriced.isNotEmpty()) Label("本轮有 ${r.unpriced.size} 条餐食没有估算结果")
@@ -106,7 +107,7 @@ private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) 
                 if (r.reviewOn.isNotEmpty()) Label("下次留意 · " + r.reviewOn.joinToString("、"))
             }
             if (review.effect != null) Label("已反馈 · ${review.effect.label}")
-            else if (!history) {
+            else if (!history && expanded) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ActionEffect.entries.forEach { effect ->
                         FilterChip(

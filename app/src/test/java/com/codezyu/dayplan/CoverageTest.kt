@@ -27,6 +27,123 @@ class CoverageTest {
             .put("basis", JSONArray().put(ref))
 
     @Test
+    fun domainDecisionsAreGroundedAndMissingDecisionsOnlyRepairTheirOwnSection() {
+        val turn =
+            context.copy(
+                payload =
+                    JSONObject()
+                        .put("requireFollowUp", true)
+                        .put(
+                            "requiredDomains",
+                            JSONObject().put("EARS", "耳朵").put("MIND", "精神").put("WATER", "水分"),
+                        )
+            )
+        val first =
+            JSONObject(
+                    """{"action":{"text":"继续工作","kind":"ROUTINE","basis":["DAY"]},"delivery":"IN_APP","reminders":[],"nextReviewInMinutes":80}"""
+                )
+                .put(
+                    "assessments",
+                    JSONArray()
+                        .put(
+                            fact("EARS")
+                                .put(
+                                    "followUp",
+                                    JSONObject(
+                                        """{"mode":"NOTIFY","kind":"QUIET","inMinutes":12,"text":"暂停播放","reviewInMinutes":33}"""
+                                    ),
+                                )
+                        )
+                        .put(
+                            fact("WATER", "DRINK")
+                                .put(
+                                    "followUp",
+                                    JSONObject("""{"mode":"REVIEW","reviewInMinutes":24}"""),
+                                )
+                        )
+                        .put(fact("MIND")),
+                )
+        val cover = Coverage(turn)
+        cover.add(first)
+        assertEquals(3, cover.findings().size)
+        assertEquals(
+            listOf("MIND"),
+            cover.repair()!!.getJSONObject("requiredDomains").keys().asSequence().toList(),
+        )
+        val partial = AnalysisResult.parse(cover.merge(first), turn)!!
+        assertFalse(partial.replacesReminders)
+        assertEquals(24, partial.nextReview)
+        assertEquals("暂停播放", partial.reminders.single().text)
+        assertEquals(listOf("DAY"), partial.reminders.single().refs)
+        cover.add(
+            JSONObject()
+                .put(
+                    "assessments",
+                    JSONArray()
+                        .put(fact("MIND").put("followUp", JSONObject("""{"mode":"NONE"}""")))
+                        .put(fact("EARS").put("followUp", JSONObject("""{"mode":"NONE"}"""))),
+                )
+        )
+        assertNull(cover.repair())
+        val stored =
+            AnalysisResult.decode(AnalysisResult.parse(cover.merge(first), turn)!!.encode())
+        assertTrue(stored.replacesReminders)
+        val state = NoticeState(turn.time.toLocalDate())
+        state.adopt(stored, 670, requestedAt = 667)
+        assertEquals(ActionKind.QUIET, state.queue.single().kind)
+        assertEquals(679, state.queue.single().due)
+        assertEquals(691, state.reviewAt)
+    }
+
+    @Test
+    fun proseAndIncompleteOrOutOfScopeDecisionsCannotCreateReminders() {
+        val turn =
+            context.copy(
+                payload =
+                    JSONObject()
+                        .put("requireFollowUp", true)
+                        .put("requiredDomains", JSONObject().put("EARS", "耳朵"))
+            )
+        for (row in
+            listOf(
+                """{"mode":"NOTIFY","kind":"QUIET","inMinutes":0}""",
+                """{"mode":"NOTIFY","kind":"WORKOUT","text":"散步","inMinutes":12}""",
+                """{"mode":"REVIEW","reviewInMinutes":0}""",
+                """{"mode":"NOTIFY","kind":"QUIET","text":"安静片刻","inMinutes":-1}""",
+            )) {
+            val answer =
+                JSONObject(
+                        """{"action":{"text":"继续工作","kind":"ROUTINE","basis":["DAY"]},"delivery":"IN_APP","reminders":[]}"""
+                    )
+                    .put(
+                        "assessments",
+                        JSONArray()
+                            .put(
+                                fact("EARS")
+                                    .put("suggestion", "暂停播放")
+                                    .put("followUp", JSONObject(row))
+                            )
+                            .put(
+                                fact("WATER")
+                                    .put(
+                                        "followUp",
+                                        JSONObject(
+                                            """{"mode":"NOTIFY","kind":"WATER","text":"喝水","inMinutes":0}"""
+                                        ),
+                                    )
+                            ),
+                    )
+            val cover = Coverage(turn)
+            cover.add(answer)
+            assertNotNull(cover.repair())
+            val result = AnalysisResult.parse(cover.merge(answer), turn)!!
+            assertTrue(result.reminders.isEmpty())
+            assertNull(result.nextReview)
+            assertFalse(result.replacesReminders)
+        }
+    }
+
+    @Test
     fun repairRequestsMissingDomainsAndUnpricedMealsOnly() {
         val first =
             JSONObject(

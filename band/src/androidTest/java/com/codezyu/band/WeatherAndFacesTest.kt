@@ -28,6 +28,9 @@ class WeatherAndFacesTest {
         var weatherReceipt: Int?=100000
         val listErrors=mutableMapOf<Int,Int>()
         var rejectNames=false
+        var locked=false
+        var rejectOwner=false
+        var alarmError:Int?=null
         val listModes get()=sent.filter { it.serviceId.toInt()==0x27 && it.commandId.toInt()==2 }
             .map { it.tlv.getByte(6).toInt() }
         val session=Session(this,identity) {}
@@ -35,7 +38,16 @@ class WeatherAndFacesTest {
         override suspend fun send(bytes:ByteArray,maxBlock:Int) { sent.addAll(frames.accept(bytes)) }
         override suspend fun read():ByteArray {
             val command=sent.last()
-            val fields=when(command.serviceId.toInt() to command.commandId.toInt()){
+            val pair=command.serviceId.toInt() to command.commandId.toInt()
+            val fields=if(locked && pair in setOf(8 to 3,39 to 2,55 to 1,40 to 2)) HuaweiTLV().put(127,100004)
+            else when(pair){
+                0x1a to 5 -> {
+                    if(!rejectOwner) locked=false
+                    HuaweiTLV().put(127,if(rejectOwner) 100004 else 100000)
+                }
+                8 to 3 -> alarmError?.let { HuaweiTLV().put(127,it) }
+                    ?: HuaweiTLV().put(0x81,HuaweiTLV().put(0x82,
+                        Alarms.EventAlarm(1,true,7,30,31,"起床").asTlv()))
                 15 to 9 -> HuaweiTLV().put(127,weatherStart)
                 15 to 2 -> HuaweiTLV().put(1,weatherCapabilities.toByte())
                 15 to 6 -> HuaweiTLV().put(1,7.toShort())
@@ -56,6 +68,60 @@ class WeatherAndFacesTest {
             }.serialize().single()
         }
         override fun close()=Unit
+    }
+
+    @Test fun existingPairingIsCheckedWithoutSendingAnOwnerOrReplayingEdits()=runBlocking {
+        val device=PeripheralFixture().apply { locked=true }
+        val s=device.session
+        s.extensions=ByteArray(10).apply { this[9]=0x80.toByte() }
+        val check=s.checkControls()
+        assertTrue(check.denied)
+        assertFalse(check.verified)
+        val locate=runCatching { s.locate(1500) }.exceptionOrNull()
+        assertTrue(locate is CommandRejected && locate.status==NO_PERMISSION)
+        assertTrue(device.sent.all { it.serviceId.toInt() in setOf(8,39,55) })
+        assertEquals(1,device.sent.count { it.serviceId.toInt()==55 })
+        assertTrue(device.sent.none { it.serviceId.toInt()==8 && it.commandId.toInt()==1 })
+    }
+
+    @Test fun ownerSetupUsesAdvertisedCapabilitiesAndExplicitConsentThenVerifiesActualReads()=runBlocking {
+        val device=PeripheralFixture().apply { locked=true }
+        val s=device.session
+        s.commands[26]=setOf(5,6)
+        s.commands[1]=setOf(0x30)
+        s.extensions=ByteArray(22).apply { this[13]=0x20; this[21]=0x10 }
+        val owner=BandOwner("12345678901234567",false)
+        s.setupOwner(owner,"HUAWEI Band 8")
+        assertEquals(listOf(26 to 5,1 to 62),device.sent.map {it.serviceId.toInt() to it.commandId.toInt()})
+        assertEquals(owner.number,device.sent.first().tlv.getString(1))
+        assertEquals(1,device.sent.first().tlv.getAsInteger(3))
+        val check=s.checkControls()
+        assertTrue(check.verified)
+        assertFalse(check.denied)
+        assertEquals("起床",check.alarms!!.single().name)
+        assertEquals("测试表盘",check.faces!!.single().title)
+        device.sent.clear()
+        s.setupOwner(BandOwner(owner.number,true),"HUAWEI Band 8")
+        assertEquals(listOf(26 to 5,1 to 48,1 to 62),device.sent.map {it.serviceId.toInt() to it.commandId.toInt()})
+    }
+
+    @Test fun rejectionDoesNotContinueSetupAndPartialReadsRemainSeparate()=runBlocking {
+        val device=PeripheralFixture().apply { rejectOwner=true }
+        val s=device.session
+        val owner=BandOwner("12345678901234567",true)
+        assertTrue(runCatching { s.setupOwner(owner,"band") }.exceptionOrNull() is BandError)
+        assertTrue(device.sent.isEmpty())
+        s.commands[26]=setOf(5,6)
+        s.commands[1]=setOf(0x30)
+        val failure=runCatching { s.setupOwner(owner,"band") }.exceptionOrNull()
+        assertTrue(failure is CommandRejected && failure.status==NO_PERMISSION)
+        assertFalse(failure!!.message.orEmpty().contains(owner.number))
+        assertEquals(1,device.sent.size)
+        device.alarmError=100004
+        val partial=s.checkControls()
+        assertTrue(partial.denied)
+        assertNull(partial.alarms)
+        assertNotNull(partial.faces)
     }
 
     @Test fun weatherNegotiatesCapabilitiesAndSendsOnlyWhenEnabled()=runBlocking {
@@ -149,7 +215,7 @@ class WeatherAndFacesTest {
         device.listErrors[3]=0x186a4
         device.listErrors[1]=0x186a4
         val error=runCatching { device.session.faces() }.exceptionOrNull()
-        assertTrue(error is BandError && error.message.orEmpty().contains("27/02 · 186A4"))
+        assertTrue(error is CommandRejected && error.status==NO_PERMISSION && error.message.orEmpty().contains("27/02 · 100004"))
         assertEquals(listOf(3,1),device.listModes)
         assertEquals(2,device.sent.size)
     }

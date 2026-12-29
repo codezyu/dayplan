@@ -129,6 +129,110 @@ class AssistantScreenTest {
     }
 
     @Test
+    fun commonActionsHaveOneEntryAndNestedSettingsReturnToTheReminderScreen() {
+        assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        try {
+            assertNull(app.engine.setProfile(Profile(reminders = true)).error)
+            ActivityScenario.launch(MainActivity::class.java).use {
+                press("怎么用")
+                visible(By.text("日常只看「此刻」"))
+                press("提醒设置")
+                visible(By.text("日程与状态提醒"))
+                press("连接华为手环")
+                visible(By.text("连接华为手环 8"))
+                visible(By.desc("返回")).click()
+                visible(By.text("手机通知"))
+                visible(By.desc("返回")).click()
+                press("档案")
+                visible(By.text("提醒设置"))
+                visible(By.text("华为手环"))
+                visible(By.text("固定作息"))
+                assertFalse(device.hasObject(By.text("清除本机档案和记录")))
+            }
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
+    fun allLegacyRefusalsLeadToOneReadOnlyCheckAndOwnerEntryRequiresConsent() {
+        assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        val example = "12345678901234567"
+        try {
+            assertNull(app.engine.setProfile(Profile(reminders = false)).error)
+            val encrypted = app.protectBandOwner(example)
+            assertFalse(encrypted.contains(example))
+            assertEquals(example, app.readBandOwner(encrypted))
+            val failed =
+                com.codezyu.band.BandState(
+                    address = "00:00:00:00:00:01",
+                    edits =
+                        com.codezyu.band.DeviceEdits(
+                            failures =
+                                mapOf(
+                                    "读取表盘" to "手环拒绝读取已安装的表盘（27/02 · 186A4）",
+                                    "安装表盘" to "手环拒绝开始安装（28/02 · 100004）",
+                                    "读取闹钟" to "手环拒绝指令（08/03 · 186A4）",
+                                )
+                        ),
+                )
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                visible(By.text("记一下"))
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DayTheme {
+                            androidx.compose.foundation.layout.Column {
+                                com.codezyu.band.ui.Status(failed, com.codezyu.band.ui.Page.FACES)
+                                com.codezyu.band.ui.ControlAccess(app.wrist, failed)
+                            }
+                        }
+                    }
+                }
+                visible(By.text("检查控制权限"))
+                assertFalse(device.hasObject(By.textContains("186A4")))
+                assertFalse(device.hasObject(By.textContains("100004")))
+                press("核对原账号")
+                editor().text = example
+                visible(By.textContains("可能触发手环重置"))
+                // The label has its own enabled semantics. Tapping it without consent must
+                // leave the form on screen and must never initiate a Bluetooth transaction.
+                press("连接并检查")
+                visible(By.text("核对原华为账号"))
+                press("取消")
+                visible(By.text("检查控制权限"))
+                assertFalse(app.wrist.state.value.ownerSaved)
+            }
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
+    fun aSingleEntryShowsACombinedPreviewAndCanKeepOnlyTheObservation() {
+        assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        try {
+            assertNull(app.engine.setProfile(Profile(reminders = false)).error)
+            ActivityScenario.launch(MainActivity::class.java).use {
+                press("记一下")
+                editor().text = "中午吃了碗面，有点恶心，明天休假"
+                visible(By.text("确认记录并调整日程"))
+                visible(By.text("按休息日安排"))
+                visible(By.text("轻微恶心"))
+                val buttons = device.findObjects(By.text("移除").pkg(app.packageName))
+                buttons.minBy { it.visibleBounds.top }.click()
+                press("确认记录")
+                visible(By.text("已缓解"))
+                val data = app.store.checkIns(0, Long.MAX_VALUE).single().data
+                assertEquals("午餐", data.meal)
+                assertEquals(Feeling.NAUSEA, data.feelings.single().kind)
+                assertNull(app.engine.snapshot()!!.calendarTomorrow.changes.workday)
+            }
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
     fun fixedRoutineHasThreeIndependentTimePickers() {
         assumeTrue(app.store.profile() == null && !app.store.hasKey())
         try {

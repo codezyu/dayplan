@@ -162,6 +162,6 @@ class WatchfaceTransferTest {
         assertTrue(failure is BandError && failure.message.orEmpty().contains("28/02 · 100004"))
         assertEquals(0,band.units)
         assertEquals(1,band.registrations)
-        assertTrue(band.session.unfinishedUpload)
+        assertFalse(band.session.unfinishedUpload)
     }
 }

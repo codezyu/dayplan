@@ -85,9 +85,9 @@ internal suspend fun Session.installFace(data:ByteArray,idleMillis:Long=30_000):
             packet.tlv?.getAsInteger(1,id.toInt() and 255)!=(id.toInt() and 255)) continue
         when (packet) {
             is FileUpload.FileInfoSend.Response -> {
-                if(packet.result==100004) throw BandError("手环拒绝开始安装（28/02 · 100004）。如上次传输中断，请等手环退出传输后再试。")
                 if(packet.result!=HuaweiConstants.RESULT_SUCCESS_INT) {
                     unfinishedUpload=false
+                    if(packet.result==NO_PERMISSION) throw CommandRejected(0x28,2,packet.result)
                     throw BandError("手环拒绝安装（28/02 · ${packet.result}）")
                 }
             }

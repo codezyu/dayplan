@@ -48,35 +48,13 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             return@Column
         }
-        Tile {
-            Item("记一下", "感受、饮食、喝水或今天的变化", DayIcons.Vitality, onClick = { vm.show(Panel.CHECKIN) })
-        }
-        val showAnalysisFirst = board.journal.urgent || vm.ai.settings.enabled
-        if (showAnalysisFirst) AnalysisStatus(vm, board)
-        if (d.profile.activeKcalGoal != null) ActivityGoalCard(vm, d, board)
+        EntryTile(vm)
+        if (board.journal.urgent || vm.ai.settings.enabled) AnalysisStatus(vm, board)
         if (board.journal.today.isNotEmpty()) JournalRows(vm, board.journal)
-        if (!showAnalysisFirst) AnalysisStatus(vm, board)
-        if (d.profile.reminders && (board.pendingActions.isNotEmpty() || board.reviewAt != null)) {
-            var open by rememberSaveable { mutableStateOf(false) }
-            SectionTitle("AI 提醒安排") {
-                if (board.pendingActions.size > 1)
-                    TextButton(onClick = { open = !open }) {
-                        Text(if (open) "收起" else "查看全部 ${board.pendingActions.size} 条")
-                    }
-            }
-            Tile {
-                for (item in if (open) board.pendingActions else board.pendingActions.take(1)) {
-                    Item(
-                        item.text,
-                        if (!vm.notifications) "日程提醒通知未开启。" else "",
-                        DayIcons.Vitality,
-                        end = item.at.clock(),
-                    )
-                }
-                board.reviewAt?.let { Item("下次 AI 复查", end = it.clock()) }
-            }
-        }
         BodyOverview(vm, d, board)
+        SectionTitle("AI 提醒安排")
+        ReminderSummary(vm, d, bodyOnly = true)
+        if (d.profile.activeKcalGoal != null) ActivityGoalCard(vm, d, board)
         PersonalOverview(d, board)
         OutdoorPanel(vm, board)
         if (
@@ -149,14 +127,25 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                     }
             }
         }
-        ScreenTime(vm, board)
+        var screens by rememberSaveable { mutableStateOf(false) }
+        var activityDetails by rememberSaveable { mutableStateOf(false) }
+        Tile {
+            val music =
+                when {
+                    board.music.video == VideoPosition.BACK -> "B 站后台播放中"
+                    board.musicMinutes != null -> "聆听 ${board.musicMinutes.duration()}"
+                    else -> "聆听未记录"
+                }
+            Item(
+                "用屏与聆听",
+                "用屏 ${board.screenMinutes.duration()} · $music",
+                DayIcons.Music,
+                end = if (screens) "收起" else "详情",
+                onClick = { screens = !screens },
+            )
+        }
+        if (screens) ScreenTime(vm, board)
         SectionTitle("饮水与能量") {
-            TextButton(
-                enabled = !vm.busy,
-                onClick = { vm.saveReport(CheckIn(drinkUnknown = true), false) },
-            ) {
-                Text("已喝水")
-            }
             TextButton(onClick = { entry = IntakeKind.WATER }) { Text("＋ 补记") }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -232,7 +221,17 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                 }
             }
         }
-        SectionTitle("身体与活动") { TextButton(onClick = { vm.show(Panel.BAND) }) { Text("查看手环") } }
+        Tile {
+            Item(
+                "身体与活动",
+                board.steps?.let { "今天 $it 步" } ?: "步数、睡眠、心率和运动",
+                DayIcons.DirectionsWalk,
+                end = if (activityDetails) "收起" else "详情",
+                onClick = { activityDetails = !activityDetails },
+            )
+        }
+        if (!activityDetails) return@Column
+        SectionTitle("手环数据") { TextButton(onClick = { vm.show(Panel.BAND) }) { Text("查看手环") } }
         if (d.profile.activeKcalGoal == null) ActivityGoalCard(vm, d, board)
         val band = d.insight.today
         Tile {
@@ -281,7 +280,6 @@ private fun ScreenTime(vm: Assistant, b: DailyBoard) {
     val phone = b.screen.periods
     val pc = palette.primary
     val mobile = if (isSystemInDarkTheme()) Color(0xFF88CEFF) else Color(0xFF1877BD)
-    SectionTitle("用屏与聆听")
     Tile {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),

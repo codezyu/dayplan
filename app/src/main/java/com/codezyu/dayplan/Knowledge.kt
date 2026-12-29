@@ -15,6 +15,13 @@ data class Evidence(
 class Knowledge(json: String) {
     private val pack = JSONObject(json)
     val version: String = pack.getString("version")
+    val drinkReference: IntRange? =
+        pack
+            .getJSONArray("cards")
+            .validRows()
+            .firstOrNull { it.optString("id") == "N05" }
+            ?.getJSONObject("source_values")
+            ?.let { it.getInt("minMl")..it.getInt("maxMl") }
     val cards: Map<String, Evidence> = buildMap {
         val all = pack.getJSONArray("cards")
         repeat(all.length()) { i ->

@@ -12,6 +12,7 @@ import com.codezyu.band.ble.AlarmSlot
 import com.codezyu.band.ble.Face
 import com.codezyu.band.ble.Setting
 import com.codezyu.band.ble.SettingValue
+import com.codezyu.band.ble.isControlDenial
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalTime
@@ -55,6 +56,19 @@ data class DeviceEdits(
     val running:Boolean=false,
     val failures:Map<String,String> = emptyMap()
 ) {
+    private fun group(name:String)=when {
+        name.endsWith("表盘") -> "表盘"
+        name.endsWith("闹钟") -> "闹钟"
+        else -> name
+    }
+    private fun clearFor(edit:DeviceEdit)=failures.filterKeys { group(it)!=group(edit.label) }
+    internal fun checked(alarms:Boolean,faces:Boolean) = copy(failures=failures.filterNot { (name,reason) ->
+        reason.isControlDenial() && when(group(name)){
+            "闹钟" -> alarms
+            "表盘" -> faces
+            else -> false
+        }
+    })
     val active get()=pending.firstOrNull().takeIf { running }
     val alarmsBusy get()=pending.any { it is DeviceEdit.Alarm || it==DeviceEdit.ReadAlarms }
     val facesBusy get()=pending.any { it is DeviceEdit.ChangeFace || it is DeviceEdit.Install || it==DeviceEdit.ReadFaces }
@@ -65,13 +79,13 @@ data class DeviceEdits(
             (running && i==0) || item !is DeviceEdit.Write || item.key!=edit.key
         } else pending
         val next=if(edit is DeviceEdit.Write && running && active==edit) kept else kept+edit
-        return copy(pending=next,failures=failures-edit.label)
+        return copy(pending=next,failures=clearFor(edit))
     }
     fun finished(error:String?):DeviceEdits {
         val head=pending.first()
         val tail=pending.drop(1)
-        val errors=if(error!=null && tail.none { it.label==head.label }) failures+(head.label to error)
-                   else failures-head.label
+        val errors=if(error!=null && tail.none { group(it.label)==group(head.label) }) clearFor(head)+(head.label to error)
+                   else clearFor(head)
         return DeviceEdits(tail,false,errors)
     }
     // A stopped worker can repeat a read or an absolute setting. If an alarm or face

@@ -151,7 +151,7 @@ fun Setup(vm: Assistant, activity: MainActivity, original: Profile?) {
                         color = Color.White,
                     )
                     Text(
-                        "确认示例时间，以后只需\n告诉我临时变化。",
+                        "先确认作息，日序会排好今天。\n临时有变化，点首页「记一下」。",
                         fontSize = 14.sp,
                         lineHeight = 21.sp,
                         color = Color.White.copy(.93f),
@@ -239,7 +239,7 @@ fun Setup(vm: Assistant, activity: MainActivity, original: Profile?) {
             }
         }
         if (first) {
-            Label("无需填写工作内容。Band 和 AI 可稍后在档案里连接。")
+            Label("生成日程后，点首页「怎么用」连接手环、设置 AI 和提醒。")
         }
         p.issue()?.let { Label(it, color = palette.error) }
     }
@@ -290,14 +290,14 @@ fun Preferences(vm: Assistant, d: Dashboard) {
                     }
                 }
             }
-            RowSwitch("饮水提醒", p.waterAllowed, "确认没有限水要求后开启。AI 会结合饮水记录、体感和作息决定提醒时间。") {
+            RowSwitch("饮水提醒", p.waterAllowed, "确认没有限水要求后开启。AI 会结合记录和感受，建议这次喝多少、何时喝。") {
                 p = p.copy(waterAllowed = it)
             }
             RowSwitch("午睡", p.nap, "午休有空时留出最多 20 分钟") { p = p.copy(nap = it) }
             RowSwitch("留意咖啡因", p.caffeine, "并入午餐提示") { p = p.copy(caffeine = it) }
         }
         if (p.age == Age.UNKNOWN) Label("饮水和换姿势由 AI 按开关安排。设置年龄范围后，还可匹配相应的睡眠和咖啡因建议。")
-        if (!p.reminders) Label("日程与状态提醒已关闭，可在档案中开启。")
+        if (!p.reminders) Label("日程与状态提醒已关闭，可在「档案 → 提醒设置」中开启。")
         SectionTitle("身体活动")
         Tile {
             OutlinedTextField(

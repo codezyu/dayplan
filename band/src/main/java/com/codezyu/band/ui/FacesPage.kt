@@ -56,14 +56,21 @@ private data class FaceDialog(val cover:FaceCover,val uri:Uri?=null,val installe
                 .onFailure { fileError="无法读取表盘，请选择华为手环 8 的 .hwt 文件。" }
         }
     }
-    val supported=s.features.isEmpty() || s.has(0x27,1)
-    val ready=s.address!=null && supported && !s.edits.facesBusy
+    val supported=s.features.isEmpty() || s.has(0x27,1) || s.has(0x27,2)
+    val ready=s.address!=null && supported && !s.edits.facesBusy && !s.verifying
     Status(s,Page.FACES)
+    ControlAccess(band,s)
     BuiltInGallery(library,!s.edits.facesBusy){item,uri-> detail=FaceDialog(item,uri)}
     if(s.address==null) Caption("可以先预览，连接手环后再安装。")
     else if(!supported) Caption("本次同步没有检测到可管理的表盘服务。")
-    if(s.address!=null && supported){
-        Primary("从手环读取表盘",ready,Icons.Rounded.Refresh){band.enqueue(DeviceEdit.ReadFaces)}
+    LaunchedEffect(s.address) {
+        if(s.connected && ready && s.faces==null && !s.needsControlAccess)
+            band.enqueue(DeviceEdit.ReadFaces)
+    }
+    if(s.address!=null && supported && (!s.needsControlAccess || s.faces!=null)){
+        OutlinedButton({band.enqueue(DeviceEdit.ReadFaces)},Modifier.fillMaxWidth(),enabled=ready){
+            Text(if(s.faces==null)"从手环读取表盘" else "刷新已安装表盘")
+        }
     }
     OutlinedButton({choose.launch(arrayOf("*/*"))},Modifier.fillMaxWidth(),enabled=!s.edits.facesBusy){
         Text("选择本地 .hwt 表盘")
@@ -97,7 +104,7 @@ private data class FaceDialog(val cover:FaceCover,val uri:Uri?=null,val installe
                 }
             }
         }
-        Caption("手环只返回表盘信息。通过 Band 安装时会在手机上保留包内预览，其他表盘可点「使用」在手环上查看。")
+        Caption("日序会在本机保留表盘预览。其他表盘可点「使用」在手环上查看。")
     }
     remove?.let { face->Confirmation("删除表盘？",face.title ?: face.name,"删除",{ remove=null }){
         band.enqueue(DeviceEdit.ChangeFace(face,true))

@@ -97,9 +97,13 @@ class AiWorkflowTest {
                     ),
             )
 
-    private fun response() =
-        JSONObject(
-                """{"action":{"text":"暂时离屏","kind":"SCREEN","basis":["DAY"]},"hold":[],"delivery":"in_app","reviewOn":["本人反馈"]}"""
+    private fun response(body: JSONObject): JSONObject {
+        val data =
+            JSONObject(body.getJSONArray("messages").getJSONObject(1).getString("content"))
+                .getJSONObject("data")
+        val groups = data.getJSONObject("domainBasis")
+        return JSONObject(
+                """{"action":{"text":"暂时离屏","kind":"SCREEN","durationSeconds":60,"basis":["DAY"]},"hold":[],"delivery":"in_app","reviewOn":["本人反馈"]}"""
             )
             .put(
                 "assessments",
@@ -110,10 +114,17 @@ class AiWorkflowTest {
                             .put("state", "已分析")
                             .put("reason", "基于日程")
                             .put("suggestion", "观察")
-                            .put("basis", org.json.JSONArray().put("DAY"))
+                            .put("followUp", JSONObject().put("mode", "NONE"))
+                            .put(
+                                "basis",
+                                org.json
+                                    .JSONArray()
+                                    .put(groups.optJSONArray(k)?.optString(0) ?: "DAY"),
+                            )
                     }
                 ),
             )
+    }
 
     @Test
     fun aSingleFeasiblePlanStillGetsAnalysisAndKeepsDinner() {
@@ -130,7 +141,7 @@ class AiWorkflowTest {
             val dinner =
                 payload.getJSONArray("schedule").objects().single { it.getString("kind") == "晚餐" }
             assertFalse(dinner.getBoolean("movable"))
-            envelope(response())
+            envelope(response(body))
         }
         val engine = Engine(app, fake) { now }
         try {
@@ -185,7 +196,7 @@ class AiWorkflowTest {
                     .getJSONObject("data")
             inputs += data
             fun meal(id: String, low: Int) = EstimateMeal(id, low, low + 20, "根据食物份量估算").json()
-            val reply = response()
+            val reply = response(body)
             val rows = reply.getJSONArray("assessments").objects()
             val repair = data.optBoolean("repair")
             reply
@@ -259,9 +270,9 @@ class AiWorkflowTest {
         val engine =
             Engine(
                 app,
-                GoClient { _, _ ->
+                GoClient { _, body ->
                     when (calls.incrementAndGet()) {
-                        1 -> envelope(response())
+                        1 -> envelope(response(body))
                         2 -> throw java.io.IOException()
                         3 -> throw GoFailure(503)
                         else -> throw GoFailure(401)
@@ -322,7 +333,7 @@ class AiWorkflowTest {
                             )
                             .getJSONObject("data")
                     requests += payload
-                    val reply = response()
+                    val reply = response(body)
                     if (payload.optBoolean("repair")) {
                         val exercise =
                             reply
@@ -417,13 +428,13 @@ class AiWorkflowTest {
         val answer = CountDownLatch(1)
         val repairing = CountDownLatch(1)
         val finishRepair = CountDownLatch(1)
-        val fake = GoClient { _, _ ->
+        val fake = GoClient { _, body ->
             when (calls.incrementAndGet()) {
-                1 -> envelope(response())
+                1 -> envelope(response(body))
                 2 -> {
                     sent.countDown()
                     answer.await(12, TimeUnit.SECONDS)
-                    val next = response()
+                    val next = response(body)
                     next.getJSONArray("assessments").objects().forEach {
                         it.put("state", if (it.getString("id") == "EARS") "待 AI 分析" else "下一轮结论")
                     }
@@ -535,8 +546,8 @@ class AiWorkflowTest {
                     if (seen.size == 1) {
                         begun.countDown()
                         release.await(12, TimeUnit.SECONDS)
-                        envelope(response().put("delivery", "NOTIFY"))
-                    } else envelope(response())
+                        envelope(response(body).put("delivery", "NOTIFY").put("remindInMinutes", 0))
+                    } else envelope(response(body))
                 },
             ) {
                 now
@@ -596,11 +607,11 @@ class AiWorkflowTest {
         val engine =
             Engine(
                 app,
-                GoClient { _, _ ->
+                GoClient { _, body ->
                     started.countDown()
                     reply.await(10, TimeUnit.SECONDS)
                     returned.countDown()
-                    envelope(response())
+                    envelope(response(body))
                 },
             ) {
                 now

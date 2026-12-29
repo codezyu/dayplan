@@ -123,8 +123,37 @@ class GoAnalysisTest {
 
     private fun answer() =
         JSONObject(
-            """{"assessments":[{"state":"轻微饥饿","basis":["R0"],"unknown":"上一餐摄入未知"}],"action":{"text":"先离屏","kind":"SCREEN","basis":["EYES","W01","T0"]},"hold":[{"what":"无需额外提醒","basis":["WISH","T1"],"release":"感受变化"}],"plan":{"move":{"target":"T3","startInMinutes":0},"basis":["WISH","T1"]},"delivery":"in_app","reviewOn":["晚餐变化"]}"""
+            """{"assessments":[{"id":"FUEL","state":"轻微饥饿","basis":["R0","FOOD"],"reason":"本人刚报告饥饿","suggestion":"看看用餐安排","followUp":{"mode":"NONE"},"unknown":"上一餐摄入未知"}],"action":{"text":"先离屏","kind":"SCREEN","basis":["EYES","W01","T0"]},"hold":[{"what":"无需额外提醒","basis":["WISH","T1"],"release":"感受变化"}],"plan":{"move":{"target":"T3","startInMinutes":0},"basis":["WISH","T1"]},"delivery":"in_app","reviewOn":["晚餐变化"]}"""
         )
+
+    @Test
+    fun observationOriginUnitsAgeAndSourceRequirementsAreScoped() {
+        val ctx = turn()
+        val data = ctx.payload
+        val facts = data.getJSONArray("facts").objects().associateBy { it.getString("id") }
+        fun fields(id: String) = facts.getValue(id).getJSONObject("fields")
+        assertEquals("DEVICE_ESTIMATE", facts.getValue("SLEEP").getString("type"))
+        assertEquals(407, fields("SLEEP").getInt("value"))
+        assertEquals(422, fields("SLEEP").getInt("referenceMedian"))
+        assertEquals(40, fields("PULSE").getInt("sampleAgeMinutes"))
+        assertEquals(88, fields("PULSE").getInt("bpm"))
+        assertEquals(45, fields("EYES").getInt("computerEstimatedMinutes"))
+        assertEquals(15, fields("EYES").getInt("phoneObservedMinutes"))
+        assertEquals(50, fields("EYES").getInt("unionMinutes"))
+        assertTrue(fields("WATER").isNull("recorded"))
+        assertEquals("SELF_REPORT", facts.getValue("R0").getString("type"))
+        assertEquals(
+            listOf("SLEEP"),
+            data.getJSONObject("domainBasis").getJSONArray("MIND").strings(),
+        )
+        assertFalse("WATER" in data.getJSONArray("allowedNotices").strings())
+        assertFalse(data.getJSONObject("actionUnits").has("water"))
+        val limited = turn(options.copy(health = false, exposure = false, journal = false))
+        val limitedBasis = limited.payload.getJSONObject("domainBasis")
+        assertFalse(limitedBasis.has("SLEEP"))
+        assertFalse(limitedBasis.has("EARS"))
+        assertFalse(limitedBasis.has("WATER"))
+    }
 
     @Test
     fun personalFactsAndOnlyTheSelectedScopesLeaveTheDevice() {
@@ -212,6 +241,7 @@ class GoAnalysisTest {
         mealMove.getJSONObject("plan").getJSONObject("move").put("target", "T1")
         assertNull(AnalysisResult.parse(mealMove, ctx))
         val future = answer().put("delivery", "notify").put("remindInMinutes", 18)
+        future.getJSONObject("action").put("durationSeconds", 60)
         future.getJSONArray("hold").getJSONObject(0).put("kind", "MOVEMENT")
         val result = AnalysisResult.parse(future, ctx)!!
         assertEquals(ActionKind.MOVEMENT, AnalysisResult.decode(result.encode()).hold.single().kind)

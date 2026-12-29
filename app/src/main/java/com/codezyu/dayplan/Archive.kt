@@ -1,8 +1,5 @@
 package com.codezyu.dayplan
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -51,18 +48,40 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
                 Text("检查更新")
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            QuickStat(Modifier.weight(1f), Kind.START, "起床", p.wake.clock()) {
-                vm.show(Panel.PROFILE)
-            }
-            QuickStat(Modifier.weight(1f), Kind.SLEEP, "就寝", p.bed.clock()) {
-                vm.show(Panel.PROFILE)
-            }
+        val wrist by vm.app.wrist.state.collectAsStateWithLifecycle()
+        val relay by vm.app.wrist.connection.state.collectAsStateWithLifecycle()
+        SectionTitle("助手与提醒")
+        Tile {
+            Item(
+                "提醒设置",
+                reminderRoute(p.reminders, vm.notifications, relay),
+                DayIcons.Schedule,
+                onClick = { vm.show(Panel.REMINDERS) },
+            )
+            Item(
+                "华为手环",
+                when {
+                    wrist.address == null -> "连接手环，导入原有记录"
+                    wrist.needsControlAccess -> "控制受限，点此检查"
+                    wrist.connected -> "已连接 · 同步、闹钟与表盘"
+                    else -> "连接、睡眠与设备管理"
+                },
+                DayIcons.Watch,
+                onClick = { vm.show(Panel.BAND) },
+            )
+            Item(
+                "OpenCode Go",
+                if (vm.ai.settings.enabled && d.hasKey) "AI 分析已开启 · 范围与提示词" else "开启 AI 分析与行动建议",
+                DayIcons.AutoAwesome,
+                onClick = { vm.show(Panel.AI) },
+            )
+            Item("数据来源", "管理用屏、聆听和环境权限", DayIcons.Tune, onClick = { vm.show(Panel.SOURCES) })
         }
+        SectionTitle("我的日常")
         Tile {
             Item(
                 "固定作息",
-                "${p.office.clock()} – ${p.leave.clock()}  ·  单程 ${p.commute} 分钟",
+                "${p.wake.clock()} 起床 · ${p.bed.clock()} 就寝 · 工作与三餐",
                 DayIcons.Schedule,
                 onClick = { vm.show(Panel.PROFILE) },
             )
@@ -72,83 +91,30 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
                 DayIcons.EditCalendar,
                 onClick = { vm.show(Panel.CALENDAR) },
             )
-            Item("生活偏好", "饮水、活动消耗目标与个人计划", DayIcons.Tune, onClick = { vm.show(Panel.RULES) })
+            Item("生活偏好", "饮水、活动目标与个人计划", DayIcons.Drop, onClick = { vm.show(Panel.RULES) })
+        }
+        var more by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        Tile {
             Item(
-                "应用管理",
-                "${p.privateApps.size} 个私人应用 · ${p.officeApps.size} 个办公应用",
+                "更多设置",
+                "应用管理、近期记录与本机数据",
                 DayIcons.GridView,
-                onClick = { vm.show(Panel.APPS) },
+                end = if (more) "收起" else "展开",
+                onClick = { more = !more },
             )
-        }
-        SectionTitle("数据与排程")
-        Tile {
-            Item("华为手环", d.band.label, DayIcons.Watch, onClick = { vm.show(Panel.BAND) })
-            Item(
-                "OpenCode Go",
-                if (vm.ai.settings.enabled && d.hasKey) "综合分析 · 系统提示词" else "系统提示词、密钥与分析范围",
-                DayIcons.AutoAwesome,
-                onClick = { vm.show(Panel.AI) },
-            )
-            Item("近期记录", "最近两周的休息与调整", DayIcons.History, onClick = { vm.show(Panel.HISTORY) })
-        }
-        SectionTitle("提醒")
-        Tile {
-            RowSwitch("日程与状态提醒", p.reminders, "按日程和身体需要提醒，睡眠与午休期间保持安静") {
-                vm.run(onSaved = { if (it && !vm.notifications) activity.askNotices(true) }) {
-                    vm.app.engine.setProfile(p.copy(reminders = it))
+            if (more) {
+                Item(
+                    "应用管理",
+                    "${p.privateApps.size} 个私人应用 · ${p.officeApps.size} 个办公应用",
+                    DayIcons.GridView,
+                    onClick = { vm.show(Panel.APPS) },
+                )
+                Item("近期记录", "最近两周的休息与调整", DayIcons.History, onClick = { vm.show(Panel.HISTORY) })
+                TextButton(onClick = { vm.show(Panel.CLEAR) }) {
+                    Text("清除本机档案和记录", color = palette.error)
                 }
             }
-            if (p.reminders) {
-                Item(
-                    "系统通知",
-                    end = if (vm.notifications) "已允许" else "未开启",
-                    onClick = { activity.askNotices() },
-                )
-                if (android.os.Build.VERSION.SDK_INT >= 31) {
-                    Item(
-                        "准时提醒",
-                        if (vm.precise) "已允许精确闹钟" else "系统省电可能让提醒推迟",
-                        end = if (vm.precise) "" else "去开启",
-                        onClick = {
-                            activity.open(
-                                Intent(
-                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                    Uri.parse("package:${activity.packageName}"),
-                                )
-                            )
-                        },
-                    )
-                }
-                val wrist by vm.app.wrist.state.collectAsStateWithLifecycle()
-                val forwarding by vm.app.wrist.connection.state.collectAsStateWithLifecycle()
-                Item(
-                    "手环转发",
-                    if (wrist.address == null) "连接手环或从旧 Band 迁移"
-                    else "日序提醒 · " + forwarding.localStatus,
-                    DayIcons.Watch,
-                    onClick = { vm.show(Panel.BAND) },
-                )
-                Item(
-                    "发送测试提醒",
-                    "只发一条无健康内容的手机通知，不改变日程或饮水计时。",
-                    end = "测试",
-                    onClick = {
-                        vm.notifications = vm.app.alarms.available()
-                        if (vm.app.alarms.test())
-                            vm.say(
-                                if (forwarding.localReminders && forwarding.forwarding)
-                                    "已发出测试提醒，请查看手环"
-                                else "已发送手机通知，手环提醒未连接"
-                            )
-                        else vm.say("日序或日程提醒的系统通知未开启")
-                    },
-                )
-            }
         }
-        if (p.reminders && android.os.Build.MANUFACTURER.equals("xiaomi", true))
-            Label("小米手机请为日序开启自启动、将省电策略设为无限制，并在手机管家锁定任务。强行停止会取消提醒。")
-        Label("本地排程会结合你的设置和明确反馈。健康建议只用于生活安排，具体时刻可调整。")
-        TextButton(onClick = { vm.show(Panel.CLEAR) }) { Text("清除本机档案和记录", color = palette.error) }
     }
 }
 
@@ -156,8 +122,9 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
 fun Panels(vm: Assistant, activity: MainActivity, d: Dashboard) {
     when (vm.panel) {
         Panel.PROFILE -> Setup(vm, activity, d.profile)
+        Panel.REMINDERS -> ReminderScreen(vm, d, activity)
         Panel.RULES -> Preferences(vm, d)
-        Panel.ASK -> ChangeTime(vm, d)
+        Panel.ASK -> CheckInScreen(vm, d, scheduleFirst = true)
         Panel.APPS,
         Panel.STOP,
         Panel.OPEN -> Apps(vm, activity, d)
@@ -203,13 +170,17 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
     val local = d.band.local
     PanelPage("华为手环", vm) {
         WristControls(vm, activity)
+        var details by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
         Tile {
             Item(
-                d.band.label,
-                day?.lastSync?.let { "手环上次同步 " + it.asClock() } ?: "暂无手环同步时间",
+                "同步与测量详情",
+                day?.lastSync?.let { "上次同步 " + it.asClock() } ?: d.band.label,
                 DayIcons.Watch,
+                end = if (details) "收起" else "查看",
+                onClick = { details = !details },
             )
         }
+        if (!details) return@PanelPage
         if (local != null) {
             Tile {
                 Item(

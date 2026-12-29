@@ -23,6 +23,11 @@ class DayApp : Application(), BandHost {
     internal val music by lazy { MusicClock(store, BiliVisibility(this)) }
     internal val body by lazy { BodyMonitor(this) }
     override val wrist by lazy { Band(this) }
+
+    override fun protectBandOwner(value: String) = Keeper.seal(value)
+
+    override fun readBandOwner(value: String) = Keeper.open(value)
+
     internal val migration by lazy { BandMigration(this) }
     internal val band by lazy {
         BandReader(store, wrist.store) { wrist.state.value.address != null }

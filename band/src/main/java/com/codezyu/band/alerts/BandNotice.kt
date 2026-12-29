@@ -3,6 +3,7 @@
 package com.codezyu.band.alerts
 
 import com.codezyu.band.ble.BandError
+import com.codezyu.band.ble.ResponseTimeout
 import com.codezyu.band.ble.Session
 import com.codezyu.band.wire.HuaweiPacket
 import com.codezyu.band.wire.HuaweiTLV
@@ -79,6 +80,7 @@ internal suspend fun Session.configureNotices():Int {
     if(supports(2,4)) {
         val enable=HuaweiTLV().put(0x81,HuaweiTLV().put(2,true).put(3,true))
         send(notificationPacket(params,4,enable).serialize())
+        try { receive(2,4,600) } catch(_:ResponseTimeout) { /* receipt optional */ }
     }
     return limit
 }

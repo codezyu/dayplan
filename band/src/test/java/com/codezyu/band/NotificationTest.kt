@@ -12,6 +12,35 @@ class NotificationTest {
     private val allowed=ForwardingOptions(enabled=true,packages=setOf(messages))
     private val details=allowed.copy(showContent=true)
 
+    @Test fun onlyCurrentVisibleUnexpiredRemindersSurviveABriefDisconnect() {
+        val queue=LocalReminders()
+        fun item(label:String,slot:Int=1)=LocalReminders.Entry(slot,100,300,BandNotice("local","日序",label,""))
+        val first=item("起身")
+        val latest=item("暂停播放")
+        val test=item("测试",2)
+        queue.offer(first)
+        assertSame(first,queue.next(130){true})
+        // An update while waiting for the BLE write cannot be removed by its predecessor.
+        queue.offer(latest)
+        queue.finish(first)
+        queue.offer(test)
+        assertSame(latest,queue.next(180){true})
+        queue.finish(latest)
+        assertSame(test,queue.next(200){true})
+        queue.finish(test)
+        assertNull(queue.next(201){true})
+        queue.offer(first)
+        assertNull(queue.next(300){true})
+        queue.offer(latest)
+        assertNull(queue.next(200){false})
+        queue.offer(latest)
+        queue.cancel(1)
+        assertNull(queue.next(220){true})
+        queue.offer(test)
+        queue.clear()
+        assertNull(queue.next(220){true})
+    }
+
     @Test fun defaultAndUnselectedApplicationsNeverReadText() {
         assertFalse(ForwardingOptions().enabled)
         assertFalse(ForwardingOptions().showContent)

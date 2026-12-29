@@ -225,7 +225,7 @@ fun PanelPage(
             Modifier.fillMaxWidth().padding(start = 6.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { vm.show(null) }) {
+            IconButton(onClick = vm::closePanel) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
             }
             Text(title, fontSize = 21.sp, fontWeight = FontWeight.Bold)

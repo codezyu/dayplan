@@ -223,6 +223,7 @@ enum class Panel {
     HISTORY,
     UPDATE,
     SOURCES,
+    REMINDERS,
 }
 
 class Assistant(application: Application) : AndroidViewModel(application) {
@@ -378,7 +379,14 @@ class Assistant(application: Application) : AndroidViewModel(application) {
         toast = message
     }
 
+    private var fromReminders = false
+
+    fun closePanel() {
+        show(if (fromReminders) Panel.REMINDERS else null)
+    }
+
     fun show(target: Panel?, question: String? = null) {
+        fromReminders = panel == Panel.REMINDERS && target != null && target != Panel.REMINDERS
         followUp = question
         error = null
         panel = target
@@ -398,7 +406,7 @@ class Assistant(application: Application) : AndroidViewModel(application) {
             if (result.error != null) {
                 if (panel == null && data != null) say(result.error) else error = result.error
             } else {
-                if (close) show(null)
+                if (close) closePanel()
                 onSaved()
                 result.summary?.let { say(it) }
             }

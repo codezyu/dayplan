@@ -35,6 +35,8 @@ interface BandHost {
     val wrist:Band
     fun onBandHealthChanged()
     fun watchWeather():String?
+    fun protectBandOwner(value:String):String
+    fun readBandOwner(value:String):String
 }
 
 class SyncWorker(ctx:Context,params:WorkerParameters):CoroutineWorker(ctx,params) {
@@ -56,9 +58,12 @@ data class BandState(
     val edits:DeviceEdits=DeviceEdits(),val holdingLink:Boolean=false,
     val alarms:List<AlarmSlot>?=null, val faces:List<Face>?=null,
     val period:Int=2, val onOpen:Boolean=true, val goal:Int=480, val revision:Int=0,
-    val healthIncomplete:Boolean=false
+    val healthIncomplete:Boolean=false,
+    val ownerSaved:Boolean=false, val controlError:String?=null, val verification:String?=null,
+    val verifying:Boolean=false
 ){
     val occupied get()=busy || edits.pending.isNotEmpty()
+    val needsControlAccess get()=controlError!=null || edits.failures.values.any { it.isControlDenial() }
     fun has(service:Int,cmd:Int)=features.contains(service*256+cmd)
     fun has(key:Setting)=has(key.service,key.command)
 }
@@ -85,13 +90,18 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         power=pair.getInt("power",-1).takeIf { it>=0 }, firmware=pair.getString("firmware",null),
         synced=store.lastSync,features=pair.getStringSet("features",null).orEmpty().map { it.toInt() }.toSet(),
         find=pair.getBoolean("find",false),
+        ownerSaved=hasOwner(pair.getString("address",null)),
         edits=DeviceEdits.decode(pair.getString("edits",null)),
         controls=Setting.entries.mapNotNull { key -> pair.getString(key.name,null)?.let { key to SettingValue.parse(it) } }.toMap(),
         period=prefs.getInt("period",2),onOpen=prefs.getBoolean("open",true),goal=prefs.getInt("goal",480)
     )
     private fun report(text:String) {current.update { it.copy(message=text) }}
     fun feedback(text:String,failed:Boolean=false) {
-        current.update { it.copy(message=text,failed=failed,revision=it.revision+1,synced=store.lastSync) }
+        current.update { it.copy(message=text,failed=failed,revision=it.revision+1,synced=store.lastSync,
+            controlError=if(failed && text.isControlDenial()) text else it.controlError) }
+    }
+    internal fun controlDenied(message:String) {
+        current.update { it.copy(controlError=message) }
     }
     fun options(period:Int=state.value.period, onOpen:Boolean=state.value.onOpen,goal:Int=state.value.goal) {
         prefs.edit().putInt("period",period).putBoolean("open",onOpen).putInt("goal",goal).apply()
@@ -138,7 +148,18 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         return PairIdentity(address,client,androidId,pair.getString("key",null)?.let(GB::hexStringToByteArray))
     }
 
-    private suspend fun openSession(chosen:Peripheral?,reconnect:Boolean):Session {
+    private fun hasOwner(address:String?) =
+        address!=null && pair.getString("ownerDevice",null)==address && pair.contains("ownerNumber")
+
+    private fun storedOwner(address:String):BandOwner? {
+        if(!hasOwner(address)) return null
+        val sealed=pair.getString("ownerNumber",null) ?: return null
+        val value=runCatching { (app.applicationContext as BandHost).readBandOwner(sealed) }
+            .getOrNull()?.takeIf(BandOwner::valid) ?: return null
+        return BandOwner(value,pair.getBoolean("ownerAgreements",false))
+    }
+
+    private suspend fun openSession(chosen:Peripheral?,reconnect:Boolean,requestedOwner:BandOwner?=null):Session {
         val address=chosen?.address ?: state.value.address ?: throw BandError("请先连接手环")
         val identity=identity(address)
         val first=chosen!=null && pair.getString("address",null)!=address
@@ -156,7 +177,8 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
                 schedule()
                 withContext(Dispatchers.Main.immediate) { connection.refresh() }
             }
-            session.identify()
+            val owner=requestedOwner ?: storedOwner(address)
+            session.identify(owner,chosen?.name ?: state.value.name)
             val features=session.commands.flatMap { (s,commands)->commands.map { s*256+it } }.toSet()
             synchronized(this@Band) {
                 if(state.value.address!=address) throw CancellationException("配对已移除")
@@ -164,10 +186,71 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
                     .putInt("power",session.power ?: -1).putString("firmware",session.firmware)
                     .putBoolean("find",session.hasExtension(79)).apply()
                 current.update {it.copy(power=session.power,firmware=session.firmware,features=features,
+                    ownerSaved=hasOwner(address),
+                    controlError=session.ownerError ?: it.controlError,
                     find=session.hasExtension(79),connected=true)}
             }
         }
     }
+
+    /** One user-initiated check on the existing pairing. No pairing record or queued write
+     * is erased. Only a successful protected read allows a new owner ID to be remembered. */
+    internal suspend fun verifyControls(owner:BandOwner?=null) = withContext(Dispatchers.IO) {
+        val address=state.value.address ?: return@withContext
+        sessions.access(keep={connection.keepLink}) {
+            if(state.value.address!=address || state.value.occupied) return@access
+            current.update { it.copy(busy=true,verifying=true,message="正在检查手环控制权限…",
+                failed=false,verification=null) }
+            try {
+                if(owner!=null || live?.ownerError!=null) discard()
+                val session=acquire { openSession(null,true,owner) }
+                session.ownerError?.let { throw BandError(it) }
+                val check=session.checkControls()
+                val protected=if(owner!=null && check.verified && !check.denied)
+                    (app.applicationContext as BandHost).protectBandOwner(owner.number) else null
+                synchronized(this@Band) {
+                    if(state.value.address!=address) return@synchronized
+                    val next=state.value.edits.checked(check.alarms!=null,check.faces!=null)
+                    pair.edit().putString("edits",next.encode()).apply {
+                        if(protected!=null && owner!=null) putString("ownerDevice",address)
+                            .putString("ownerNumber",protected).putBoolean("ownerAgreements",owner.agreements)
+                    }.apply()
+                    current.update { it.copy(edits=next,alarms=check.alarms ?: it.alarms,
+                        faces=check.faces ?: it.faces,ownerSaved=protected!=null || it.ownerSaved,
+                        controlError=when {
+                            check.denied -> CONTROL_DENIED
+                            check.verified -> null
+                            else -> it.controlError
+                        },
+                        verification=check.description + if(protected!=null)"，已在本机保存原账号 ID" else "",
+                        message="",failed=false) }
+                }
+            } catch(e:CancellationException) {
+                discard()
+                report("")
+                throw e
+            } catch(e:Exception) {
+                discard()
+                current.update { it.copy(message="",verification=when(e) {
+                    is BandError -> e.message
+                    is SecurityException -> "请在系统设置允许日序访问附近设备"
+                    else -> "暂未连上手环，请靠近后再检查"
+                }) }
+            } finally {
+                current.update { it.copy(busy=false,verifying=false) }
+            }
+        }
+    }
+
+    internal suspend fun removeOwner() = withContext(Dispatchers.IO) {
+        sessions.access(keep={connection.keepLink}) {
+            pair.edit().remove("ownerDevice").remove("ownerNumber").remove("ownerAgreements").apply()
+            current.update { it.copy(ownerSaved=false,verification="已移除本机账号 ID，配对和记录已保留") }
+            discard()
+        }
+    }
+
+    internal fun dismissVerification() { current.update { it.copy(verification=null) } }
 
     internal suspend fun maintainConnection(connected:suspend (Session)->Unit) {
         sessions.maintain(enabled=connection::shouldRun,open={
@@ -382,6 +465,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     }
     @Synchronized fun forget(){
         if(current.value.occupied) return
+        connection.clearReminders()
         pair.edit().clear().apply()
         store.calibration=null
         current.value=readState()

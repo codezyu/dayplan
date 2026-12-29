@@ -86,6 +86,29 @@ internal data class PlannedNotice(
 internal fun JSONArray?.validRows(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
+/** A suggestion is prose. Only a separate, explicit decision can schedule an action or review. */
+internal data class FollowUp(val notice: PlannedNotice? = null, val reviewIn: Int? = null) {
+    companion object {
+        fun read(row: JSONObject): FollowUp? {
+            val item = row.optJSONObject("followUp") ?: return null
+            val review = item.whole("reviewInMinutes")?.takeIf { it in 1..DAY }
+            return when (item.optString("mode").uppercase()) {
+                "NONE" -> FollowUp()
+                "REVIEW" -> review?.let { FollowUp(reviewIn = it) }
+                "NOTIFY" -> {
+                    val notice = PlannedNotice.parse(item) ?: return null
+                    if (notice.kind == ActionKind.WORKOUT) return null
+                    FollowUp(
+                        notice.copy(refs = row.optJSONArray("basis").strings().distinct()),
+                        review,
+                    )
+                }
+                else -> null
+            }
+        }
+    }
+}
+
 /** One batch, then at most one repair for missing or ungrounded sections only. */
 internal class Coverage(private val context: AnalysisContext) {
     val domains =
@@ -93,6 +116,48 @@ internal class Coverage(private val context: AnalysisContext) {
     val meals = context.payload.optJSONArray("mealIds").strings()
     private val observations = linkedMapOf<String, JSONObject>()
     private val estimates = linkedMapOf<String, JSONObject>()
+    private val requested = context.payload.optBoolean("requireFollowUp")
+    private val requiredBasis = context.payload.optJSONObject("domainBasis")
+    private val allowed = context.payload.optJSONArray("allowedNotices")?.strings()?.toSet()
+
+    fun permitted(kind: ActionKind) =
+        kind != ActionKind.WORKOUT && (allowed == null || kind.name in allowed)
+
+    private val timeLeft = context.payload.whole("minutesUntilBed") ?: DAY
+
+    fun notice(item: JSONObject): PlannedNotice? {
+        val draft = PlannedNotice.parse(item) ?: return null
+        if (!permitted(draft.kind) || draft.delay >= timeLeft) return null
+        val text = ModelContract.actionText(item, draft.kind, context.payload, true) ?: return null
+        return draft.copy(text = text)
+    }
+
+    private fun decision(row: JSONObject): FollowUp? {
+        val result = FollowUp.read(row) ?: return null
+        val wire = row.getJSONObject("followUp")
+        if (!wire.isNull("reviewInMinutes") && result.reviewIn == null) return null
+        if (result.notice == null) {
+            if (
+                !wire.isNull("kind") ||
+                    !wire.isNull("inMinutes") ||
+                    !wire.isNull("text") ||
+                    !wire.isNull("amountMl") ||
+                    !wire.isNull("durationSeconds")
+            )
+                return null
+            return result
+        }
+        val action = notice(wire) ?: return null
+        return result.copy(notice = action.copy(refs = result.notice.refs))
+    }
+
+    private fun complete(row: JSONObject) = !requested || decision(row) != null
+
+    val decisions: List<FollowUp>
+        get() = if (requested) observations.values.mapNotNull(::decision) else emptyList()
+
+    val decisionsComplete: Boolean
+        get() = !requested || domains.all { observations[it]?.let(::complete) == true }
 
     private fun parseExercise(row: JSONObject) =
         context.afterWork?.let {
@@ -107,20 +172,29 @@ internal class Coverage(private val context: AnalysisContext) {
             ?.let(::parseExercise)
 
     fun add(json: JSONObject) {
-        for (o in json.optJSONArray("assessments").validRows()) {
-            val id = o.optString("id").uppercase()
+        val grouped =
+            json.optJSONArray("assessments").validRows().groupBy { it.optString("id").uppercase() }
+        for ((id, rows) in grouped) {
+            // Re-request an ambiguous section rather than choosing between conflicting actions.
+            val o = rows.singleOrNull() ?: continue
+            val cited = o.optJSONArray("basis").strings()
+            val required = requiredBasis?.optJSONArray(id).strings()
             if (
                 id in domains &&
                     (id != "EXERCISE" || context.afterWork == null || parseExercise(o) != null) &&
                     o.textOrNull("state")?.isFindingLabel() == true &&
                     o.textOrNull("reason") != null &&
                     o.textOrNull("suggestion") != null &&
-                    valid(o.optJSONArray("basis").strings())
+                    valid(cited) &&
+                    (required.isEmpty() || required.any(cited::contains))
             ) {
-                observations.putIfAbsent(id, o)
+                val prior = observations[id]
+                if (prior == null || (!complete(prior) && complete(o))) observations[id] = o
             }
         }
-        for (o in json.optJSONArray("mealEstimates").validRows()) {
+        for (rows in
+            json.optJSONArray("mealEstimates").validRows().groupBy { it.optString("id") }.values) {
+            val o = rows.singleOrNull() ?: continue
             val e = EstimateMeal.parse(o) ?: continue
             if (e.id in meals) estimates.putIfAbsent(e.id, o)
         }
@@ -135,22 +209,29 @@ internal class Coverage(private val context: AnalysisContext) {
 
     fun findings(): List<Finding> =
         observations.map { (id, it) ->
+            val scheduled = if (requested) decision(it)?.notice else null
             Finding(
                 it.getString("state"),
                 it.textOrNull("unknown").orEmpty(),
                 it.getJSONArray("basis").strings(),
+                kind = scheduled?.kind,
                 domain = id,
                 reason = it.getString("reason"),
-                suggestion = it.getString("suggestion"),
+                suggestion = scheduled?.text ?: it.getString("suggestion"),
             )
         }
 
     fun repair(): JSONObject? {
-        val absent = missingDomains()
+        val absent = domains.filter { observations[it]?.let(::complete) != true }
         val unpriced = missingMeals()
         if (absent.isEmpty() && unpriced.isEmpty()) return null
         return JSONObject(context.payload.toString())
-            .apply { if ("EXERCISE" !in absent) remove("afterWork") }
+            .apply {
+                if ("EXERCISE" !in absent) remove("afterWork")
+                val basis = optJSONObject("domainBasis")
+                for (id in domains - absent.toSet()) basis?.remove(id)
+                put("missingDecisions", JSONArray(absent.filter(observations::containsKey)))
+            }
             .put("requiredDomains", JSONObject(AI_DOMAINS.filterKeys { it in absent }))
             .put("mealIds", JSONArray(unpriced))
             .put("repair", true)

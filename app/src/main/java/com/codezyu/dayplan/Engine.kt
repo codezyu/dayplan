@@ -394,8 +394,46 @@ internal constructor(
     }
 
     @Synchronized
-    fun change(edit: Edit, now: LocalDateTime = LocalDateTime.now()): Outcome {
+    fun change(edit: Edit, now: LocalDateTime = LocalDateTime.now()): Outcome =
+        saveInput(listOf(edit), null, now)
+
+    /**
+     * The preview is committed as one unit. A conflicting meeting leaves no half-saved meal and no
+     * scheduled side effects when the user edits the sentence and confirms again.
+     */
+    @Synchronized
+    internal fun saveInput(
+        edits: List<Edit>,
+        reported: CheckIn?,
+        now: LocalDateTime = LocalDateTime.now(),
+    ): Outcome {
         val p = db.profile() ?: return Outcome("请先设置作息")
+        val data = reported?.takeUnless { it.empty }
+        val result =
+            db.updateRange {
+                for (edit in edits) {
+                    val changed = writeChange(edit, now, p)
+                    if (changed.error != null) return@updateRange changed
+                }
+                data?.let {
+                    db.recordCheckIn(
+                        it,
+                        now.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    )
+                }
+                Outcome()
+            }
+        if (result.error != null) return result
+        if (data != null) userRequestedAnalysis = true
+        if (data != null || edits.any { it.date == planDate(now, p) }) analysis.invalidate()
+        reschedule(now)
+        versions.update { it + 1 }
+        return Outcome(
+            summary = if (data != null) "已记录并更新日程" else edits.joinToString("，") { it.summary }
+        )
+    }
+
+    private fun writeChange(edit: Edit, now: LocalDateTime, p: Profile): Outcome {
         val old = db.read(edit.date)
         val active = edit.date == planDate(now, p)
         val info = if (edit.date == now.toLocalDate()) insight(edit.date) else Insight()
@@ -422,10 +460,7 @@ internal constructor(
             return Outcome(it)
         }
         db.write(if (active) draft.record else draft.record.copy(decision = "预排"))
-        if (active) analysis.invalidate()
-        reschedule(now)
-        versions.update { it + 1 }
-        return Outcome(summary = edit.summary)
+        return Outcome()
     }
 
     @Synchronized

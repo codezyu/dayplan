@@ -1,10 +1,16 @@
 {
-  "version": "0.4",
-  "checked_on": "2026-12-27",
+  "version": "0.5",
+  "checked_on": "2026-12-29",
   "status": "reference",
   "scope": "日常生活建议，未经过临床审校。",
   "matching": "when 中各字段均需显式相等。缺失不匹配，具体限制优先。",
   "sources": {
+    "BJ_WATER": {
+      "publisher": "北京市卫生健康委员会 · 北京清华长庚医院",
+      "title": "超大保温杯不等于大口猛灌：喝水要喝出医学范儿",
+      "kind": "健康教育",
+      "url": "https://wjw.beijing.gov.cn/bmfw_20143/jkzs/jksh/202612/t20261204_4966586.html"
+    },
     "HUNGER": {
       "publisher": "HealthLink BC",
       "title": "Hunger, Fullness, and Appetite Signals",
@@ -308,6 +314,17 @@
       "source_values": {},
       "action": "与已有休息或用餐合并一次简短提示。",
       "limit": "有限水要求或限制情况未知时不自动建议补水，不追补欠量。"
+    },
+    {
+      "id": "N05",
+      "revision": 1,
+      "source": "BJ_WATER",
+      "section": "普通健康成年人的日常饮水",
+      "when": { "fluid_restriction": false },
+      "claim": "一般健康成年人日常饮水可分散到全天，每次参考 100 至 200 毫升，小口慢饮。",
+      "source_values": { "minMl": 100, "maxMl": 200 },
+      "action": "仅在适用时，结合当下记录选择一次建议量。",
+      "limit": "仅供日常生活参考。禁止当作实测缺水量或当天欠量。特殊疾病、限水医嘱、剧烈运动后的补液需求不能套用此范围。"
     },
     {
       "id": "N03",

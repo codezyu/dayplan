@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
@@ -48,7 +49,9 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
             "$status · 待确认 $waiting 项。可离开页面。"
         }
         s.busy -> s.message
-        errors.isNotEmpty() -> errors.entries.joinToString("\n") { "${it.key}未确认：${it.value}" }
+        errors.isNotEmpty() -> errors.entries.last().let { "${it.key}未确认，${it.value}" }
+        page==Page.FACES && "表盘" !in s.message -> ""
+        page==Page.ALARMS && "闹钟" !in s.message -> ""
         else -> s.message
     }
     val failed=waiting==0 && !s.busy && (s.failed || errors.isNotEmpty())
@@ -58,6 +61,7 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
 @Composable fun Status(s:BandState,page:Page=Page.DEVICE){
     val waiting=s.edits.pending.size
     val (message,failed)=s.statusFor(page)
+    if(s.verifying || (failed && message.isControlDenial())) return
     if(message.isNotEmpty() || s.busy){
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(if(failed)scheme.errorContainer else scheme.surface)
@@ -71,6 +75,7 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
 
 @Composable fun Device(band:Band,s:BandState,go:(Page)->Unit,sync:()->Unit){
     var confirmForget by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val connection by band.connection.state.collectAsStateWithLifecycle()
     val weather by band.weather.state.collectAsStateWithLifecycle()
     val scope=rememberCoroutineScope()
@@ -92,8 +97,10 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
                         s.power?.let {Caption("   电量 $it%",color=tint(Mint))}
                     }
                     Caption("上次同步  ${syncLabel(s.synced)}")
-                    s.firmware?.let {Caption("固件  $it")}
-                    Caption(s.address)
+                    if(expanded) {
+                        s.firmware?.let {Caption("固件  $it")}
+                        Caption(s.address)
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -101,6 +108,7 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
         }
     }
     Status(s)
+    ControlAccess(band,s)
     if(s.address!=null){
         Section("手环控制")
         CardBox(padding=0){
@@ -117,7 +125,7 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
             }
         }
     }
-    Section("本机设置")
+    Section("连接与同步")
     CardBox(padding=0){
         if(s.address==null){
             LineItem("表盘","内置表盘、照片背景与本地表盘",Icons.Rounded.WatchLater,tint(Mint),click={go(Page.FACES)})
@@ -130,12 +138,17 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
         val mode=if(connection.maintain) "保持连接" else "按需连接"
         val period=if(s.period==0)"关闭定时同步" else "约每 ${s.period} 小时同步"
         LineItem("同步方式","$mode · $period",Icons.Rounded.Sync,click={go(Page.SYNC)})
-        DividerLine()
-        LineItem("数据管理","导出、备份和恢复",Icons.Rounded.Storage,tint(Mint),click={go(Page.DATA)})
-        DividerLine()
-        LineItem("关于手环模块",icon=Icons.Rounded.Info,color=soft,click={go(Page.ABOUT)})
     }
-    if(s.address!=null){
+    TextButton({expanded=!expanded},Modifier.fillMaxWidth()) { Text(if(expanded)"收起设备详情" else "设备详情、权限与数据管理") }
+    if(expanded) {
+        if(!s.needsControlAccess && !s.verifying && s.verification==null) ControlAccess(band,s,always=true)
+        CardBox(padding=0){
+            LineItem("数据管理","导出、备份和恢复",Icons.Rounded.Storage,tint(Mint),click={go(Page.DATA)})
+            DividerLine()
+            LineItem("关于手环模块",icon=Icons.Rounded.Info,color=soft,click={go(Page.ABOUT)})
+        }
+    }
+    if(s.address!=null && expanded){
         TextButton({confirmForget=true},enabled=!s.occupied,modifier=Modifier.fillMaxWidth()){Text("移除本机配对",color=scheme.error)}
     }
     if(confirmForget) Confirmation("移除本机配对？","将删除本机的连接凭据，保留健康记录。此操作不会重置手环。重新连接时可能需要在手环端重新配对。","移除",{confirmForget=false}){band.forget()}

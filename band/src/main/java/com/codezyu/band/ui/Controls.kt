@@ -49,6 +49,7 @@ private fun description(key:Setting,value:SettingValue?):String{
 @Composable fun Controls(band:Band,s:BandState,monitor:Boolean){
     var editing by remember {mutableStateOf<Setting?>(null)}
     Status(s)
+    ControlAccess(band,s)
     val health=listOf(Setting.SLEEP,Setting.HEART,Setting.REALTIME,Setting.SPO,Setting.STRESS,Setting.HIGH,Setting.LOW,Setting.OXYGEN)
     val list=if(monitor) health else listOf(Setting.LIFT,Setting.ROTATE,Setting.WRIST,Setting.INACTIVE,Setting.DND)
     Section("手环设置")
@@ -62,6 +63,7 @@ private fun description(key:Setting,value:SettingValue?):String{
                 s.features.isEmpty() -> "请先同步，读取手环支持的功能"
                 !supported -> "当前固件未报告支持"
                 pending!=null -> description(k,pending.value)+if(s.edits.active==pending) " · 正在写入" else " · 等待写入"
+                failure?.isControlDenial()==true -> "请先检查手环控制权限"
                 failure!=null -> "未确认 · $failure"
                 else -> description(k,s.controls[k])
             },enabled=supported,click=if(supported){{editing=k}}else null)
@@ -120,12 +122,18 @@ private fun repeats(mask:Int)=when(mask){
     var editing by remember {mutableStateOf<AlarmSlot?>(null)}
     var remove by remember {mutableStateOf<AlarmSlot?>(null)}
     Status(s,Page.ALARMS)
-    if(s.features.isNotEmpty() && !s.has(8,1)){
+    ControlAccess(band,s)
+    if(s.features.isNotEmpty() && !s.has(8,1) && !s.has(8,3)){
         Caption("此固件没有报告普通闹钟设置能力。")
         return
     }
-    val ready=!s.edits.alarmsBusy
-    Primary("从手环读取闹钟",ready,Icons.Rounded.Sync){band.enqueue(DeviceEdit.ReadAlarms)}
+    val ready=!s.edits.alarmsBusy && !s.verifying
+    LaunchedEffect(s.address) {
+        if(s.connected && ready && s.alarms==null && !s.needsControlAccess)
+            band.enqueue(DeviceEdit.ReadAlarms)
+    }
+    if(s.needsControlAccess && s.alarms==null) return
+    Primary(if(s.alarms==null)"从手环读取闹钟" else "刷新闹钟",ready,Icons.Rounded.Sync){band.enqueue(DeviceEdit.ReadAlarms)}
     val list=s.alarms
     if(list==null){
         Caption("先读取已保存的闹钟，再进行调整。手环上的智能闹钟会保留。")

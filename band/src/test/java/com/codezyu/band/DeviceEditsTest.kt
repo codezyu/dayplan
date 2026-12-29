@@ -9,6 +9,21 @@ import org.junit.Test
 import java.time.LocalTime
 
 class DeviceEditsTest {
+    @Test fun replacingAnOperationClearsOnlyTheSameScreenAndOldHexCodesCanBeResolved() {
+        val edits=DeviceEdits(failures=mapOf(
+            "读取表盘" to "手环拒绝读取已安装的表盘（27/02 · 186A4）",
+            "安装表盘" to "手环拒绝开始安装（28/02 · 100004）",
+            "读取闹钟" to "手环拒绝指令（08/03 · 186A4）",
+            "抬腕亮屏" to "未响应",
+        ))
+        assertTrue(BandState(edits=edits).needsControlAccess)
+        assertEquals(setOf("读取闹钟","抬腕亮屏"),edits.enqueue(DeviceEdit.ReadFaces).failures.keys)
+        assertEquals(setOf("读取闹钟","抬腕亮屏"),edits.checked(false,true).failures.keys)
+        assertFalse(BandState(edits=edits.checked(true,true)).needsControlAccess)
+        assertTrue(com.codezyu.band.ble.BandOwner.valid("12345678901234567"))
+        for(text in listOf("","12345678901","not-your-identity","123456789012345678"))
+            assertFalse(com.codezyu.band.ble.BandOwner.valid(text))
+    }
     private val sleep=DeviceEdit.Write(Setting.SLEEP,SettingValue(true))
     private val off=sleep.copy(value=SettingValue(false))
     private val high=DeviceEdit.Write(Setting.HIGH,SettingValue(true,120))

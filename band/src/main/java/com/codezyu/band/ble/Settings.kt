@@ -112,6 +112,7 @@ internal suspend fun Session.locate(durationMs:Long=5000):String {
                 val result=fields.getAsInteger(0x7f,-1)
                 if(result>0 && result!=HuaweiConstants.RESULT_SUCCESS_INT){
                     rejected=true
+                    if(result==NO_PERMISSION) throw CommandRejected(0x37,1,result)
                     throw BandError("手环拒绝查找指令（37/01 · %X）".format(result))
                 }
                 if(!fields.contains(0x83)) continue
@@ -142,8 +143,7 @@ private suspend fun Session.readFaceList():Watchface.DeviceWatchInfo.Response {
             watchfaceListMode=mode
             return reply
         } catch(e:CommandRejected) {
-            if(e.service!=0x27 || e.command!=2 || e.status!=0x186a4) throw e
-            if(mode.toInt()==1) throw BandError("手环拒绝读取已安装的表盘（27/02 · 186A4）。仍可预览内置和本地表盘。")
+            if(e.service!=0x27 || e.command!=2 || e.status!=NO_PERMISSION || mode.toInt()==1) throw e
             mode=1
         }
     }

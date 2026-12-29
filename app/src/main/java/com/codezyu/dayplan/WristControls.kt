@@ -59,6 +59,8 @@ internal fun WristControls(vm: Assistant, activity: MainActivity) {
         }
     }
     val permitted = activity.permitted(false)
+    if (paired && permitted && state.needsControlAccess)
+        com.codezyu.band.ui.ControlAccess(band, state)
     Tile {
         Item(
             if (paired) state.name else "连接华为手环 8",
@@ -79,8 +81,10 @@ internal fun WristControls(vm: Assistant, activity: MainActivity) {
             }
             if (relay.localReminders)
                 Item(
-                    "提醒连接",
-                    relay.localStatus + if (relay.localBody) "" else " · 已隐藏正文，可在设备的通知转发中修改",
+                    "提醒设置",
+                    reminderRoute(vm.data?.profile?.reminders == true, vm.notifications, relay),
+                    end = "测试",
+                    onClick = { vm.show(Panel.REMINDERS) },
                 )
         }
         Item("睡眠详情", "睡眠区间、分期及趋势", DayIcons.Bedtime, onClick = { activity.wristPage("SLEEP") })
@@ -102,10 +106,16 @@ internal fun WristControls(vm: Assistant, activity: MainActivity) {
         ) {
             activity.connectWrist(true)
         }
-        if (state.message.isNotEmpty())
+        if (
+            state.message.isNotEmpty() &&
+                !state.verifying &&
+                !(state.failed && state.needsControlAccess)
+        )
             Label(
                 state.message,
                 color = if (state.failed) palette.error else palette.onSurfaceVariant,
             )
+        if (permitted && !state.needsControlAccess)
+            com.codezyu.band.ui.ControlAccess(band, state, always = true)
     }
 }
