@@ -467,7 +467,7 @@ internal fun JournalRows(vm: Assistant, journal: Journal) {
     val assessed =
         journal.assessedMeals(vm.ai.review?.takeIf { it.day == vm.board?.plan?.date }?.result)
     Tile {
-        for (e in if (all) journal.today else journal.today.take(2)) {
+        for (e in if (all) journal.today else journal.today.take(2)) key(e.id) {
             val item = e.data
             val estimates = assessed.filter { it.input.event.id == e.id }
             val details =

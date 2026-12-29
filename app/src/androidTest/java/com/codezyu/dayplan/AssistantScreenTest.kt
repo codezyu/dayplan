@@ -33,6 +33,23 @@ class AssistantScreenTest {
 
     private fun press(label: String) = visible(By.text(label)).click()
 
+    /**
+     * The journal loses the active-feeling section and inserts a new row in the same frame. Wait
+     * for both independent undo controls to be laid out before choosing the latest one.
+     */
+    private fun undoLatestOfTwo() {
+        val end = android.os.SystemClock.elapsedRealtime() + 12000
+        val selector = By.text("撤销").pkg(app.packageName)
+        var controls = device.findObjects(selector)
+        while (controls.size != 2 && android.os.SystemClock.elapsedRealtime() < end) {
+            device.waitForIdle(250)
+            android.os.SystemClock.sleep(80)
+            controls = device.findObjects(selector)
+        }
+        assertEquals(2, controls.size)
+        controls.minBy { it.visibleBounds.top }.click()
+    }
+
     private fun openSettings() {
         press("档案")
         press("OpenCode Go")
@@ -367,9 +384,7 @@ class AssistantScreenTest {
                 val drink = Journal(events, day, zone).intake.single()
                 assertEquals(300, drink.amount)
                 assertEquals(first.ms, drink.ms)
-                val undo = device.findObjects(By.text("撤销").pkg(app.packageName))
-                assertEquals(2, undo.size)
-                undo.minBy { it.visibleBounds.top }.click()
+                undoLatestOfTwo()
                 visible(By.text("已喝水 · 量未知"))
                 assertEquals(first, app.store.checkIns(0, Long.MAX_VALUE).single())
             }
@@ -394,9 +409,7 @@ class AssistantScreenTest {
                 val rows = app.store.checkIns(0, Long.MAX_VALUE)
                 assertEquals(2, rows.size)
                 assertNull(rows.last().data.energy)
-                val undo = device.findObjects(By.text("撤销").pkg(app.packageName))
-                assertEquals(2, undo.size)
-                undo.minBy { it.visibleBounds.top }.click()
+                undoLatestOfTwo()
                 visible(By.text("已缓解"))
                 val original = app.store.checkIns(0, Long.MAX_VALUE).single()
                 assertNull(original.data.energy)
