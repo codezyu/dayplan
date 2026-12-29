@@ -221,7 +221,7 @@ fun Detail(block: Block, vm: Assistant, activity: MainActivity) {
             if (block.kind == Kind.INBOX) {
                 WideButton("查看消息应用") {
                     vm.detail = null
-                    vm.show(Panel.OPEN)
+                    activity.privateAction(Panel.OPEN)
                 }
             }
             HorizontalDivider(color = palette.outlineVariant)

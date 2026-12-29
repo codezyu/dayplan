@@ -83,7 +83,7 @@ fun DayScreen(vm: Assistant, activity: MainActivity) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Logo() }
                     d == null -> Setup(vm, activity, null)
                     vm.panel != null -> key(vm.panel) { Panels(vm, activity, d) }
-                    vm.tab == 0 -> Home(vm, d)
+                    vm.tab == 0 -> Home(vm, d, activity)
                     vm.tab == 1 -> Timeline(vm, d)
                     vm.tab == 2 -> StatusScreen(vm, d)
                     else -> Archive(vm, d, activity)
@@ -96,7 +96,14 @@ fun DayScreen(vm: Assistant, activity: MainActivity) {
 }
 
 @Composable
-private fun NowPanel(vm: Assistant, d: Dashboard, block: Block, next: Block, minute: Int) {
+private fun NowPanel(
+    vm: Assistant,
+    d: Dashboard,
+    block: Block,
+    next: Block,
+    minute: Int,
+    activity: MainActivity,
+) {
     val remaining = (block.end - minute).coerceAtLeast(1)
     val fraction = ((minute - block.start).toFloat() / block.length).coerceIn(0f, 1f)
     val hasAction = !block.fixed && block.kind != Kind.FREE
@@ -241,7 +248,7 @@ private fun NowPanel(vm: Assistant, d: Dashboard, block: Block, next: Block, min
         }
         if (block.kind == Kind.INBOX && d.profile.privateApps.isNotEmpty())
             Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                WideButton("打开消息应用") { vm.show(Panel.OPEN) }
+                WideButton("打开消息应用") { activity.privateAction(Panel.OPEN) }
             }
         val action =
             vm.board
@@ -292,7 +299,7 @@ private fun NowPanel(vm: Assistant, d: Dashboard, block: Block, next: Block, min
 }
 
 @Composable
-fun Home(vm: Assistant, d: Dashboard) {
+fun Home(vm: Assistant, d: Dashboard, activity: MainActivity) {
     val plan = d.today.plan
     val offset = vm.now.offsetFrom(plan.date)
     val block = plan.current(offset) ?: plan.blocks.first()
@@ -315,7 +322,7 @@ fun Home(vm: Assistant, d: Dashboard) {
                 fontWeight = FontWeight.Medium,
             )
         }
-        NowPanel(vm, d, block, next, offset)
+        NowPanel(vm, d, block, next, offset, activity)
         EntryTile(vm)
         if (vm.board?.journal?.urgent == true) UrgentHint()
         TodaySummary(vm, d)

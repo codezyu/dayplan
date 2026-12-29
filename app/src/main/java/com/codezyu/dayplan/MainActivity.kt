@@ -21,6 +21,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.codezyu.band.ble.permitted
 import com.codezyu.band.ble.requiredPermissions
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.*
@@ -205,6 +206,13 @@ class MainActivity : ComponentActivity() {
     }
 
     fun open(i: Intent) = runCatching { startActivity(i) }.onFailure { vm.say("无法打开，请检查应用是否可用") }
+
+    fun privateAction(target: Panel) {
+        val p = vm.data?.profile ?: return
+        val direct = singlePrivateIntent(target, p)
+        if (direct != null) open(direct)
+        else vm.show(if (p.privateApps.isEmpty()) Panel.APPS else target)
+    }
 
     fun openApp(pkg: String, stop: Boolean) {
         if (pkg !in (vm.data?.profile?.privateApps ?: emptySet())) return

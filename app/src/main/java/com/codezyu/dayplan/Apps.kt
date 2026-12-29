@@ -36,14 +36,17 @@ internal fun Context.privateIntent(pkg: String, stop: Boolean): Intent? =
     if (stop) Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
     else packageManager.getLaunchIntentForPackage(pkg)
 
+internal fun Context.singlePrivateIntent(target: Panel?, profile: Profile?): Intent? {
+    if (target != Panel.OPEN && target != Panel.STOP) return null
+    val only = profile?.privateApps?.singleOrNull() ?: return null
+    return privateIntent(only, target == Panel.STOP)
+}
+
 /** Only an explicit tap opens an application or its system settings. */
 internal fun Context.reminderIntent(action: String, profile: Profile?): Intent {
-    val target = privatePanel(action)
-    val only = profile?.privateApps?.singleOrNull()
-    if (only != null && target != null)
-        privateIntent(only, target == Panel.STOP)?.let {
-            return it
-        }
+    singlePrivateIntent(privatePanel(action), profile)?.let {
+        return it
+    }
     return Intent(this, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         .putExtra("apps", action)
@@ -111,8 +114,12 @@ fun Apps(vm: Assistant, activity: MainActivity, d: Dashboard) {
                 TextButton({ vm.show(Panel.REMINDERS) }) { Text("开启手机提醒") }
             else cue?.let { Label("下一条 · ${it.at.clock()}  ${it.title}", color = palette.primary) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton({ vm.show(Panel.OPEN) }, Modifier.weight(1f)) { Text("打开查看") }
-                OutlinedButton({ vm.show(Panel.STOP) }, Modifier.weight(1f)) { Text("去关闭") }
+                FilledTonalButton({ activity.privateAction(Panel.OPEN) }, Modifier.weight(1f)) {
+                    Text("打开查看")
+                }
+                OutlinedButton({ activity.privateAction(Panel.STOP) }, Modifier.weight(1f)) {
+                    Text("去关闭")
+                }
             }
         }
         Segments(listOf("私人 · ${p.privateApps.size}", "办公 · ${p.officeApps.size}"), filter) {
