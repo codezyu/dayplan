@@ -257,74 +257,188 @@ fun Setup(vm: Assistant, activity: MainActivity, original: Profile?) {
 }
 
 @Composable
+private fun GoalField(
+    name: String,
+    unit: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    decimal: Boolean = false,
+    valid: Boolean = true,
+    onValue: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value,
+        { input ->
+            val text = input.replace(',', '.')
+            if (text.all { it.isDigit() || decimal && it == '.' } && text.count { it == '.' } <= 1)
+                onValue(text)
+        },
+        modifier = modifier.fillMaxWidth(),
+        label = { Text(name) },
+        suffix = { if (unit.isNotBlank()) Text(unit) },
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number
+            ),
+        singleLine = true,
+        isError = !valid,
+        shape = RoundedCornerShape(14.dp),
+    )
+}
+
+@Composable
+private fun ReferenceGoal(label: String, use: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Label(label, Modifier.weight(1f))
+        TextButton(use) { Text("采用") }
+    }
+}
+
+@Composable
 fun Preferences(vm: Assistant, d: Dashboard) {
     var p by remember { mutableStateOf(d.profile) }
-    var target by rememberSaveable {
-        mutableStateOf(d.profile.activeKcalGoal?.toString().orEmpty())
-    }
+    var target by rememberSaveable { mutableStateOf(p.activeKcalGoal?.toString().orEmpty()) }
     var water by rememberSaveable { mutableStateOf(p.quickWaterMl?.toString().orEmpty()) }
-    val targetValid = target.isBlank() || (target.toIntOrNull() ?: 0) > 0
+    var minWater by rememberSaveable { mutableStateOf(p.waterGoalMl?.toString().orEmpty()) }
+    var maxFood by rememberSaveable { mutableStateOf(p.foodLimitKcal?.toString().orEmpty()) }
+    var birth by rememberSaveable { mutableStateOf(p.measurements.birthYear?.toString().orEmpty()) }
+    var height by rememberSaveable {
+        mutableStateOf(p.measurements.heightCm?.toString()?.removeSuffix(".0").orEmpty())
+    }
+    var weight by rememberSaveable {
+        mutableStateOf(p.measurements.weightKg?.toString()?.removeSuffix(".0").orEmpty())
+    }
+    val year = vm.now.year
+    val body =
+        p.measurements.copy(
+            birthYear = birth.toIntOrNull(),
+            heightCm = height.toDoubleOrNull(),
+            weightKg = weight.toDoubleOrNull(),
+        )
+    fun positive(v: String) = v.isBlank() || (v.toIntOrNull() ?: 0) > 0
+    fun measure(v: String) =
+        v.isBlank() || v.toDoubleOrNull()?.let { it.isFinite() && it > 0 } == true
+    val birthValid = birth.isBlank() || (birth.length == 4 && birth.toIntOrNull() in 1..year)
+    val targetValid = positive(target)
     val waterMl = drinkMillilitres(water)
     val waterValid = water.isBlank() || waterMl != null
+    val goalsValid =
+        positive(minWater) && positive(maxFood) && birthValid && measure(height) && measure(weight)
     PanelPage(
         "生活偏好",
         vm,
         {
-            WideButton("保存偏好", !vm.busy && targetValid && waterValid) {
+            WideButton("保存偏好", !vm.busy && targetValid && waterValid && goalsValid) {
                 vm.run {
                     vm.app.engine.setProfile(
-                        p.copy(activeKcalGoal = target.toIntOrNull(), quickWaterMl = waterMl)
+                        p.copy(
+                            activeKcalGoal = target.toIntOrNull(),
+                            quickWaterMl = waterMl,
+                            waterGoalMl = minWater.toIntOrNull(),
+                            foodLimitKcal = maxFood.toIntOrNull(),
+                            measurements = body,
+                        )
                     )
                 }
             }
         },
     ) {
-        Label("只选择与你有关的项目。未知的信息保留为空，具体安排可随时调整。")
+        SectionTitle("身体资料")
+        Tile {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                var sexMenu by remember { mutableStateOf(false) }
+                var levelMenu by remember { mutableStateOf(false) }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GoalField("出生年份", "", birth, Modifier.weight(1f), valid = birthValid) {
+                        birth = it
+                    }
+                    Box(Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            body.sex?.label.orEmpty(),
+                            {},
+                            label = { Text("性别") },
+                            readOnly = true,
+                            singleLine = true,
+                            trailingIcon = {
+                                Icon(DayIcons.ChevronRight, null, Modifier.size(16.dp))
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                        Box(
+                            Modifier.matchParentSize().clickable(onClickLabel = "选择性别") {
+                                sexMenu = true
+                            }
+                        )
+                        DropdownMenu(sexMenu, { sexMenu = false }) {
+                            for (sex in listOf(null) + Sex.entries) DropdownMenuItem(
+                                text = { Text(sex?.label ?: "未设置") },
+                                onClick = {
+                                    p = p.copy(measurements = body.copy(sex = sex))
+                                    sexMenu = false
+                                },
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GoalField("身高", "cm", height, Modifier.weight(1f), true, measure(height)) {
+                        height = it
+                    }
+                    GoalField("体重", "kg", weight, Modifier.weight(1f), true, measure(weight)) {
+                        weight = it
+                    }
+                }
+                Box {
+                    Item("日常活动量", end = body.activity.label, onClick = { levelMenu = true })
+                    DropdownMenu(levelMenu, { levelMenu = false }) {
+                        UsualActivity.entries.forEach { level ->
+                            DropdownMenuItem(
+                                text = { Text(level.label) },
+                                onClick = {
+                                    p = p.copy(measurements = body.copy(activity = level))
+                                    levelMenu = false
+                                },
+                            )
+                        }
+                    }
+                }
+                Label("仅在本机计算参考值。")
+            }
+        }
+        SectionTitle("每日目标")
+        Tile {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                GoalField("饮水不少于", "毫升", minWater, valid = positive(minWater)) { minWater = it }
+                if (birthValid)
+                    body.waterReference(year)?.let { ml ->
+                        ReferenceGoal("温和天气、轻活动参考 $ml 毫升") { minWater = ml.toString() }
+                    }
+                GoalField("能量摄入不高于", "千卡", maxFood, valid = positive(maxFood)) { maxFood = it }
+                if (birthValid)
+                    body.maintenance(year)?.let { kcal ->
+                        ReferenceGoal("维持体重约 $kcal 千卡") { maxFood = kcal.toString() }
+                    }
+                GoalField("每日活动消耗目标", "千卡", target, valid = targetValid) { target = it }
+            }
+        }
         SectionTitle("健康建议")
         Tile {
             WaterAmountField(water, false, Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 water = it
             }
-            var menu by remember { mutableStateOf(false) }
-            Box {
-                Item("年龄范围", end = p.age.label, onClick = { menu = true })
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    Age.entries.forEach { age ->
-                        DropdownMenuItem(
-                            text = { Text(age.label) },
-                            onClick = {
-                                p = p.copy(age = age)
-                                menu = false
-                            },
-                        )
-                    }
-                }
-            }
+
             RowSwitch("饮水提醒", p.waterAllowed, "确认没有限水要求后开启。AI 会结合记录和感受，建议这次喝多少、何时喝。") {
                 p = p.copy(waterAllowed = it)
             }
             RowSwitch("午睡", p.nap, "午休有空时留出最多 20 分钟") { p = p.copy(nap = it) }
             RowSwitch("留意咖啡因", p.caffeine, "并入午餐提示") { p = p.copy(caffeine = it) }
         }
-        if (p.age == Age.UNKNOWN) Label("饮水和换姿势由 AI 按开关安排。设置年龄范围后，还可匹配相应的睡眠和咖啡因建议。")
-        if (!p.reminders) Label("日程与状态提醒已关闭，可在「档案 → 提醒设置」中开启。")
+        if (!p.reminders) Label("日程与状态提醒已关闭，可在「提醒设置」开启。")
         SectionTitle("身体活动")
         Tile {
-            OutlinedTextField(
-                target,
-                { value -> target = value.filter(Char::isDigit) },
-                label = { Text("每日活动消耗目标") },
-                suffix = { Text("千卡") },
-                placeholder = { Text("选填") },
-                isError = !targetValid,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                supportingText = {
-                    Text(if (targetValid) "只比较活动消耗，不含静息消耗。留空可取消。" else "请输入正整数或留空。")
-                },
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                shape = RoundedCornerShape(14.dp),
-            )
             RowSwitch("可以起身活动", p.movement) { p = p.copy(movement = it) }
             if (p.movement) {
                 RowSwitch("优先户外散步", p.outdoor) { p = p.copy(outdoor = it) }

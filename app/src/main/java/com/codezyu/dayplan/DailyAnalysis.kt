@@ -70,6 +70,8 @@ internal class DailyAnalysis(
             input.board,
             app.knowledge,
             past,
+            if (settings.journal) app.store.reviews(input.board.plan.date, 1).firstOrNull()
+            else null,
         )
     }
 
@@ -140,8 +142,12 @@ internal class DailyAnalysis(
             queued = if (turn.token != attempted) input else null
             return
         }
-        val retry = !force && attempted == turn.token && retryAfter?.let { at >= it } == true
-        if (!force && attempted == turn.token && !retry) return
+        val retry = attempted == turn.token && retryAfter?.let { at >= it } == true
+        val due =
+            prior.review?.let {
+                it.day == day && offset >= it.minute + (it.result.nextReview ?: 60)
+            } == true
+        if (!force && attempted == turn.token && !retry && (!due || prior.message != null)) return
         val number = ++serial
         attempted = turn.token
         queued = null
@@ -149,7 +155,12 @@ internal class DailyAnalysis(
         retryAfter = null
         val recent =
             db.reviews(day, 1).firstOrNull()?.takeIf { it.day == day && it.token == turn.token }
-        if (!force && !retry && recent != null) {
+        if (
+            !force &&
+                !retry &&
+                recent != null &&
+                offset < recent.minute + (recent.result.nextReview ?: 60)
+        ) {
             state.value =
                 base
                     .copy(review = recent)
@@ -220,6 +231,10 @@ internal class DailyAnalysis(
                     invalidate()
                     return@synchronized
                 }
+                // A new sensor sample supersedes the action, but the confirmed meal rows
+                // are unchanged. Keep usable estimates even if planning needs another turn.
+                if (report != null && options.journal)
+                    db.saveMealPrices(input.board.journal, report)
                 if (next != null) {
                     // A changed input must never execute a stale action. Its predecessor can still
                     // supply a dated, read-only description during the replacement request.
@@ -242,10 +257,13 @@ internal class DailyAnalysis(
                     val error = response.exceptionOrNull()
                     val temporary =
                         when (error) {
-                            is GoFailure -> error.status in 500..599
+                            is GoFailure -> error.status == 429 || error.status in 500..599
                             else -> error is java.io.IOException
                         }
-                    if (temporary && !retry) retryAfter = now.plusMinutes(1)
+                    if ((temporary || error == null) && !retry) {
+                        retryAfter = now.plusMinutes(1)
+                        owner.retryAnalysis(now)
+                    }
                     val reason =
                         when {
                             error is GoFailure -> error.hint
@@ -256,8 +274,7 @@ internal class DailyAnalysis(
                     val note =
                         when {
                             retryAfter != null -> "，稍后自动重试一次"
-                            recent != null -> "，沿用 ${recent.minute.clock()} 的分析"
-                            else -> "，已保留本机记录"
+                            else -> ""
                         }
                     state.value =
                         state.value.copy(review = recent, pending = false, message = reason + note)
@@ -309,11 +326,22 @@ internal class DailyAnalysis(
                 }
                 last = revised
                 attempted = key
+                // The background worker stops keeping the process alive when pending becomes
+                // false. Apply the accepted reminders and their next alarm before publishing.
+                owner.analysisApplied(now, revised, requireNotNull(saved))
+                if (
+                    !retry &&
+                        (accepted.missing.isNotEmpty() ||
+                            accepted.unpriced.isNotEmpty() ||
+                            accepted.incompleteDecisions)
+                ) {
+                    retryAfter = now.plusMinutes(1)
+                    owner.retryAnalysis(now)
+                }
                 state.value =
                     base
                         .copy(review = saved)
                         .rememberFindings(accepted.findings, day, now.offsetFrom(day))
-                owner.analysisApplied(now, revised, accepted)
             }
         }
     }

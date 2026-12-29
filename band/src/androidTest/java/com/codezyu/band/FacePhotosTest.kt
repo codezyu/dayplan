@@ -39,14 +39,38 @@ class FacePhotosTest {
         }
     }
 
+    @Test fun aTargetChangesOnlyTheLabelAndTheTwoPreviews(){
+        val library=testLibrary(context)
+        val face=fixtureThemes().single { it.supportsGoal }
+        val original=library.read(face.uri)
+        val customized=library.read(face.uri,375)
+        val before=Bin(original.data)
+        val after=Bin(customized.data)
+        assertArrayEquals(original.data.copyOfRange(16,before.table),customized.data.copyOfRange(16,after.table))
+        assertFalse(original.cover!!.contentEquals(customized.cover!!))
+        assertFalse(before.resource(0).contentEquals(after.resource(0)))
+        val a=faceResource(original.data,1,194,368)!!
+        val b=faceResource(customized.data,1,194,368)!!
+        assertFalse(a.sameAs(b))
+        for(y in 0 until a.height)for(x in 0 until a.width)
+            if(x !in 10..91 || y !in 307..323) assertEquals(a.getPixel(x,y),b.getPixel(x,y))
+        for (i in 2 until before.count) assertArrayEquals(before.resource(i),after.resource(i))
+        assertArrayEquals(original.data,library.read(face.uri).data)
+        try {
+            library.goals.save(face,375)
+            assertEquals(375,FaceLibrary(context).goals.customGoal(face))
+        } finally { library.goals.save(face,null) }
+    }
+
     @Test fun photoChangesOnlyTheSelectedCoverThumbnailAndBackground(){
-        val library=FaceLibrary(context)
+        val library=testLibrary(context)
         val photos=library.photos
         val source=Bitmap.createBitmap(900,600,Bitmap.Config.ARGB_8888)
         source.eraseColor(Color.RED)
         Canvas(source).drawRect(450f,0f,900f,600f,Paint().apply {color=Color.GREEN})
-        val templates=listOf(BuiltInFace.LEOPARD,BuiltInFace.SUMMIT)
-        val frontier=library.read(BuiltInFace.FRONTIER.uri)
+        val templates=fixtureThemes().filter { it.editable }
+        val frontierUri=fixtureThemes().first { it.id=="Frontier" }.uri
+        val frontier=library.read(frontierUri)
         for(item in templates){
             photos.restore(item)
             val original=library.read(item.uri)
@@ -71,7 +95,7 @@ class FacePhotosTest {
                     val b=after.resource(i)
                     if(i<=1)assertFalse(a.contentEquals(b)) else assertArrayEquals(a,b)
                 }
-                assertArrayEquals(frontier.data,library.read(BuiltInFace.FRONTIER.uri).data)
+                assertArrayEquals(frontier.data,library.read(frontierUri).data)
             }finally{ photos.restore(item) }
             assertFalse(photos.hasPhoto(item))
             assertArrayEquals(original.data,library.read(item.uri).data)

@@ -2,6 +2,8 @@ name: Dayplan Android
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'watchfaces/**'
   pull_request:
   workflow_dispatch:
 

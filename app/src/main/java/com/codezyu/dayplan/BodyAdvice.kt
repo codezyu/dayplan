@@ -10,13 +10,16 @@ internal data class AdviceLine(
     val whenText: String? = null,
 )
 
-internal fun AnalysisView.activeReview(board: DailyBoard) =
+internal fun AnalysisView.activeReview(board: DailyBoard, minute: Int) =
     review?.takeIf {
         settings.enabled &&
             !board.journal.urgent &&
             it.day == board.plan.date &&
             !pending &&
-            message == null
+            message == null &&
+            minute >= it.minute &&
+            minute < it.minute + (it.result.nextReview ?: 60) &&
+            board.plan.current(it.minute)?.id == board.plan.current(minute)?.id
     }
 
 internal fun AnalysisView.adviceLines(
@@ -24,63 +27,40 @@ internal fun AnalysisView.adviceLines(
     cards: List<BodyDisplay>,
     minute: Int,
 ): List<AdviceLine> {
-    if (!settings.enabled || board.journal.urgent) return emptyList()
-    val accepted = activeReview(board)
-    val report = accepted?.result
+    val accepted = activeReview(board, minute) ?: return emptyList()
+    val report = accepted.result
+    if (!report.canSchedule) return emptyList()
     val active = settings.adviceAt(board.plan, minute).map { it.id }.toSet()
     val lines = mutableListOf<AdviceLine>()
-    fun add(title: String, target: String?, dated: DatedFinding, current: Boolean) {
+    fun add(title: String, target: String?, dated: DatedFinding) {
         val f = dated.finding
-        if (f.suggestion.isBlank() || dated.day != board.plan.date) return
-        // Superseded instructions belong in the dated detail sheet. Never reissue a
-        // past quantity, exercise or reminder while waiting for replacement facts.
-        if (!current && (f.kind != null || f.plannedAt != null || f.adviceTitle != null)) return
-        if (!current && target == "WATER" && (board.lastDrinkMinute ?: -1) >= dated.minute) return
-        if (
-            !current &&
-                target == "FUEL" &&
-                board.journal.meals.any { it.ms.asLocalMinute() >= dated.minute }
-        )
+        val workout = report.afterWork?.takeIf { target == "EXERCISE" && f.adviceTitle == null }
+        val text = workout?.description ?: f.suggestion.takeIf { f.actionable } ?: return
+        if (text.isBlank() || dated.day != board.plan.date) return
+        if (f.kind != null && report.hold.any { it.kind == f.kind }) return
+        if (target == "WATER" && (board.lastDrinkMinute ?: -1) > accepted.minute) return
+        if (target == "FUEL" && board.journal.meals.any { it.ms.asLocalMinute() > accepted.minute })
             return
-        val held = f.kind?.let { kind -> report?.hold?.firstOrNull { it.kind == kind } }
-        val workout =
-            if (current && target == "EXERCISE" && f.adviceTitle == null) report?.afterWork
-            else null
-        val due = workout?.start ?: f.plannedAt
-        val scheduled =
-            if (due == null) null
-            else
-                board.pendingActions
-                    .firstOrNull {
-                        f.kind != null && f.kind in it.kinds && it.text.contains(f.suggestion)
-                    }
-                    ?.at ?: due
-        val text =
-            held?.let { listOf(it.label, it.detail).filter(String::isNotBlank).joinToString("，") }
-                ?: workout?.description
-                ?: f.suggestion
-        val whenText =
-            when {
-                !current -> "上次 ${dated.minute.clock()}"
-                held != null -> null
-                scheduled != null && scheduled > minute -> scheduled.clock()
-                else -> null
-            }
-        lines += AdviceLine(title, text, dated, target, current, whenText)
+        val planned = workout?.start ?: f.plannedAt
+        val due =
+            board.pendingActions
+                .firstOrNull {
+                    f.kind != null && f.kind in it.kinds && it.text.contains(f.suggestion)
+                }
+                ?.at ?: planned
+        lines += AdviceLine(title, text, dated, target, true, due?.takeIf { it > minute }?.clock())
     }
-    if (accepted != null)
-        for (extra in accepted.result.findings) {
-            val title = extra.adviceTitle ?: continue
-            if (extra.domain == null || extra.domain !in active) continue
-            add(title, extra.target, DatedFinding(accepted.day, accepted.minute, extra), true)
-        }
+    for (extra in report.findings) {
+        val title = extra.adviceTitle ?: continue
+        if (extra.domain !in active) continue
+        add(title, extra.target, DatedFinding(accepted.day, accepted.minute, extra))
+    }
     val replaced = lines.mapNotNull { it.target }.toSet()
     for (card in cards) {
-        if (card.domain.id in replaced) continue
-        val finding = card.judged ?: continue
-        add(card.domain.shortName(), card.domain.id, finding, card.current)
+        if (!card.current || card.domain.id in replaced) continue
+        add(card.domain.shortName(), card.domain.id, card.judged ?: continue)
     }
-    return lines.sortedByDescending { it.current }
+    return lines
 }
 
 private fun Long.asLocalMinute() =

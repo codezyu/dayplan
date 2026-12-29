@@ -14,7 +14,8 @@ class DeviceEditsTest {
     @Test fun aTransferIsNotWaitingForTheUserToConfirmOnTheWatch(){
         val task=DeviceEdit.Install("asset:Band-Frostworks.hwt")
         val pending=DeviceEdits(pending=listOf(task),running=true)
-        val active=BandState(edits=pending,busy=true,message="手机已发 26%，等待手环请求下一段…")
+        val active=BandState(edits=pending,busy=true,installation=FaceInstallation("雪雾工厂",
+            com.codezyu.band.ble.FaceTransfer(com.codezyu.band.ble.TransferStage.WAITING,26)))
         val (text,error)=active.statusFor(Page.FACES)
         assertFalse(error)
         assertTrue("26%" in text && "无需在手环上操作" in text)
@@ -75,7 +76,8 @@ class DeviceEditsTest {
         val edits=listOf(sleep,high,DeviceEdit.Write(Setting.DND,SettingValue(true,0,LocalTime.of(23,20),LocalTime.of(6,15))),
             DeviceEdit.ReadAlarms,DeviceEdit.Alarm(null,alarm),DeviceEdit.Alarm(alarm,null),
             DeviceEdit.Alarm(alarm,alarm.copy(repeat=127)),DeviceEdit.ReadFaces,
-            DeviceEdit.ChangeFace(face,true),DeviceEdit.ChangeFace(face,false),DeviceEdit.Install("content://local/dial.hwt"))
+            DeviceEdit.ChangeFace(face,true),DeviceEdit.ChangeFace(face,false),DeviceEdit.Install("content://local/dial.hwt"),
+            DeviceEdit.Install("face:Frostworks",450))
         val q=DeviceEdits(edits,failures=mapOf("测试" to "未确认"))
         assertEquals(q,DeviceEdits.decode(q.encode()))
         assertTrue(q.alarmsBusy)

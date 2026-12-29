@@ -1,5 +1,16 @@
 package com.codezyu.dayplan
 
+internal fun MealPart.priceKey(index: Int) =
+    fingerprint(
+        org.json
+            .JSONArray()
+            .put(index)
+            .put(name)
+            .put(org.json.JSONArray(items))
+            .put(minute)
+            .toString()
+    )
+
 /**
  * A single confirmed statement can contain several independently estimated meals. Row IDs remain
  * local. Only temporary M0, M1 ... names refer to them in a model turn.
@@ -9,9 +20,19 @@ internal data class MealInput(
     val event: CheckInEvent,
     val parts: List<MealPart>,
     val previousDay: Boolean,
+    val partIndex: Int = 0,
 ) {
+    val priceKey by lazy { parts.first().priceKey(partIndex) }
+    val saved
+        get() =
+            if (event.data.energy != null || parts.size != 1) null
+            else event.data.savedMeals[priceKey]
+
+    val energy
+        get() = event.data.energy ?: saved?.amount
+
     val needsEstimate
-        get() = event.data.energy == null && parts.any { it.items.isNotEmpty() }
+        get() = energy == null && parts.any { it.items.isNotEmpty() }
 
     val title
         get() =
@@ -35,7 +56,7 @@ internal data class MealInput(
                         .orEmpty()
                 InputMeaning.redact(part.name + offset + " " + part.items.joinToString("、"))
             }
-        return "$timing · 记录于 $age 分钟前 · $what ${event.data.energy?.text?:"热量待估计"}。记录时刻不等于进食时刻。"
+        return "$timing · 记录于 $age 分钟前 · $what ${energy?.text?:"热量待估计"}。记录时刻不等于进食时刻。"
     }
 }
 
@@ -46,7 +67,10 @@ internal fun mealInputs(today: List<CheckInEvent>, previous: List<CheckInEvent>)
             // A confirmed sum for the entire statement is one quantity, not a separate copy per
             // meal.
             if (event.data.energy != null) add(MealInput("M$size", event, groups, prior))
-            else for (part in groups) add(MealInput("M$size", event, listOf(part), prior))
+            else
+                for ((index, part) in groups.withIndex()) add(
+                    MealInput("M$size", event, listOf(part), prior, index)
+                )
         }
         today.forEach { addEvent(it, false) }
         previous.forEach { addEvent(it, true) }
@@ -63,5 +87,7 @@ internal data class MealAssessment(val input: MealInput, val estimate: EstimateM
 
 internal fun Journal.assessedMeals(report: AnalysisResult?): List<MealAssessment> {
     val estimates = report?.mealEstimates.orEmpty().associateBy { it.id }
-    return mealInputs.filter { it.needsEstimate }.map { MealAssessment(it, estimates[it.key]) }
+    return mealInputs
+        .filter { it.needsEstimate || it.saved != null }
+        .map { MealAssessment(it, it.saved ?: estimates[it.key]) }
 }

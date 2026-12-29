@@ -107,6 +107,14 @@ private fun NowPanel(
     val remaining = (block.end - minute).coerceAtLeast(1)
     val fraction = ((minute - block.start).toFloat() / block.length).coerceIn(0f, 1f)
     val hasAction = !block.fixed && block.kind != Kind.FREE
+    val primaryStep =
+        vm.board
+            ?.takeIf { it.plan == d.today.plan }
+            ?.let { vm.ai.activeReview(it, minute) }
+            ?.steps()
+            ?.firstOrNull {
+                it.domain == "MAIN" && it.at <= minute && d.responses[it.key] != Response.DONE
+            }
     val shape = RoundedCornerShape(26.dp)
     Column(
         Modifier.fillMaxWidth()
@@ -170,14 +178,7 @@ private fun NowPanel(
                         else -> block.note
                     }
                 Text(
-                    vm.ai.review
-                        ?.takeIf {
-                            it.day == d.today.plan.date &&
-                                minute >= it.minute + it.result.remindInMinutes
-                        }
-                        ?.result
-                        ?.action
-                        ?.label
+                    primaryStep?.text
                         ?: vm.board
                             ?.takeIf { it.plan == d.today.plan }
                             ?.actions(block)
@@ -215,6 +216,14 @@ private fun NowPanel(
                 }
             }
         }
+        if (primaryStep != null)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Label("当前建议", Modifier.weight(1f))
+                StepButton(vm, d, primaryStep)
+            }
         if (hasAction) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 12.dp),
@@ -335,13 +344,16 @@ fun Home(vm: Assistant, d: Dashboard, activity: MainActivity) {
 private fun TodaySummary(vm: Assistant, d: Dashboard) {
     val day = d.calendarToday.plan.date
     val correction = d.calendarToday.changes.energy
-    val mind = vm.ai.review?.takeIf { it.day == day }?.result?.finding("MIND")
-    val recent = vm.ai.latest["MIND"]?.takeIf { it.day == day && vm.ai.settings.enabled }
+    val mind =
+        vm.board
+            ?.takeIf { it.plan.date == day }
+            ?.let { vm.ai.activeReview(it, vm.now.offsetFrom(day)) }
+            ?.result
+            ?.finding("MIND")
     val summary =
         when {
             correction != Energy.AUTO -> correction.label
             mind != null -> mind.label
-            recent != null -> "${recent.minute.clock()} · ${recent.finding.label}"
             else ->
                 vm.board?.journal?.alertness()?.change?.label
                     ?: vm.board?.steps?.let { "$it 步" }

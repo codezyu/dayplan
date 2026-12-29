@@ -162,11 +162,25 @@ internal fun TodayRecords(vm: Assistant, d: Dashboard) {
             TextButton(onClick = { entry = IntakeKind.WATER }) { Text("＋ 补记") }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Supply(Modifier.weight(1f), IntakeKind.WATER, board.water, board.hydration?.next) {
+            Supply(
+                Modifier.weight(1f),
+                IntakeKind.WATER,
+                board.water,
+                board.hydration?.next,
+                board.waterProgress(d.profile.waterGoalMl),
+            ) {
                 entry = IntakeKind.WATER
             }
-            Supply(Modifier.weight(1f), IntakeKind.FOOD, board.energy) { entry = IntakeKind.FOOD }
+            Supply(
+                Modifier.weight(1f),
+                IntakeKind.FOOD,
+                board.energy,
+                goal = board.energy.foodProgress(d.profile.foodLimitKcal),
+            ) {
+                entry = IntakeKind.FOOD
+            }
         }
+        MealBreakdown(board, vm.ai.review?.takeIf { it.day == board.plan.date }?.result)
         Tile {
             Item(
                 "活动消耗",
@@ -208,7 +222,6 @@ internal fun TodayRecords(vm: Assistant, d: Dashboard) {
             }
         }
         DrinkDetails(board)
-        Label("用餐计划不计入实际摄入。快捷饮水按按钮上的量记录，可在「档案 → 生活偏好」修改。")
         if (!d.profile.waterAllowed) {
             Tile {
                 Item(
@@ -418,11 +431,34 @@ private fun ActivityRail(intervals: List<Pair<Int, Int>>, now: Int, color: Color
 }
 
 @Composable
+internal fun MealBreakdown(board: DailyBoard, report: AnalysisResult?) {
+    val inputs = board.journal.mealInputs.filterNot { it.previousDay }
+    if (inputs.isEmpty()) return
+    val assessed = board.journal.assessedMeals(report).associateBy { it.input.key }
+    Tile {
+        for (meal in inputs) {
+            val estimate = assessed[meal.key]?.estimate
+            val amount = meal.energy ?: estimate?.amount
+            val basis = amount?.basis?.takeIf { it.isNotBlank() } ?: estimate?.basis
+            var open by rememberSaveable(meal.priceKey, meal.event.id) { mutableStateOf(false) }
+            val food = meal.parts.flatMap { it.items }.joinToString("、")
+            Item(
+                listOfNotNull(meal.title, amount?.text ?: "未计入合计").joinToString(" · "),
+                if (open && basis != null) "$food\n$basis" else food,
+                end = if (basis == null) "" else if (open) "收起" else "依据",
+                onClick = if (basis == null) null else ({ open = !open }),
+            )
+        }
+    }
+}
+
+@Composable
 private fun Supply(
     modifier: Modifier,
     kind: IntakeKind,
     value: Amount,
     nextDrink: Int? = null,
+    goal: String? = null,
     open: () -> Unit,
 ) {
     val water = kind == IntakeKind.WATER
@@ -463,6 +499,7 @@ private fun Supply(
         Label(
             if (water && value.display == null && !value.unquantified) "0 次饮水记录" else value.source
         )
+        goal?.let { Label(it, color = ink) }
         if (water && nextDrink != null) Label("${nextDrink.clock()} 提醒喝水", color = ink)
         if (value.typical != null) Label("${value.samples} 天同期中位数 ${value.typical} ${kind.unit}")
     }

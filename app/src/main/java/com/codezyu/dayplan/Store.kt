@@ -98,6 +98,33 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         factsGeneration = Any()
     }
 
+    internal fun saveMealPrices(journal: Journal, result: AnalysisResult) {
+        val priced = journal.pricedRows(result)
+        if (priced.isEmpty()) return
+        updateRange {
+            for (event in priced) {
+                // A sensor refresh can have queued another frame before this meal was priced.
+                // Merge the new portions into the current row, preserving previously priced parts.
+                val data =
+                    readableDatabase
+                        .rawQuery(
+                            "SELECT data FROM check_ins WHERE id=? AND at_ms=?",
+                            arrayOf(event.id.toString(), event.ms.toString()),
+                        )
+                        .use { if (it.moveToFirst()) CheckIn.decode(it.getString(0)) else null }
+                        ?: continue
+                val merged = data.copy(savedMeals = event.data.savedMeals + data.savedMeals)
+                if (merged != data)
+                    writableDatabase.execSQL(
+                        "UPDATE check_ins SET data=? WHERE id=?",
+                        arrayOf<Any>(merged.encode(), event.id),
+                    )
+            }
+            Outcome()
+        }
+        factsGeneration = Any()
+    }
+
     internal fun removeCheckIn(id: Long) {
         // A meal correction is kept in its own event. Removing the meal must not
         // leave an unattached duplicate, or erase another event's water/feelings.

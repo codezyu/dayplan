@@ -73,7 +73,7 @@ class AssistantScreenTest {
     }
 
     @Test
-    fun aPendingRefreshShowsTheLastJudgementWhileItsDetailsRemainOpen() {
+    fun pendingRefreshShowsLiveReadingsWithOldAdviceOnlyInDetails() {
         assumeTrue(app.store.profile() == null && !app.store.hasKey())
         try {
             assertNull(app.engine.setProfile(Profile(reminders = false)).error)
@@ -108,10 +108,11 @@ class AssistantScreenTest {
                         }
                     }
                 }
-                visible(By.text("分项详情"))
+                visible(By.text("精神"))
                 app.engine.analysis.state.value = previous
-                visible(By.text("上次建议 · 10:40"))
-                visible(By.text("保留当时建议"))
+                visible(By.text("眼睛"))
+                assertFalse(device.hasObject(By.textContains("上次建议")))
+                assertFalse(device.hasObject(By.text("保留当时建议")))
                 assertFalse(device.hasObject(By.text("待 AI 分析")))
                 press("眼睛")
                 visible(By.text("当时的建议 · 10:40"))
@@ -147,7 +148,7 @@ class AssistantScreenTest {
     }
 
     @Test
-    fun adviceShowsTheActionFirstAndKeepsTheBasisInDetails() {
+    fun aCurrentStateAndItsOwnActionShareOneCard() {
         assumeTrue(app.store.profile() == null && !app.store.hasKey())
         try {
             assertNull(app.engine.setProfile(Profile(reminders = false)).error)
@@ -205,18 +206,21 @@ class AssistantScreenTest {
                         }
                     }
                 }
-                visible(By.text("分项详情"))
+                visible(By.text("精神"))
+                scenario.onActivity { activity ->
+                    ViewModelProvider(activity)[Assistant::class.java].now = day.atMinute(620)
+                }
                 app.engine.analysis.state.value =
                     AnalysisView(
                         AiSettings(enabled = true),
                         Review(1, day, 620, "test", report),
                         date = day,
                     )
-                visible(By.text("下一次短休去窗边远眺"))
+                visible(By.text("恢复信号尚可"))
                 visible(By.text("下一段先处理一件短任务"))
                 visible(By.text("晚餐可以点番茄鸡蛋和青菜"))
-                assertFalse(device.hasObject(By.text("恢复信号尚可")))
-                assertFalse(device.hasObject(By.text("已记午餐")))
+                visible(By.text("已记午餐"))
+                assertFalse(device.hasObject(By.text("依据主睡眠和近期用屏")))
                 assertFalse(device.hasObject(By.text("查看下一餐")))
                 press("精神")
                 visible(By.text("恢复信号尚可"))

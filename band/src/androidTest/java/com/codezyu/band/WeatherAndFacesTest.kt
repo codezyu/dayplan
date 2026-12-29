@@ -289,8 +289,8 @@ class WeatherAndFacesTest {
     }
 
     @Test fun endfieldStagesShareOneInstallableFacePerTheme(){
-        val library=FaceLibrary(app)
-        for(face in listOf(BuiltInFace.FROSTWORKS,BuiltInFace.GLOW_POOL)){
+        val library=testLibrary(app)
+        for(face in fixtureThemes().filter { it.stages.isNotEmpty() }){
             val original=library.read(face.uri)
             assertFalse(face.editable)
             assertTrue(original.data.size in 1..819200)
@@ -306,14 +306,14 @@ class WeatherAndFacesTest {
         }
     }
 
-    @Test fun builtInFacesHaveRealCoversAndEmbeddedThumbnailsAndCanBeRemembered(){
+    @Test fun downloadedFacesHaveRealCoversAndEmbeddedThumbnailsAndCanBeRemembered(){
         val context=object:ContextWrapper(app){
             override fun getNoBackupFilesDir()=File(baseContext.cacheDir,"test-face")
             override fun getSharedPreferences(name:String,mode:Int)=
                 baseContext.getSharedPreferences("test-face-$name",mode)
         }
-        val library=FaceLibrary(context)
-        for(item in BuiltInFace.entries) {
+        val library=testLibrary(context)
+        for(item in fixtureThemes()) {
             val pack=library.read(item.uri)
             val preview=pack.preview("unknown")
             assertEquals(item.title,preview.title)
@@ -324,7 +324,7 @@ class WeatherAndFacesTest {
             assertEquals(126,embedded?.width)
             assertEquals(238,embedded?.height)
         }
-        val preview=library.read(BuiltInFace.FRONTIER.uri).preview("unknown")
+        val preview=library.read(fixtureThemes().first { it.id=="Frontier" }.uri).preview("unknown")
         assertNull(embeddedThumbnail(byteArrayOf(1,2,3)))
         val face=Face("000012345","1.0.0",false,false)
         try {

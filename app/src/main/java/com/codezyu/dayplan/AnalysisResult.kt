@@ -48,6 +48,7 @@ internal data class Finding(
     val adviceTitle: String? = null,
     val target: String? = null,
     val confidence: Confidence? = null,
+    val actionable: Boolean = true,
 ) {
     fun json() =
         JSONObject()
@@ -62,6 +63,7 @@ internal data class Finding(
             .put("adviceTitle", adviceTitle)
             .put("target", target)
             .put("confidence", confidence?.name)
+            .put("actionable", actionable)
 
     companion object {
         fun read(o: JSONObject) =
@@ -77,6 +79,7 @@ internal data class Finding(
                 o.textOrNull("adviceTitle"),
                 o.textOrNull("target"),
                 Confidence.entries.firstOrNull { it.name == o.optString("confidence") },
+                o.optBoolean("actionable", true),
             )
     }
 }
@@ -113,6 +116,7 @@ internal data class AnalysisResult(
     val canSchedule: Boolean = true,
     val replacesReminders: Boolean = true,
     val afterWork: WorkoutAdvice? = null,
+    val incompleteDecisions: Boolean = false,
 ) {
     fun finding(id: String) = findings.firstOrNull { it.domain == id }
 
@@ -128,6 +132,7 @@ internal data class AnalysisResult(
             .put("mealIds", JSONArray(mealIds))
             .put("canSchedule", canSchedule)
             .put("replacesReminders", replacesReminders)
+            .put("incompleteDecisions", incompleteDecisions)
             .put("afterWork", afterWork?.encode())
             .put("findings", JSONArray(findings.map { it.json() }))
             .put("action", action.json())
@@ -169,7 +174,9 @@ internal data class AnalysisResult(
                         .forEach { labels[it] = context.evidence.getValue(it) }
                     val decisions = coverage.decisions
                     val advice = json.getJSONObject("action")
-                    val main = finding(advice, "text", "reason")
+                    val main =
+                        finding(advice, "text", "reason")
+                            .copy(actionable = advice.optBoolean("actionable", true))
                     val kind = ActionKind.valueOf(advice.getString("kind").uppercase())
                     require(kind != ActionKind.WORKOUT)
                     val holds =
@@ -273,6 +280,7 @@ internal data class AnalysisResult(
                             raw != null &&
                                 raw.length() == reminders.size &&
                                 coverage.decisionsComplete,
+                        incompleteDecisions = !coverage.decisionsComplete,
                         requested = coverage.domains,
                         afterWork = coverage.workout(json),
                         mealIds = coverage.meals,
@@ -316,6 +324,7 @@ internal data class AnalysisResult(
                 afterWork = ids.workout(fields),
                 mealIds = ids.meals,
                 canSchedule = false,
+                incompleteDecisions = true,
             )
         }
 
@@ -343,6 +352,7 @@ internal data class AnalysisResult(
                 mealIds = o.optJSONArray("mealIds").strings(),
                 canSchedule = o.optBoolean("canSchedule", true),
                 replacesReminders = o.optBoolean("replacesReminders", true),
+                incompleteDecisions = o.optBoolean("incompleteDecisions"),
                 afterWork = o.optJSONObject("afterWork")?.let(WorkoutAdvice::decode),
                 nextReview = o.whole("nextReview"),
                 mealEstimates = o.optJSONArray("meals").objects().mapNotNull(EstimateMeal::parse),

@@ -35,6 +35,7 @@ internal object AnalysisInput {
         board: DailyBoard,
         knowledge: Knowledge,
         experience: List<String> = emptyList(),
+        previous: Review? = null,
     ): AnalysisContext {
         val p = frame.profile
         val c = frame.record.changes
@@ -113,7 +114,7 @@ internal object AnalysisInput {
                 period,
                 current?.kind,
                 current?.start,
-                frame.responses.toSortedMap(),
+                frame.responses.filterKeys { !it.startsWith("step-") }.toSortedMap(),
                 c.json(),
                 p.json(),
                 knowledge.version,
@@ -408,7 +409,7 @@ internal object AnalysisInput {
                     fields(
                         "day" to if (meal.previousDay) "YESTERDAY" else "TODAY",
                         "reportedAgeMinutes" to age(meal.event.ms),
-                        "energySource" to meal.event.data.energy?.origin?.name,
+                        "energySource" to meal.energy?.origin?.name,
                         "needsEstimate" to meal.needsEstimate,
                         "mealNames" to
                             JSONArray(
@@ -468,6 +469,19 @@ internal object AnalysisInput {
                 else "不安排饮水提醒。",
                 fields(
                     "allowed" to p.waterAllowed,
+                    "minimumMl" to p.waterGoalMl,
+                    "awakeMinutes" to (minute - p.wake).coerceAtLeast(0),
+                    "awakeWindowMinutes" to p.night - p.wake,
+                    "recordedMl" to board.water.recorded,
+                    "unknownAmounts" to board.hydration?.unknownCount,
+                    "noDrinkReported" to
+                        (board.lastDrinkMinute == null && board.water.recorded == null),
+                    "paceMl" to
+                        p.waterGoalMl?.let { target ->
+                            (target.toLong() * (minute - p.wake).coerceIn(0, p.night - p.wake) /
+                                    (p.night - p.wake))
+                                .toInt()
+                        },
                     "minutesSinceLastRecord" to board.lastDrinkMinute?.let { minute - it },
                 ),
             )
@@ -500,15 +514,19 @@ internal object AnalysisInput {
                 )
             amount("WATER", "饮水", board.water, "毫升")
             amount("FOOD", "摄入", board.energy, "千卡")
+            if (p.foodLimitKcal != null)
+                fact(
+                    "FOOD_LIMIT",
+                    "本人设置",
+                    "每日能量摄入不高于 ${p.foodLimitKcal} 千卡",
+                    fields(
+                        "maximumKcal" to p.foodLimitKcal,
+                        "loggedMeals" to JSONArray(journal.mealNames),
+                    ),
+                )
             experience.forEachIndexed { n, text -> fact("FEEDBACK$n", "过去 7 天本人反馈", text) }
             markers.addAll(
-                listOf(
-                    journal.revision,
-                    board.water.recorded,
-                    board.energy.recorded,
-                    board.energy.estimates,
-                    experience,
-                )
+                listOf(journal.revision, board.water.recorded, board.energy.recorded, experience)
             )
         }
         group = AdviceSource.OUTSIDE
@@ -560,7 +578,10 @@ internal object AnalysisInput {
 
         val feedback =
             acknowledged.mapNotNull { (id, response) ->
-                val types = id.substringAfterLast('-').split('+').filter(::disclose)
+                val batch = id.substringAfterLast('-').split('+')
+                val types =
+                    (if (response == Response.DONE && "WATER" in batch) listOf("WATER") else batch)
+                        .filter(::disclose)
                 if (types.isEmpty()) null else types.joinToString("+") + " · " + response.name
             }
         if (feedback.isNotEmpty()) fact("CARE", "今日提醒反馈", feedback.joinToString("，"))
@@ -652,7 +673,8 @@ internal object AnalysisInput {
                         "minMl" to it.first,
                         "maxMl" to it.last,
                         "reference" to "N05",
-                        "adultConfirmed" to (p.age != Age.UNKNOWN),
+                        "adultConfirmed" to
+                            (p.measurements.ageGroup(now.year, p.age) != Age.UNKNOWN),
                     ),
                 )
             }
@@ -660,6 +682,21 @@ internal object AnalysisInput {
             if (settings.journal)
                 board.journal.mealInputs.filterNot { it.previousDay }.map { it.key }
             else emptyList()
+        val needsWaterCheck =
+            settings.journal &&
+                p.reminders &&
+                p.waterAllowed &&
+                quantities.has("water") &&
+                minute in p.wake until p.night - 1 &&
+                (p.waterGoalMl == null || (board.water.recorded ?: 0) < p.waterGoalMl)
+        val progress =
+            previous
+                ?.takeIf {
+                    it.day == board.plan.date &&
+                        settings.journal &&
+                        it.result.requested.all(settings::inScope)
+                }
+                ?.stepFeedback(frame.responses, minute)
         return AnalysisContext(
             JSONObject()
                 .put("period", period)
@@ -677,6 +714,8 @@ internal object AnalysisInput {
                 .put("actionUnits", quantities)
                 .put("minutesUntilBed", (p.night - minute).coerceAtLeast(0))
                 .put("requireFollowUp", p.reminders)
+                .put("requireWaterCheck", needsWaterCheck)
+                .put("previousActions", progress)
                 .put("mealIds", mealIds)
                 .put("afterWork", workout)
                 .put("facts", facts)

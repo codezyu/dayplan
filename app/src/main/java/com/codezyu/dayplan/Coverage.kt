@@ -142,6 +142,14 @@ internal class Coverage(private val context: AnalysisContext) {
     private fun decision(row: JSONObject): FollowUp? {
         val result = FollowUp.read(row) ?: return null
         val wire = row.getJSONObject("followUp")
+        if (
+            row.optString("id").uppercase() == "WATER" &&
+                context.payload.optBoolean("requireWaterCheck")
+        ) {
+            if (result.notice != null && result.notice.kind != ActionKind.WATER) return null
+            if (result.notice == null && (result.reviewIn == null || result.reviewIn >= timeLeft))
+                return null
+        }
         if (!wire.isNull("reviewInMinutes") && result.reviewIn == null) return null
         if (result.notice == null) {
             if (
@@ -222,7 +230,7 @@ internal class Coverage(private val context: AnalysisContext) {
                             parseExercise(o) != null) &&
                         o.textOrNull("state")?.isFindingLabel() == true &&
                         o.textOrNull("reason") != null &&
-                        o.textOrNull("suggestion") != null &&
+                        (o.textOrNull("suggestion") != null || !o.optBoolean("actionable", true)) &&
                         valid(cited) &&
                         (required.isEmpty() || required.any(cited::contains))
             if (usable) {
@@ -234,7 +242,10 @@ internal class Coverage(private val context: AnalysisContext) {
             json.optJSONArray("mealEstimates").validRows().groupBy { it.optString("id") }.values) {
             val o = rows.singleOrNull() ?: continue
             val e = EstimateMeal.parse(o) ?: continue
-            if (e.id in meals) estimates.putIfAbsent(e.id, o)
+            if (
+                e.id in meals && (estimates[e.id] == null || estimates[e.id]?.isNull("low") == true)
+            )
+                estimates[e.id] = o
         }
     }
 
@@ -259,12 +270,13 @@ internal class Coverage(private val context: AnalysisContext) {
                 reason = it.getString("reason"),
                 suggestion =
                     if (question != null) it.getString("suggestion")
-                    else scheduled?.text ?: it.getString("suggestion"),
+                    else scheduled?.text ?: it.optString("suggestion"),
                 plannedAt =
                     scheduled?.let { notice ->
                         context.time.toLocalTime().minuteOfDay() + notice.delay
                     },
                 adviceTitle = question?.getString("name"),
+                actionable = scheduled != null || it.optBoolean("actionable", true),
                 target = question?.textOrNull("target"),
                 confidence =
                     Confidence.entries.firstOrNull { level ->
@@ -275,7 +287,7 @@ internal class Coverage(private val context: AnalysisContext) {
 
     fun repair(): JSONObject? {
         val absent = expected.filter { observations[it]?.let(::complete) != true }
-        val unpriced = missingMeals()
+        val unpriced = meals.filter { estimates[it]?.isNull("low") != false }
         if (absent.isEmpty() && unpriced.isEmpty()) return null
         return JSONObject(context.payload.toString())
             .apply {

@@ -53,6 +53,67 @@ class ModelContractTest {
     }
 
     @Test
+    fun aMissingDrinkDecisionRequestsAiOnlyAndCannotInventAnAlert() {
+        val turn =
+            ctx.copy(payload = JSONObject(ctx.payload.toString()).put("requireWaterCheck", true))
+        val first = reply()
+        val water = first.getJSONArray("assessments").getJSONObject(0)
+        water.put("followUp", JSONObject().put("mode", "NONE"))
+        val coverage = Coverage(turn)
+        coverage.add(first)
+        assertEquals(
+            listOf("WATER"),
+            coverage.repair()!!.getJSONArray("missingDecisions").strings(),
+        )
+        assertEquals(listOf(ActionKind.QUIET), coverage.decisions.mapNotNull { it.notice?.kind })
+        assertFalse(coverage.decisionsComplete)
+        val revised =
+            JSONObject(water.toString())
+                .put("followUp", JSONObject().put("mode", "REVIEW").put("reviewInMinutes", 30))
+        coverage.add(JSONObject().put("assessments", JSONArray().put(revised)))
+        assertTrue(coverage.decisionsComplete)
+        assertNull(coverage.repair())
+        assertTrue(coverage.decisions.none { it.notice?.kind == ActionKind.WATER })
+        assertTrue(coverage.decisions.any { it.reviewIn == 30 })
+    }
+
+    @Test
+    fun independentStepsStayUnfinishedUntilConfirmedEvenAfterSendingOrRestart() {
+        val result = AnalysisResult.parse(reply(), ctx)!!
+        val review = Review(17, ctx.time.toLocalDate(), 660, "token", result)
+        val water = review.steps().first { it.domain == "WATER" }
+        val ears = review.steps().first { it.domain == "EARS" }
+        assertEquals(water.key, review.steps().first { it.domain == "MAIN" }.key)
+        val before = review.stepFeedback(emptyMap(), 670).objects()
+        assertTrue(before.none { it.getBoolean("completed") })
+        assertFalse(before.toString().contains(water.key))
+        val state = NoticeState(review.day)
+        state.adopt(result, 660, review = review)
+        state.adopt(result, 663, requestedAt = 663, review = review)
+        assertEquals(listOf(665, 670), state.queue.map { it.due })
+        assertEquals(680, state.reviewAt)
+        state.delivered(TimedAction(665, setOf(ActionKind.WATER), water.text), 665)
+        val restored = NoticeState.read(state.date, state.encode())
+        assertEquals(water.key, restored.lastBatch.single().stepKey)
+        assertEquals(ears.key, restored.queue.single().stepKey)
+        assertTrue(
+            review.stepFeedback(emptyMap(), 690).objects().none { it.getBoolean("completed") }
+        )
+        val after = review.stepFeedback(mapOf(water.key to Response.DONE), 690).objects()
+        assertEquals(
+            listOf("WATER"),
+            after.filter { it.getBoolean("completed") }.map { it.getString("domain") },
+        )
+        assertTrue(
+            review
+                .copy(id = 18)
+                .stepFeedback(mapOf(water.key to Response.DONE), 700)
+                .objects()
+                .none { it.getBoolean("completed") }
+        )
+    }
+
+    @Test
     fun missingOrContradictoryActionsAreNeverTurnedIntoAnImmediatePush() {
         for (field in listOf(null, -1, 0, 220, 9000, "150", 150.5)) {
             val reply = reply()

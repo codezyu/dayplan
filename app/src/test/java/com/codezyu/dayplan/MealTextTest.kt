@@ -74,6 +74,50 @@ class MealTextTest {
     }
 
     @Test
+    fun pricedMealsSurviveNewEventsCorrectionsReorderingAndUndo() {
+        val original = CheckInEvent(7, time, CheckInParser.parse("早餐一杯牛奶午餐两个包子"))
+        val first = Journal(listOf(original), date, zone)
+        val report =
+            AnalysisResult(
+                emptyList(),
+                Finding("test", "", emptyList()),
+                ActionKind.REST,
+                emptyList(),
+                Delivery.IN_APP,
+                null,
+                emptyList(),
+                emptyMap(),
+                mealEstimates =
+                    listOf(EstimateMeal("M0", 110, 170, "按一杯"), EstimateMeal("M1", 300, 440, "按两个")),
+            )
+        val row = first.pricedRows(report).single()
+        val priced = row.copy(data = CheckIn.decode(row.data.encode()))
+        val newDinner = CheckInEvent(8, time + 60_000, CheckInParser.parse("晚餐一碗汤面"))
+        val next = Journal(listOf(priced, newDinner), date, zone)
+        assertEquals(listOf(true, false, false), next.mealInputs.map { it.needsEstimate })
+        assertEquals(listOf(null, 110, 300), next.assessedMeals(null).map { it.amount?.low })
+        assertEquals(410, next.intake.sumOf { it.amount })
+        assertEquals(610, next.intake.sumOf { it.estimatedHigh ?: 0 })
+        val correction =
+            CheckInEvent(9, time + 120_000, CheckInParser.parse("午餐一碗米饭").copy(replacesMeal = 7))
+        val amended = Journal(listOf(priced, newDinner, correction), date, zone)
+        assertEquals(listOf(null, 110, null), amended.assessedMeals(null).map { it.amount?.low })
+        val corrected =
+            amended
+                .pricedRows(
+                    report.copy(mealEstimates = listOf(EstimateMeal("M2", 160, 240, "按一碗")))
+                )
+                .single()
+        assertEquals(
+            160,
+            Journal(listOf(corrected, correction), date, zone).mealInputs.last().energy?.low,
+        )
+        val undo = Journal(listOf(corrected), date, zone)
+        assertEquals(listOf(110, 300), undo.assessedMeals(null).map { it.amount?.low })
+        assertEquals(410, undo.intake.sumOf { it.amount })
+    }
+
+    @Test
     fun separateIdsForEachMealWithoutInventingAnExtraMealOrReusingYesterday() {
         val journal =
             Journal(

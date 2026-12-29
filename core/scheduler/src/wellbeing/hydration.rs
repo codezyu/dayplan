@@ -9,13 +9,13 @@ const HISTORY_DAYS: usize = 28;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hydration {
-    /// Planned spacing and the unadjusted personal gap, both in minutes.
+    /// Time between model checks, and the unadjusted personal gap, both in minutes.
     pub interval: i32,
     pub typical: Option<i32>,
     pub q1: Option<i32>,
     pub q3: Option<i32>,
     pub samples: usize,
-    /// First reassessment, before Android merges or defers actual notifications.
+    /// Android populates this only for an actual, accepted notification.
     pub next: Option<i32>,
     pub reason: &'static str,
     pub within30: usize,
@@ -71,7 +71,9 @@ impl Hydration {
         });
 
         Self {
-            interval: 0,
+            // This is a sampling interval, not a prescription to drink. Sparse
+            // history uses an hourly review; sensor bursts must not reset it.
+            interval: typical.unwrap_or(60).clamp(30, 120),
             typical,
             q1,
             q3,
@@ -113,14 +115,17 @@ mod tests {
         input.water.intervals = vec![60, 75, 90, 95, 100, 125, 140];
         let h = Hydration::estimate(&input, &input.water.compare());
         assert_eq!((h.q1, h.typical, h.q3), (Some(75), Some(95), Some(125)));
+        assert_eq!(h.interval, 95);
         assert_eq!((h.within30, h.remaining), (2, 3));
         input.water.intervals.pop();
         let sparse = Hydration::estimate(&input, &input.water.compare());
         assert_eq!(sparse.typical, None);
         assert_eq!(sparse.next, None);
+        assert_eq!(sparse.interval, 60);
         input.water.days.clear();
         input.water.last_minute = None;
         let no_drink = Hydration::estimate(&input, &input.water.compare());
         assert_eq!((no_drink.within30, no_drink.remaining), (0, 0));
+        assert_eq!(no_drink.next, None);
     }
 }

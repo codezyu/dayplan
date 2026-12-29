@@ -63,7 +63,7 @@ internal constructor(
     // Only facts that affect a decision invalidate a cached plan.
     private fun signature(p: Profile, c: Changes, info: Insight) =
         listOf(
-                p.json(),
+                p.json().apply { remove("measurements") },
                 c.json(),
                 info.status.name,
                 info.signals,
@@ -95,7 +95,8 @@ internal constructor(
         return Draft(DayRecord(c, pick, signature, "本地排程"), pick.conflicts.firstOrNull())
     }
 
-    internal fun analysisApplied(now: LocalDateTime, input: AnalysisFrame, report: AnalysisResult) {
+    internal fun analysisApplied(now: LocalDateTime, input: AnalysisFrame, review: Review) {
+        val report = review.result
         output.update(
             input.frame.profile,
             input.board,
@@ -103,6 +104,7 @@ internal constructor(
             null,
             report,
             requestedAt = input.sources.now.offsetFrom(input.board.plan.date),
+            review = review,
         )
         app.body.keep(
             input.board.reviewed(report),
@@ -112,6 +114,19 @@ internal constructor(
         )
         reschedule(now)
         versions.update { it + 1 }
+    }
+
+    // Use the existing alarm. Retrying an incomplete turn must never generate a local notification.
+    internal fun retryAnalysis(now: LocalDateTime) {
+        val p = db.profile() ?: return
+        val day = now.toLocalDate()
+        val at = now.offsetFrom(day) + 10
+        if (!p.reminders || at !in p.wake until p.night) return
+        val state = db.notificationState(day)
+        state.reviewAt = minOf(state.reviewAt ?: at, at)
+        state.next = minOf(state.next ?: at, at)
+        db.saveNotificationState(state)
+        reschedule(now)
     }
 
     @Synchronized
@@ -509,8 +524,39 @@ internal constructor(
         if (planDate(now, p) != date) return Outcome("这条提醒已过期")
         val saved = db.read(date) ?: return Outcome("日程已更新")
         val offset = now.offsetFrom(date)
+        if (id.startsWith("step-")) {
+            val review = db.reviews(date, 1).firstOrNull { it.day == date }
+            val step = review?.steps()?.firstOrNull { it.key == id }
+            if (step == null || response != Response.DONE) return Outcome("建议已更新")
+            if (db.responses(date)[id] == Response.DONE) return Outcome()
+            val state = db.notificationState(date)
+            val drink = step.kind == ActionKind.WATER
+            val amount = waterMl ?: p.quickWaterMl
+            if (drink && amount == null) return Outcome("请输入这次的饮水量")
+            db.updateRange {
+                db.react(date, id, response)
+                state.queue = state.queue.filterNot { it.stepKey == id }
+                if (state.lastBatch.any { it.stepKey == id }) {
+                    state.lastBatch = state.lastBatch.filterNot { it.stepKey == id }
+                    if (state.lastBatch.isEmpty()) state.lastId = null
+                }
+                db.saveNotificationState(state)
+                if (drink) {
+                    if (rememberWater) db.save(p.copy(quickWaterMl = amount))
+                    db.recordCheckIn(
+                        CheckIn(waterMl = amount, fromReminder = true),
+                        now.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    )
+                }
+                Outcome()
+            }
+            if (drink) analysis.invalidate()
+            refresh(now, readBand = false)
+            return Outcome(summary = "已完成")
+        }
         if (id.startsWith("care-")) {
             val state = db.notificationState(date)
+            val batch = state.lastBatch
             if (!state.answer(id, response, offset)) return Outcome("这条提醒已过期")
             db.updateRange {
                 if (response == Response.DONE && "WATER" in id) {
@@ -529,6 +575,12 @@ internal constructor(
                 }
                 db.saveNotificationState(state)
                 db.react(date, id, response)
+                if (response == Response.DONE) {
+                    for (notice in batch) {
+                        if ("WATER" in id && notice.kind != ActionKind.WATER) continue
+                        notice.stepKey?.let { db.react(date, it, Response.DONE) }
+                    }
+                }
                 Outcome()
             }
             app.alarms.dismiss()

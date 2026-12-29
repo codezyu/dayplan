@@ -11,26 +11,14 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-internal enum class BuiltInFace(val id:String,val title:String,val editable:Boolean,
-                                val stages:List<String> = emptyList(),val initialStage:Int=0) {
-    FROSTWORKS("Frostworks","雪雾工厂",false,listOf("待机","桥灯","厂房","满充"),3),
-    GLOW_POOL("GlowPool","辉光池",false,listOf("正常","预警","过载","失控")),
-    FRONTIER("Frontier","终末地",false),
-    LEOPARD("SnowLeopard","雪豹",true),
-    SUMMIT("Summit","日照金山",true);
-
-    val base get()="Band-$id"
-    val uri:Uri get()=Uri.parse("asset:$base.hwt")
-}
-
-internal data class FaceCover(val title:String,val image:Bitmap?,val screen:String?=null)
+internal data class FaceCover(val title:String,val image:Bitmap?,val screen:String?=null,val version:String?=null)
 
 private fun ByteArray.description():Map<String,String> {
     val xml=Xml.newPullParser()
     xml.setInput(inputStream(),null)
     val result=mutableMapOf<String,String>()
     while(xml.next()!=XmlPullParser.END_DOCUMENT){
-        if(xml.eventType==XmlPullParser.START_TAG && xml.name in listOf("title-cn","title","screen")){
+        if(xml.eventType==XmlPullParser.START_TAG && xml.name in listOf("title-cn","title","screen","version")){
             val name=xml.name
             val value=xml.nextText().trim()
             if(value.isNotEmpty()) result[name]=value
@@ -39,15 +27,15 @@ private fun ByteArray.description():Map<String,String> {
     return result
 }
 
-// HWHD07 stores its on-wrist selector thumbnail as the first resource in watchface.bin.
-internal fun embeddedThumbnail(data:ByteArray):Bitmap? = runCatching {
+// HWHD07 template resources 0 and 1 hold the selector thumbnail and live background.
+internal fun faceResource(data:ByteArray,indexInTable:Int,wantedWidth:Int,wantedHeight:Int):Bitmap? = runCatching {
     val b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
     fun short()=b.short.toInt() and 0xffff
     if(short()!=2) return null
     val table=16+short()
     val length=b.int
-    if(length<8) return null
-    b.position(table)
+    if(length<8*(indexInTable+1)) return null
+    b.position(table+8*indexInTable)
     val start=table+length+b.int
     val end=start+b.int
     b.limit(end)
@@ -56,7 +44,7 @@ internal fun embeddedThumbnail(data:ByteArray):Bitmap? = runCatching {
     val format=short()
     val w=short()
     val h=short()
-    if(w!=126 || h!=238 || format !in listOf(0xf565,0x8888)) return null
+    if(w!=wantedWidth || h!=wantedHeight || format !in listOf(0xf565,0x8888)) return null
     val pixels=IntArray(w*h)
     var index=0
     fun rgb565(word:Int):Int {
@@ -84,28 +72,37 @@ internal fun embeddedThumbnail(data:ByteArray):Bitmap? = runCatching {
     Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888)
 }.getOrNull()
 
+internal fun embeddedThumbnail(data:ByteArray)=faceResource(data,0,126,238)
+
 internal fun FacePackage.preview(fallback:String):FaceCover {
     val fields=runCatching { description?.description() }.getOrNull().orEmpty()
     val image=cover?.let { BitmapFactory.decodeByteArray(it,0,it.size) } ?: embeddedThumbnail(data)
-    return FaceCover(fields["title-cn"] ?: fields["title"] ?: fallback,image,fields["screen"])
+    return FaceCover(fields["title-cn"] ?: fields["title"] ?: fallback,image,fields["screen"],fields["version"])
 }
 
-internal class FaceLibrary(private val app:Context) {
-    val photos=FacePhotos(app)
+internal class FaceLibrary(private val app:Context,
+                           val catalog:FaceCatalog=FaceCatalog(File(app.noBackupFilesDir,"watchfaces"))) {
+    val photos=FacePhotos(app,catalog)
+    val goals=FaceGoals(app)
     private val titles=app.getSharedPreferences("face-titles",Context.MODE_PRIVATE)
     private val folder=File(app.noBackupFilesDir,"face-covers")
     private fun key(face:Face)=Uri.encode(face.name+"_"+face.version)
     private fun path(face:Face)=File(folder,key(face)+".png")
 
-    fun stageImages(face:BuiltInFace):List<Bitmap> = face.stages.indices.map { i ->
-        app.assets.open("${face.base}-$i.webp").use { checkNotNull(BitmapFactory.decodeStream(it)) }
+    fun stageImages(face:FaceTheme):List<Bitmap> = face.stages.indices.map { i ->
+        val bytes=catalog.extra(face,"$i.webp")
+        checkNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size))
     }
 
-    fun read(uri:Uri):FacePackage {
-        val builtin=BuiltInFace.entries.firstOrNull { it.uri==uri }
-        if(builtin!=null){
-            val pack=app.assets.open("${builtin.base}.hwt").use(::readFacePackage)
-            return if(builtin.editable)photos.applyTo(builtin,pack) else pack
+    fun read(uri:Uri,goal:Int?=null):FacePackage {
+        if(uri.scheme=="face" || uri.scheme=="asset"){
+            val key=uri.schemeSpecificPart.removePrefix("Band-").removeSuffix(".hwt")
+            val (theme,pack)=catalog.read(key)
+            return when {
+                theme.editable -> photos.applyTo(theme,pack)
+                theme.supportsGoal && goal!=null -> goals.applyTo(pack,goal)
+                else -> pack
+            }
         }
         val input=app.contentResolver.openInputStream(uri) ?: throw BandError("无法读取表盘")
         return input.use(::readFacePackage)

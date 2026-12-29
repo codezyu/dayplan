@@ -25,6 +25,7 @@ internal data class ModelNotice(
     val workoutMinutes: Int? = null,
     val workoutTarget: Int? = null,
     val until: Int? = null,
+    val stepKey: String? = null,
 ) {
     fun satisfiedByWater(last: Int?): Boolean {
         if (kind != ActionKind.WATER || last == null) return false
@@ -79,6 +80,7 @@ internal class NoticeState(val date: LocalDate) {
         lastDrink: Int? = null,
         requestedAt: Int = minute,
         evening: AfterWork? = null,
+        review: Review? = null,
     ) {
         paused =
             decision.hold.mapNotNull { it.kind }.toSet() +
@@ -136,21 +138,39 @@ internal class NoticeState(val date: LocalDate) {
                         (!decision.replacesReminders &&
                             queued.none { fresh -> fresh.kind == it.kind && fresh.due == it.due })
             }
+        val steps = review?.steps().orEmpty()
+        // A new delay relative to "now" must not keep moving the same reminder away.
+        val prior = queue.filter { it.due > minute && it.kind !in paused }.groupBy { it.kind }
         queue =
             (retained +
                     queued
                         .filter { it.kind !in later && (sent[it.kind] ?: -1) < it.due }
-                        .map {
-                            if (it.kind == ActionKind.WATER)
-                                it.copy(drinkAtDecision = lastDrink ?: -1)
-                            else it
+                        .map { notice ->
+                            val step =
+                                steps.firstOrNull {
+                                    it.kind == notice.kind && it.text == notice.text
+                                }
+                            val earlier =
+                                prior[notice.kind]?.firstOrNull { old ->
+                                    old.text == notice.text &&
+                                        old.until == notice.until &&
+                                        old.workoutMinutes == null &&
+                                        old.due < notice.due &&
+                                        !old.satisfiedByWater(lastDrink)
+                                }
+                            notice.copy(
+                                due = earlier?.due ?: notice.due,
+                                drinkAtDecision =
+                                    if (notice.kind == ActionKind.WATER) lastDrink ?: -1 else null,
+                                stepKey = step?.key,
+                            )
                         })
                 .distinctBy { it.kind to it.due }
                 .sortedBy { it.due }
-        val review = decision.nextReview?.let { maxOf(minute + 1, requestedAt + it) }
+        val nextCheck = decision.nextReview?.let { maxOf(minute + 1, requestedAt + it) }
         reviewAt =
-            if (decision.replacesReminders) review
-            else listOfNotNull(reviewAt?.takeIf { it > minute }, review).minOrNull()
+            if (decision.replacesReminders && nextCheck == null) null
+            else listOfNotNull(reviewAt?.takeIf { it > minute }, nextCheck).minOrNull()
     }
 
     private fun encodeItems(values: List<ModelNotice>) =
@@ -165,6 +185,7 @@ internal class NoticeState(val date: LocalDate) {
                     .put("workoutMinutes", it.workoutMinutes)
                     .put("workoutTarget", it.workoutTarget)
                     .put("until", it.until)
+                    .put("step", it.stepKey)
             }
         )
 
@@ -179,6 +200,7 @@ internal class NoticeState(val date: LocalDate) {
                 it.whole("workoutMinutes"),
                 it.whole("workoutTarget"),
                 it.whole("until"),
+                it.textOrNull("step"),
             )
         }
 
@@ -320,6 +342,7 @@ internal class ActionOutput(private val app: DayApp) {
         regular: Cue?,
         decision: AnalysisResult? = null,
         requestedAt: Int = minute,
+        review: Review? = null,
     ): TimedAction? {
         val day = board.plan.date
         val state = db.notificationState(day)
@@ -336,8 +359,22 @@ internal class ActionOutput(private val app: DayApp) {
                             ) != true))
             }
         state.later.keys.retainAll(state.queue.map { it.kind }.toSet())
+        val anchored = state.reviewAt?.takeIf { it > minute }
         if (decision != null && decision.canSchedule)
-            state.adopt(decision, minute, board.lastDrinkMinute, requestedAt, board.afterWork)
+            state.adopt(
+                decision,
+                minute,
+                board.lastDrinkMinute,
+                requestedAt,
+                board.afterWork,
+                review,
+            )
+        val settings = db.aiSettings()
+        if (settings.enabled && db.hasKey() && !board.journal.urgent) {
+            state.reviewAt =
+                listOfNotNull(anchored, state.reviewAt?.takeIf { it > minute }).minOrNull()
+            state.planCheck(p, board, minute, review, settings.journal)
+        }
         if (state.reviewAt?.let { it <= minute } == true) state.reviewAt = null
         if (!p.reminders || minute !in p.wake until p.night) {
             state.queue = emptyList()

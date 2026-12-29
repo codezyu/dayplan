@@ -34,6 +34,9 @@ fun Profile.json() =
         put("coffee", caffeine)
         put("minutes", activityMinutes)
         put("activeKcalGoal", activeKcalGoal)
+        if (measurements != Measurements()) put("measurements", measurements.json())
+        put("waterGoalMl", waterGoalMl)
+        put("foodLimitKcal", foodLimitKcal)
         put("personal", personalMinutes)
         put("goal", personalGoal)
         put("managed", JSONArray(privateApps))
@@ -76,6 +79,9 @@ fun profileFrom(json: JSONObject) =
             dinner = number("dinner") ?: defaultDinner(wake, resume, bed),
             activeKcalGoal = number("activeKcalGoal"),
             quickWaterMl = number("quickWaterMl")?.takeIf { it > 0 },
+            measurements = Measurements.read(optJSONObject("measurements")),
+            waterGoalMl = number("waterGoalMl"),
+            foodLimitKcal = number("foodLimitKcal"),
         )
     }
 

@@ -23,7 +23,8 @@ internal fun DailyBoard.reviewed(result: AnalysisResult?): DailyBoard {
             )
         }
     val known = energy.estimates
-    val unpriced = journal.assessedMeals(report).filterNot { it.input.previousDay }
+    val unpriced =
+        journal.assessedMeals(report).filter { !it.input.previousDay && it.input.needsEstimate }
     val estimates = unpriced.mapNotNull { it.amount }
     val partial = estimates.size < unpriced.size
     val food =

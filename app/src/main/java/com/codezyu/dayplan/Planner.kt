@@ -22,8 +22,12 @@ data class Holiday(
     val working: Boolean,
 )
 
-internal fun Profile.forScheduler() =
+internal fun Profile.forScheduler(year: Int = LocalDate.now().year) =
     json().apply {
+        put("age", measurements.ageGroup(year, age).name)
+        remove("measurements")
+        remove("waterGoalMl")
+        remove("foodLimitKcal")
         remove("officeApps")
         remove("managed")
         remove("activeKcalGoal")
@@ -33,7 +37,7 @@ internal fun Profile.forScheduler() =
 /** Android-to-engine adapter. The scheduler never receives app names or a model key. */
 class Planner(private val run: (String) -> String = NativePlan::generate) {
     private fun request(date: LocalDate, p: Profile, c: Changes, info: Insight): JSONObject {
-        val schedule = p.forScheduler()
+        val schedule = p.forScheduler(date.year)
         return JSONObject()
             .put("profile", schedule)
             .put("changes", c.json())

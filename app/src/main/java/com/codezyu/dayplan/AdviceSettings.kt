@@ -29,7 +29,6 @@ internal fun AdviceSettings(vm: Assistant, d: Dashboard) {
         vm.show(Panel.ADVICE_EDIT)
     }
     PanelPage("建议配置", vm, { WideButton("新增建议", !vm.busy) { edit(null) } }) {
-        Label("告诉 AI 什么时候看、参考什么、怎么建议。点一条可以修改。")
         if (!options.enabled || !d.hasKey) {
             Tile {
                 Item(
@@ -82,19 +81,25 @@ internal fun AdviceSettings(vm: Assistant, d: Dashboard) {
                     RuleLine("输出", rule.targetName + if (rule.notify) " · 可提醒" else " · 仅在应用内")
                     if (rule.enabled && !rule.available(options))
                         Label("所选资料未共享，已暂停这条建议。", color = palette.error)
-                    else Label(rule.output)
+                    else RuleLine("要求", rule.output)
                 }
             }
         }
-        Label("同一轮分析合并处理。手机和手环按「提醒设置」接收，关闭提醒后只在应用使用或数据刷新时评估。")
     }
 }
 
 @Composable
 private fun RuleLine(label: String, text: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, color = palette.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text(text, Modifier.weight(1f), fontSize = 14.sp, lineHeight = 21.sp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            label,
+            Modifier.alignByBaseline(),
+            color = palette.primary,
+            fontSize = 14.sp,
+            lineHeight = 21.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(text, Modifier.weight(1f).alignByBaseline(), fontSize = 14.sp, lineHeight = 21.sp)
     }
 }
 

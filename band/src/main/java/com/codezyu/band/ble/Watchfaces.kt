@@ -52,6 +52,9 @@ fun watchfaceBytes(input:InputStream):ByteArray = readFacePackage(input).data
 
 internal data class InstalledFace(val face:Face,val list:List<Face>)
 
+enum class TransferStage { PREPARING, SENDING, REPLAY, WAITING, CHECKING }
+data class FaceTransfer(val stage:TransferStage,val sentPercent:Int)
+
 private class FaceWindow(val start:Int,val end:Int) {
     var position=start
     var sequence=0
@@ -59,19 +62,20 @@ private class FaceWindow(val start:Int,val end:Int) {
     fun sameRange(other:FaceWindow)=start==other.start && end==other.end
 }
 
-internal suspend fun Session.installFace(data:ByteArray,idleMillis:Long=30_000):InstalledFace {
+internal suspend fun Session.installFace(data:ByteArray,idleMillis:Long=30_000,
+                                         progress:(FaceTransfer)->Unit={}):InstalledFace {
     val name=String.format(Locale.ROOT,"%09d_1.0.0",Random.nextInt(1_000_000_000))
     val info=FileUpload.FileInfoSend.Request(params,data.size,name,FileUpload.Filetype.watchface,null,null,null,null)
-    report("正在请求手环接收表盘…")
+    progress(FaceTransfer(TransferStage.PREPARING,0))
     unfinishedUpload=true
     link.fileTransfer(true)
     try {
         send(info.serialize())
-        transferFace(data,idleMillis)
+        transferFace(data,idleMillis,progress)
     } finally {
         link.fileTransfer(false)
     }
-    report("正在核对手环上的表盘…")
+    progress(FaceTransfer(TransferStage.CHECKING,100))
     delay(750)
     val installed=faces()
     val added=installed.firstOrNull { it.name==name.substringBefore('_') }
@@ -79,7 +83,7 @@ internal suspend fun Session.installFace(data:ByteArray,idleMillis:Long=30_000):
     return InstalledFace(added,installed)
 }
 
-private suspend fun Session.transferFace(data:ByteArray,idleMillis:Long) {
+private suspend fun Session.transferFace(data:ByteArray,idleMillis:Long,progress:(FaceTransfer)->Unit) {
     var fileId:Byte?=null
     var transfer:FileUpload.FileUploadParams?=null
     var window:FaceWindow?=null
@@ -125,7 +129,7 @@ private suspend fun Session.transferFace(data:ByteArray,idleMillis:Long) {
             if(since==null) replaySince=TimeSource.Monotonic.markNow()
             replays++
             link.retryFileWrites()
-            report("按手环请求补发 · 从 ${percent(offset)}% 继续")
+            progress(FaceTransfer(TransferStage.REPLAY,percent()))
         }
         lastRange=range
         window=range
@@ -168,14 +172,13 @@ private suspend fun Session.transferFace(data:ByteArray,idleMillis:Long) {
                 val before=percent()
                 sent=active.position
                 replaySince=null
-                if(percent()!=before) report("手机正在发送表盘 · ${percent()}%")
+                if(percent()!=before) progress(FaceTransfer(TransferStage.SENDING,percent()))
             }
             if(active.position==active.end){
                 window=null
                 if(active.requestedAgain && active.end<data.size)
                     deferredRequest=FaceWindow(active.start,active.end)
-                report(if(sent==data.size) "表盘已发送，等待手环确认…"
-                    else "手机已发 ${percent()}%，等待手环请求下一段…")
+                progress(FaceTransfer(TransferStage.WAITING,percent()))
             } else {
                 // Count the time spent waiting for GATT towards the negotiated unit spacing.
                 val pause=config.interval-started.elapsedNow().inWholeMilliseconds

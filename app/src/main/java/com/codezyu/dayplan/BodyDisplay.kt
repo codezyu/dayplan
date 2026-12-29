@@ -37,7 +37,7 @@ internal fun DailyBoard.reading(id: String, day: BandDay?): Reading {
                     stated?.let { "本人记录 · $it" },
                     sleep,
                     day?.napMinutes?.let { "午睡 ${it.duration()}" },
-                    if (screen) "近两小时用屏 ${screen120.duration()}" else null,
+                    if (screen) "近期用屏 ${screen120.duration()}" else null,
                 )
             if (detail.isEmpty()) missing("暂无相关记录", "还没有睡眠、清醒感受或用屏记录。")
             else Reading(stated ?: sleep ?: detail.first(), detail.joinToString(" · "))
@@ -89,12 +89,12 @@ internal fun DailyBoard.reading(id: String, day: BandDay?): Reading {
             val items =
                 listOfNotNull(
                     stated?.let { "本人记录 · $it" },
-                    if (computerMinutes > 0) "电脑估计 ${computerMinutes.duration()}" else null,
+                    if (computerMinutes > 0) "电脑约 ${computerMinutes.duration()}" else null,
                     if (screen) "本段用屏 ${boutMinutes.duration()}" else null,
                     steps?.let { "$it 步" },
                 )
             if (items.isEmpty()) missing("暂无活动线索", "还没有用屏、步数或肩颈感受记录。")
-            else Reading(stated ?: items.first(), items.joinToString(" · ") + "。用屏时长不能确认坐姿。")
+            else Reading(stated ?: items.first(), items.joinToString(" · "))
         }
         "SLEEP" -> {
             val nap = day?.napMinutes?.let { "午睡 ${it.duration()}" }
@@ -128,7 +128,7 @@ internal fun DailyBoard.reading(id: String, day: BandDay?): Reading {
                     ?: if (journal.meals.isNotEmpty()) "已记食物" else null
             val items =
                 listOfNotNull(energyText, meal, own(Feeling.HUNGER, Feeling.FULL, Feeling.APPETITE))
-            if (items.isEmpty()) missing("今日未记餐食", "还没有记录摄入。计划用餐不代表已经吃过。")
+            if (items.isEmpty()) missing("今日未记餐食", "今天还没有餐食记录。")
             else Reading(items.first(), items.joinToString(" · "))
         }
         "OUTSIDE" ->

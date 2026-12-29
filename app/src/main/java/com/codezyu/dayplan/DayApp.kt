@@ -60,6 +60,8 @@ class DayApp : Application(), BandHost {
         scope.launch { engine.refresh() }
     }
 
+    override fun watchActivityGoal(): Int? = store.profile()?.activeKcalGoal
+
     override fun watchWeather(): String? {
         val now = Instant.now()
         outside.at(now) ?: return null

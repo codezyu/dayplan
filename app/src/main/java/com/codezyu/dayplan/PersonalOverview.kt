@@ -46,14 +46,14 @@ internal fun PersonalOverview(d: Dashboard, b: DailyBoard) {
                 voiced?.let { add("${it.time()} 本人报告 · ${it.change.label}") }
                 if (sleep?.delta != null) add("主睡眠${sleep.compareText()}")
                 if (b.phoneMinutes != null || b.computerMinutes > 0)
-                    add("近两小时用屏约 ${b.screen120} 分钟")
+                    add("近两小时用屏 ${b.screen120.duration()}")
                 if (b.similar != null && b.similar.days > 0) add("可对比 ${b.similar.days} 个相似时段")
             }
             .joinToString(" · ")
-            .ifBlank { "记录不足的项目保留未知" }
+            .ifBlank { "暂无可比记录" }
     Tile {
         Item(
-            "我的个人参照",
+            "个人参照",
             summary,
             DayIcons.Mind,
             end = if (expanded) "收起" else "展开",
@@ -64,30 +64,13 @@ internal fun PersonalOverview(d: Dashboard, b: DailyBoard) {
                 Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("本人感受与当前负担", fontWeight = FontWeight.SemiBold)
-                Label(
-                    voiced?.let { "${it.time()} 记录${it.change.label}，只代表报告当时的感受。" }
-                        ?: "尚未明确报告困倦或清醒，不能单凭睡眠或用屏断定现在有多累。"
-                )
-                if (b.journal.earlier.isNotEmpty())
-                    Label(
-                        "昨天报告 · " +
-                            b.journal.earlier.joinToString("、") { it.change.label } +
-                            "。今天的情况未确认。"
-                    )
+                voiced?.let { Label("${it.time()} · ${it.change.label}") }
                 if (b.phoneMinutes != null || b.computerMinutes > 0) {
                     Label(
-                        "电脑推算 ${b.computerMinutes} 分钟 · 手机 ${b.phoneMinutes?.let{"$it 分钟"}?:"未接入"}" +
-                            (b.overlapMinutes?.let { " · 重叠 $it 分钟" }.orEmpty()) +
-                            "。今天合并约 ${b.screenMinutes} 分钟。"
+                        "电脑约 ${b.computerMinutes.duration()} · 手机 ${b.phoneMinutes?.duration()?:"未接入"}"
                     )
-                    Label(
-                        "近半小时用屏约 ${b.screen30} 分钟，近一小时 ${b.screen60} 分钟，近两小时 ${b.screen120} 分钟。只统计今天可见的时段。" +
-                            "当前连续用屏 ${b.visualMinutes} 分钟，持续专注参考段 ${b.boutMinutes} 分钟。"
-                    )
+                    Label("合并用屏 ${b.screenMinutes.duration()} · 本段 ${b.visualMinutes.duration()}")
                 }
-                if (b.journal.today.any { it.data.offlineMinutes != null })
-                    Label("已按本人说明扣除没有用电脑的时段，工作安排和手机记录不变。")
                 HorizontalDivider(color = palette.outlineVariant)
                 Text("与平常相比", fontWeight = FontWeight.SemiBold)
                 b.stepReference?.let { Label("今天 ${b.steps} 步。$it") }
@@ -97,7 +80,10 @@ internal fun PersonalOverview(d: Dashboard, b: DailyBoard) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "${metric.label} · ${metric.value} ${metric.unit}",
+                            metric.label +
+                                " · " +
+                                if (metric.unit == "分钟") metric.value.duration()
+                                else "${metric.value} ${metric.unit}",
                             modifier = Modifier.weight(1f),
                             fontSize = 14.sp,
                         )
@@ -115,14 +101,14 @@ internal fun PersonalOverview(d: Dashboard, b: DailyBoard) {
                         )
                     }
                 }
-                Label(
-                    "每项单独统计。前 28 天满 7 个有效日后使用个人参照，资料较少时用前 7 天至少 3 个有效日初步对比。通常波动为各天与中位数之差的绝对值再取中位数。"
-                )
-                HorizontalDivider(color = palette.outlineVariant)
-                Text("相似时段与反馈", fontWeight = FontWeight.SemiBold)
-                Label(b.similar?.summary ?: "还在积累可比时段。按工作状态、当前任务和起床后经过的时间匹配，每天最多选一次。")
-                b.similar?.actions.orEmpty().forEach { Label(it.summary) }
-                Label("只看前 28 天最相近的至多 12 天。反馈反映以往经历，未回应保持未知。")
+                b.similar
+                    ?.takeIf { it.days > 0 }
+                    ?.let { similar ->
+                        HorizontalDivider(color = palette.outlineVariant)
+                        Text("相似时段", fontWeight = FontWeight.SemiBold)
+                        Label(similar.summary)
+                        similar.actions.forEach { Label(it.summary) }
+                    }
             }
         }
     }
@@ -150,9 +136,8 @@ internal fun DrinkDetails(board: DailyBoard) {
             ) {
                 Label(h.reference)
                 if (h.reason.isNotBlank()) Label(h.reason)
-                h.next?.let { Label("预计 ${it.clock()} 提醒喝水。实际通知会避开会议和休息。") }
+                h.next?.let { Label("${it.clock()} 提醒喝水") }
                 h.conditional?.let { Label(it) }
-                Label("提醒时间由 AI 安排，不能换算成身体缺水量。说“刚喝过水”只更新时间，之后可以补充那杯的量。")
             }
     }
 }

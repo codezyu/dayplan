@@ -1,0 +1,109 @@
+[
+  {
+    "id": "Frostworks",
+    "about": "热量进度点亮传送桥、厂房和塔顶。可设置表盘上的目标数字。",
+    "feature": "goal",
+    "stages": [
+      "待机",
+      "桥灯",
+      "厂房",
+      "满充"
+    ],
+    "initial": 3,
+    "title": "雪雾工厂",
+    "version": "2.1.1",
+    "bytes": 253239,
+    "sha256": "7a901e734200da03e8d8f02214881a59407c2dee4b4013e1cb26ca6979b63fad",
+    "cover": "bcd2b3228d3a53d3e0c0f8e899c7338f1187941092c288c19e251c8fc86a062d",
+    "extras": {
+      "0.webp": "49aa1e181fb26b555cf187fcb6625ade3e5d935727f79f786e2ae536c2ef286e",
+      "1.webp": "9735ceb0880c8d1aaa97f7de70e4ab75f6bd97ce6d6854451f9638bb1a5973e9",
+      "2.webp": "3ec6a2423154e6934c22f374727cc2c56028adb4d3668ccddcd5fb03cbcc7396",
+      "3.webp": "a03c766472e69fa90679b53950dee3583ad3e65ab535abdef69804a9ba4d443d"
+    }
+  },
+  {
+    "id": "GlowPool",
+    "about": "按手环时间变色，早上 7 点恢复蓝色。",
+    "stages": [
+      "正常",
+      "预警",
+      "过载",
+      "失控"
+    ],
+    "hints": [
+      "07:00–12:00",
+      "12:00–18:30",
+      "18:30–21:00",
+      "21:00–次日 07:00"
+    ],
+    "title": "辉光池",
+    "version": "2.1.2",
+    "bytes": 458990,
+    "sha256": "064f0b22995d4c07850a454ce3789f908f7bdf9ca0f32be9aa25f6c7aa4d3bb2",
+    "cover": "0e08e6ff23af2ba2e1682f7e64f86042273f980dd8a1ab6a516e8b1aa31df6b5",
+    "extras": {
+      "0.webp": "f6b360032d03adcf94baf7bd7ab4108bb5b98f33473ae863dc1656ec0899f3e7",
+      "1.webp": "6bf4ad6a9072d609cc3bd6ff1cccb8e212ccd63541c68c33f6111133f5884fad",
+      "2.webp": "6b7ed1121857bc2f5bb6db42ef36c176bf3e21441b65c25bffa9f2c99a32c895",
+      "3.webp": "12a52712c5deb989ba4055ec7fdb319757c29806f7a61eba8f91c04e09298bf8"
+    }
+  },
+  {
+    "id": "Frontier",
+    "about": "时间、活动热量和心率。",
+    "title": "终末地",
+    "version": "2.1.1",
+    "bytes": 227732,
+    "sha256": "b6046bea7a1ddb877926446624505914351cc6599797ecb49bfb25d07814e285",
+    "cover": "eccd3fae84183aebd939d2f518f7192d19504e243184097b1932dc55ecbd681f",
+    "extras": {}
+  },
+  {
+    "id": "SnowLeopard",
+    "feature": "photo",
+    "about": "可以换成自己的照片。",
+    "title": "雪豹",
+    "version": "2.1.1",
+    "bytes": 319258,
+    "sha256": "cd4919f050f2b3c77758d53502e93793807116c3d0357ffc1885b41ceedd4987",
+    "cover": "a3e73d321b59ece6a41d8b2cf580c0761b7f50c66140702ee30b20a481f551df",
+    "extras": {
+      "overlay.png": "7bf077d8e01b23b7a104c78efd88187ea36a9aa37e8a14e3b42b31a209466755",
+      "sample.png": "8e8c754d08e6940016222e5da04075a4901d863614c2d7103eb912000900b547"
+    }
+  },
+  {
+    "id": "Summit",
+    "feature": "photo",
+    "about": "可以换成自己的照片。",
+    "title": "日照金山",
+    "version": "2.1.1",
+    "bytes": 266006,
+    "sha256": "ec476f97cd106de9004a46c902e6cac70a42ef101e43432c67fb5070ea10fd64",
+    "cover": "e86f8daf95e52abd1d5fd5d008178021a031af0c80b380c867a2623e196682a2",
+    "extras": {
+      "overlay.png": "2c1448aefdb13c91da4f6fc6d96d7cf160e991ce9d1a291624499699ab5d924b",
+      "sample.png": "69f69d271bbcd1190a2b63e98ed0a81d772493dac5d427b9a2fe82b2e5b162f4"
+    }
+  },
+  {
+    "id": "Spectrum",
+    "about": "光谱配色的数字表盘。",
+    "title": "光谱",
+    "version": "2.1.1",
+    "bytes": 130499,
+    "sha256": "558f9b71d21689af9e870a25c2f5fecbe1da7f4997b3a44860b5370f803f4920",
+    "cover": "a1a61962b2d8a8df8b113f758ca7fccb65ca976037c1b4190c2f9b3089e8a7bc",
+    "extras": {}
+  },
+  {
+    "id": "Kanagawa",
+    "title": "神奈川冲浪里",
+    "version": "12",
+    "about": "社区作品 · Gabriel，适配手环 8。下载后可查看预览。",
+    "url": "https://github.com/menezesx2k26-byte/lab-band8-kanagawa-watchface/releases/download/v12/Kanagawa_Band8_v12.hwt",
+    "sha256": "f4bf856b0914c9b73895cda5fd15bc01767edb7289421b0dbe07733158c80360",
+    "bytes": 136961
+  }
+]

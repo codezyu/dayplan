@@ -35,11 +35,11 @@ internal data class FaceCrop(val zoom:Float=1f,val x:Float=.5f,val y:Float=.5f) 
 
 internal data class PhotoLayers(val marks:Bitmap,val sample:Bitmap)
 
-internal class FacePhotos(private val context:Context) {
+internal class FacePhotos(private val context:Context,private val catalog:FaceCatalog) {
     private val dir=File(context.noBackupFilesDir,"face-photos")
-    private fun imageFile(face:BuiltInFace)=AtomicFile(File(dir,"${face.id}.png"))
-    fun hasPhoto(face:BuiltInFace)=imageFile(face).baseFile.isFile
-    fun restore(face:BuiltInFace)=imageFile(face).delete()
+    private fun imageFile(face:FaceTheme)=AtomicFile(File(dir,"${face.id}.png"))
+    fun hasPhoto(face:FaceTheme)=imageFile(face).baseFile.isFile
+    fun restore(face:FaceTheme)=imageFile(face).delete()
 
     fun readPhoto(uri:Uri):Bitmap {
         val resolver=context.contentResolver
@@ -73,13 +73,13 @@ internal class FacePhotos(private val context:Context) {
         return Bitmap.createBitmap(photo,0,0,photo.width,photo.height,matrix,true)
     }
 
-    fun layers(face:BuiltInFace):PhotoLayers {
-        fun read(name:String)=context.assets.open("${face.base}-$name.png").use { requireNotNull(BitmapFactory.decodeStream(it)) }
+    fun layers(face:FaceTheme):PhotoLayers {
+        fun read(name:String)=catalog.extra(face,"$name.png").let { requireNotNull(BitmapFactory.decodeByteArray(it,0,it.size)) }
         return PhotoLayers(read("overlay"),read("sample"))
     }
 
     // Save only the selected crop. A queued installation needs neither the original URI nor gallery access.
-    fun save(face:BuiltInFace,photo:Bitmap,crop:FaceCrop) {
+    fun save(face:FaceTheme,photo:Bitmap,crop:FaceCrop) {
         require(face.editable)
         val target=Bitmap.createBitmap(506,960,Bitmap.Config.ARGB_8888)
         Canvas(target).drawBitmap(photo,crop.area(photo),Rect(0,0,506,960),Paint(Paint.FILTER_BITMAP_FLAG))
@@ -95,7 +95,7 @@ internal class FacePhotos(private val context:Context) {
         }
     }
 
-    fun applyTo(face:BuiltInFace,pack:FacePackage):FacePackage {
+    fun applyTo(face:FaceTheme,pack:FacePackage):FacePackage {
         if(!hasPhoto(face))return pack
         val options=BitmapFactory.Options().apply {inMutable=true}
         val photo=imageFile(face).openRead().use { requireNotNull(BitmapFactory.decodeStream(it,null,options)) }
@@ -133,7 +133,7 @@ private fun Bitmap.resource565():ByteArray {
 }
 
 /** Only for Band's own templates, whose first two image resources are the selector and background. */
-private fun replaceFaceImages(template:ByteArray,thumbnail:Bitmap,background:Bitmap):ByteArray {
+internal fun replaceFaceImages(template:ByteArray,thumbnail:Bitmap,background:Bitmap):ByteArray {
     val src=ByteBuffer.wrap(template).order(ByteOrder.LITTLE_ENDIAN)
     val table=16+(src.getShort(2).toInt() and 0xffff)
     val data=table+src.getInt(4)

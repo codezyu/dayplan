@@ -86,6 +86,36 @@ class StateReminderTest {
     }
 
     @Test
+    fun acknowledgingWaterInOneCombinedNotificationDoesNotCompleteTheScreenBreak() {
+        assumeTrue(app.store.profile() == null)
+        try {
+            val now = sunday.atMinute(600)
+            assertNull(app.engine.setProfile(profile.copy(reminders = false), now).error)
+            val state = NoticeState(sunday)
+            state.queue =
+                listOf(
+                    ModelNotice(ActionKind.WATER, 590, 600, "喝水", stepKey = "step-10-WATER"),
+                    ModelNotice(ActionKind.SCREEN, 590, 600, "离屏", stepKey = "step-10-EYES"),
+                )
+            val id =
+                state.delivered(
+                    TimedAction(600, setOf(ActionKind.WATER, ActionKind.SCREEN), "喝水 离屏"),
+                    600,
+                )
+            app.store.saveNotificationState(state)
+            val engine = app.engine
+            assertNull(engine.respond(sunday, id, Response.DONE, now, waterMl = 50).error)
+            assertNotNull(engine.respond(sunday, id, Response.DONE, now, waterMl = 50).error)
+            val responses = app.store.responses(sunday)
+            assertEquals(Response.DONE, responses["step-10-WATER"])
+            assertNull(responses["step-10-EYES"])
+            assertEquals(50, app.store.checkIns(0, Long.MAX_VALUE).single().data.waterMl)
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
     fun firstReminderDrinkSavesTheUsersAmountOnceAndKeepsTheOriginalTime() {
         assumeTrue(app.store.profile() == null)
         try {

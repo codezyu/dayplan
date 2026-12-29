@@ -239,7 +239,7 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
                 d.previous?.let { put("previous", it.json()) }
                 put("physiology", d.observations(now, zone, platform))
                 put("status", d.insight.status.name)
-                put("profile", d.profile.forScheduler())
+                put("profile", d.profile.forScheduler(date.year))
                 put("noExercise", day.changes.noExercise)
                 put("steps", today?.steps ?: platform.steps)
                 put("activeKcal", today?.energyKcal ?: platform.activeKcal)

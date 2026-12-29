@@ -24,7 +24,7 @@ sealed class DeviceEdit(val label:String) {
     data class Alarm(val before:AlarmSlot?,val after:AlarmSlot?):DeviceEdit("更新闹钟")
     data object ReadFaces:DeviceEdit("读取表盘")
     data class ChangeFace(val face:Face,val delete:Boolean):DeviceEdit(if(delete)"删除表盘" else "切换表盘")
-    data class Install(val uri:String):DeviceEdit("安装表盘")
+    data class Install(val uri:String,val goalKcal:Int?=null):DeviceEdit("安装表盘")
 
     private fun AlarmSlot.fields()=JSONArray().put(id).put(time.toString()).put(repeat).put(name).put(enabled)
     fun fields():JSONArray = when(this) {
@@ -33,7 +33,7 @@ sealed class DeviceEdit(val label:String) {
         is Alarm -> JSONArray().put("alarm").put(before?.fields() ?: JSONObject.NULL).put(after?.fields() ?: JSONObject.NULL)
         ReadFaces -> JSONArray().put("faces")
         is ChangeFace -> JSONArray().put("face").put(face.name).put(face.version).put(face.current).put(face.factory).put(delete).put(face.title.orEmpty())
-        is Install -> JSONArray().put("install").put(uri)
+        is Install -> JSONArray().put("install").put(uri).put(goalKcal ?: JSONObject.NULL)
     }
 
     companion object {
@@ -45,7 +45,7 @@ sealed class DeviceEdit(val label:String) {
             "faces" -> ReadFaces
             "face" -> ChangeFace(Face(row.getString(1),row.getString(2),row.getBoolean(3),row.getBoolean(4),
                 row.optString(6).ifBlank { null }),row.getBoolean(5))
-            "install" -> Install(row.getString(1))
+            "install" -> Install(row.getString(1),row.optInt(2,0).takeIf { it>0 })
             else -> error("无法识别手环操作")
         }
     }

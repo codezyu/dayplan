@@ -133,6 +133,191 @@ class AiWorkflowTest {
     }
 
     @Test
+    fun amountAndPreviousActionsFollowTheirOriginalRowsThroughMissingAndCorrectedMeals() {
+        val app = ctx.applicationContext as DayApp
+        org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        var clock = now
+        val observed = mutableListOf<JSONObject>()
+        var feedPrices = true
+        val engine =
+            Engine(
+                app,
+                GoClient { _, body ->
+                    val data =
+                        JSONObject(
+                                body.getJSONArray("messages").getJSONObject(1).getString("content")
+                            )
+                            .getJSONObject("data")
+                    observed.add(data)
+                    val answer = response(body)
+                    val rows = answer.getJSONArray("assessments").objects()
+                    for (row in rows) {
+                        val id = row.getString("id")
+                        row.put("suggestion", "行动$id")
+                            .put("actionable", id == "EYES" || id == "MIND")
+                    }
+                    if (feedPrices)
+                        answer.put(
+                            "mealEstimates",
+                            JSONArray().put(EstimateMeal("M0", 600, 800, "常见份量").json()),
+                        )
+                    envelope(answer)
+                },
+            ) {
+                clock
+            }
+        fun settle() =
+            runBlocking {
+                    withTimeout(15_000) {
+                        engine.analysis.state.first { !it.pending && it.review != null }
+                    }
+                }
+                .review!!
+        try {
+            assertNull(engine.setProfile(Profile(reminders = false), clock).error)
+            engine.configure(settings, "test-only")
+            engine.changeFacts { recordCheckIn(CheckInParser.parse("午餐小炒黄牛肉"), stamp) }
+            engine.refresh(clock, false)
+            val first = settle()
+            val action = first.steps().single { it.domain == "EYES" }
+            assertNull(engine.respond(date, action.key, Response.DONE, clock).error)
+            assertEquals(Response.DONE, app.store.responses(date)[action.key])
+            assertNull(app.store.responses(date)[first.steps().single { it.domain == "MIND" }.key])
+            feedPrices = false
+            clock = now.plusMinutes(1)
+            engine.changeFacts { recordCheckIn(CheckInParser.parse("晚餐汤面"), stamp + 60_000) }
+            val during = engine.refresh(clock, false)!!
+            assertEquals(600..800, during.energy.estimates)
+            assertTrue(during.energy.unquantified)
+            val pending = settle()
+            assertEquals(listOf("M0"), pending.result.unpriced)
+            val progress = observed.last().getJSONArray("previousActions").objects()
+            assertTrue(progress.single { it.getString("domain") == "EYES" }.getBoolean("completed"))
+            assertFalse(
+                progress.single { it.getString("domain") == "MIND" }.getBoolean("completed")
+            )
+            assertFalse(observed.last().toString().contains(action.key))
+            assertEquals(600..800, engine.refresh(clock, false)!!.energy.estimates)
+            assertEquals(
+                600,
+                app.store.checkIns(0, stamp + 60_000).last().data.savedMeals.values.single().low,
+            )
+        } finally {
+            engine.clear()
+        }
+    }
+
+    @Test
+    fun waterBehindPaceIsRepairedAndRecheckedWithoutInventingAPush() {
+        val app = ctx.applicationContext as DayApp
+        org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        var clock = now
+        val inputs = mutableListOf<JSONObject>()
+        var phase = 0
+        val engine =
+            Engine(
+                app,
+                GoClient { _, body ->
+                    val data =
+                        JSONObject(
+                                body.getJSONArray("messages").getJSONObject(1).getString("content")
+                            )
+                            .getJSONObject("data")
+                    inputs.add(data)
+                    if (phase == 0) throw java.io.IOException("offline")
+                    val answer = response(body).put("reminders", JSONArray())
+                    val water =
+                        answer.getJSONArray("assessments").objects().first {
+                            it.getString("id") == "WATER"
+                        }
+                    if (phase == 1 && data.optBoolean("repair"))
+                        water.put(
+                            "followUp",
+                            JSONObject().put("mode", "REVIEW").put("reviewInMinutes", 12),
+                        )
+                    if (phase >= 2)
+                        water.put(
+                            "followUp",
+                            JSONObject()
+                                .put("mode", "NOTIFY")
+                                .put("kind", "WATER")
+                                .put("text", "小口喝水")
+                                .put("amountMl", 150)
+                                .put("inMinutes", 6),
+                        )
+                    envelope(answer)
+                },
+            ) {
+                clock
+            }
+        fun settle() = runBlocking {
+            withTimeout(15_000) { engine.analysis.state.first { !it.pending } }
+        }
+        try {
+            val profile =
+                Profile(
+                    reminders = true,
+                    waterAllowed = true,
+                    waterGoalMl = 1700,
+                    quickWaterMl = 50,
+                    dinner = 1200,
+                    workDays = emptySet(),
+                )
+            assertNull(engine.setProfile(profile, clock).error)
+            engine.configure(settings.copy(adviceRules = emptyList()), "test-only")
+            engine.changeFacts {
+                recordCheckIn(CheckIn(waterMl = 200), stamp - 3 * 60_000)
+                repeat(3) {
+                    recordCheckIn(CheckIn(drinkUnknown = true), stamp - (it + 1) * 60 * 60_000L)
+                }
+            }
+            engine.refresh(clock, false)
+            assertNotNull(settle().message)
+            val state = app.store.notificationState(date)
+            assertTrue(state.queue.isEmpty())
+            assertEquals(1100, state.reviewAt)
+            assertEquals(1, inputs.size)
+            val original = inputs.first()
+            val facts = original.getJSONArray("facts").objects().associateBy { it.getString("id") }
+            assertEquals(200, facts.getValue("DRINK").getJSONObject("fields").getInt("recordedMl"))
+            assertEquals(
+                3,
+                facts.getValue("DRINK").getJSONObject("fields").getInt("unknownAmounts"),
+            )
+            assertTrue(original.getBoolean("requireWaterCheck"))
+            phase = 1
+            clock = now.plusMinutes(10)
+            engine.refresh(clock, false)
+            val checked = settle().review!!
+            assertTrue(checked.result.canSchedule)
+            assertEquals(12, checked.result.nextReview)
+            assertEquals(listOf("WATER"), inputs.last().getJSONArray("missingDecisions").strings())
+            assertTrue(app.store.notificationState(date).queue.isEmpty())
+            assertEquals(1112, app.store.notificationState(date).reviewAt)
+            phase = 2
+            clock = now.plusMinutes(22)
+            engine.refresh(clock, false)
+            val approved = settle().review!!
+            val queued =
+                app.store.notificationState(date).queue.single { it.kind == ActionKind.WATER }
+            assertEquals(1118, queued.due)
+            assertTrue(queued.text.contains("150 毫升"))
+            assertEquals(approved.steps().first { it.domain == "WATER" }.key, queued.stepKey)
+            clock = now.plusMinutes(23)
+            assertNull(
+                engine.respond(date, queued.stepKey!!, Response.DONE, clock, waterMl = 50).error
+            )
+            settle()
+            val water =
+                app.store.checkIns(0, stamp + 23 * 60_000).filter { it.data.waterMl != null }
+            assertEquals(listOf(50, 200), water.map { it.data.waterMl })
+            assertEquals(Response.DONE, app.store.responses(date)[queued.stepKey])
+        } finally {
+            engine.clear()
+        }
+    }
+
+    @Test
     fun aSingleFeasiblePlanStillGetsAnalysisAndKeepsDinner() {
         val app = ctx.applicationContext as DayApp
         org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())

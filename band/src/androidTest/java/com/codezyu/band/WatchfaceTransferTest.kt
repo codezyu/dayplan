@@ -3,7 +3,6 @@ package com.codezyu.band
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.bluetooth.BluetoothGattCharacteristic as Gatt
-import com.codezyu.band.data.BuiltInFace
 import com.codezyu.band.ble.*
 import com.codezyu.band.wire.*
 import kotlinx.coroutines.channels.Channel
@@ -27,7 +26,7 @@ class WatchfaceTransferTest {
 
     /** A simulated band requests each window, and checks every byte sent back to it. */
     private class Receiver(val data:ByteArray,val encrypted:Boolean=true,val unitSize:Int=240):BandLink {
-        val messages=mutableListOf<String>()
+        val progress=mutableListOf<FaceTransfer>()
         val received=ByteArray(data.size)
         val ranges=ArrayDeque<Pair<Int,Int>>()
         var reject=false
@@ -56,7 +55,8 @@ class WatchfaceTransferTest {
         private val peer=HuaweiPacket.ParamsProvider().apply { secretKey=ByteArray(16){it.toByte()} }
         private val outgoing=Frames(peer)
         private val responses=Channel<ByteArray>(Channel.UNLIMITED)
-        val session=Session(this,PairIdentity("00:00:00:00:00:01","FF:FF:FF:01:02:03","fixture",null)) { messages+=it }
+        val session=Session(this,PairIdentity("00:00:00:00:00:01","FF:FF:FF:01:02:03","fixture",null)) { }
+        suspend fun install(payload:ByteArray,idle:Long=30_000)=session.installFace(payload,idle){ progress+=it }
         private var part=UnitPacket(peer)
         private var offset=0
         private var end=0
@@ -171,7 +171,7 @@ class WatchfaceTransferTest {
         band.repeatAt.addAll(listOf(7,12,30))
         band.discardPassAt=48
         band.ranges.addAll(listOf(0 to 49152,49152 to data.size-49152))
-        withTimeout(12000){band.session.installFace(data,500)}
+        withTimeout(12000){band.install(data,500)}
         assertTrue(band.confirmed)
         assertArrayEquals(data,band.received)
         assertEquals(48+(data.size+1023)/1024,band.units)
@@ -184,7 +184,7 @@ class WatchfaceTransferTest {
         val band=Receiver(data,unitSize=1024)
         band.prefetchAt=4
         band.ranges.addAll(listOf(0 to 65536,65536 to data.size-65536))
-        withTimeout(12000){band.session.installFace(data)}
+        withTimeout(12000){band.install(data)}
         assertTrue(band.confirmed)
         assertArrayEquals(data,band.received)
         assertEquals((data.size+1023)/1024,band.units)
@@ -192,7 +192,7 @@ class WatchfaceTransferTest {
     }
 
     @Test fun smallWindowsAt19And26And31PercentSurviveBleFragmentationAndReplay()=runBlocking {
-        val assets=InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val assets=InstrumentationRegistry.getInstrumentation().context.assets
         val data=assets.open("Band-Frostworks.hwt").use(::watchfaceBytes)
         val band=Receiver(data,unitSize=1024)
         band.radioPayload=20
@@ -204,8 +204,8 @@ class WatchfaceTransferTest {
             if(offset+size in setOf(49152,65536,77824))
                 band.ranges.addLast(offset to size)
         }
-        withTimeout(20_000){ band.session.installFace(data) }
-        for(value in listOf(19,26,31))assertTrue(band.messages.any { "$value%" in it && "等待" in it })
+        withTimeout(20_000){ band.install(data) }
+        for(value in listOf(19,26,31))assertTrue(FaceTransfer(TransferStage.WAITING,value) in band.progress)
         assertArrayEquals(data,band.received)
         assertEquals(setOf(Gatt.WRITE_TYPE_NO_RESPONSE,Gatt.WRITE_TYPE_DEFAULT),band.writeTypes)
         assertEquals(20,band.writeSizes.maxOrNull())
@@ -218,7 +218,7 @@ class WatchfaceTransferTest {
         val band=Receiver(spectrum(),encrypted=false,unitSize=512)
         band.unitTime=5
         repeat(5){band.ranges.addLast(0 to 49152)}
-        val failure=runCatching { withTimeout(8000){ band.session.installFace(band.data,300) } }.exceptionOrNull()
+        val failure=runCatching { withTimeout(8000){ band.install(band.data,300) } }.exceptionOrNull()
         assertTrue(failure is BandError && "仍在请求同一段" in failure.message.orEmpty())
         assertTrue("0+49152 B" in failure!!.message.orEmpty())
         assertEquals(2*96,band.units)
@@ -228,7 +228,7 @@ class WatchfaceTransferTest {
     }
 
     @Test fun repeatedDemandsDuringTheSameWindowMustNotRewindTheUnitIndex()=runBlocking {
-        val assets=InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val assets=InstrumentationRegistry.getInstrumentation().context.assets
         val data=assets.open("Band-Frostworks.hwt").use(::watchfaceBytes)
         val band=Receiver(data,encrypted=false,unitSize=256)
         // Synthetic request boundaries matching the three percentages reported on Band 8.
@@ -239,7 +239,7 @@ class WatchfaceTransferTest {
             start=end
         }
         band.repeatAt.addAll(listOf(12,13,74,171,207,243,270,296,322,484,640))
-        withTimeout(15_000){band.session.installFace(data)}
+        withTimeout(15_000){band.install(data)}
         assertArrayEquals(data,band.received)
         assertEquals((data.size+255)/256,band.units)
         assertEquals(1,band.registrations)
@@ -253,7 +253,7 @@ class WatchfaceTransferTest {
         // A complete new pass at the same offset is a legitimate retransmission.
         // 64 slow writes outlast a 300 ms receive timeout, but the link is never idle.
         band.ranges.addAll(listOf(0 to 65536,0 to 65536,65536 to data.size-65536))
-        withTimeout(15_000){band.session.installFace(data,300)}
+        withTimeout(15_000){band.install(data,300)}
         assertEquals(64+(data.size+1023)/1024,band.units)
         assertArrayEquals(data,band.received)
         assertTrue(band.confirmed)
@@ -262,7 +262,7 @@ class WatchfaceTransferTest {
     }
 
     @Test fun frostworksHonorsACorrectionDuringTheFirstWindowAt31Percent()=runBlocking {
-        val assets=InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val assets=InstrumentationRegistry.getInstrumentation().context.assets
         val data=assets.open("Band-Frostworks.hwt").use(::watchfaceBytes)
         // Synthetic negotiation, with a correction arriving one unit before the end of
         // a 256-unit window. The next unit must use the corrected offset and sequence 0.
@@ -273,12 +273,12 @@ class WatchfaceTransferTest {
         band.ranges.addAll(listOf(0 to 76800,76200 to 600))
         for(offset in 76800 until data.size step 76800)
             band.ranges.addLast(offset to minOf(76800,data.size-offset))
-        val result=withTimeout(20000) { band.session.installFace(data) }
+        val result=withTimeout(20000) { band.install(data) }
         assertEquals(result.face,result.list.single())
         assertArrayEquals(data,band.received)
         assertEquals(1,band.registrations)
         assertEquals(listOf(true,false),band.transferModes)
-        assertTrue(band.messages.any { "补发" in it })
+        assertTrue(band.progress.any { it.stage==TransferStage.REPLAY })
         assertFalse(band.session.unfinishedUpload)
     }
 
@@ -286,7 +286,7 @@ class WatchfaceTransferTest {
         val band=Receiver(spectrum(),encrypted=false)
         band.ranges.addLast(0 to 60000)
         band.stopAt=4
-        val failure=runCatching { band.session.installFace(band.data) }.exceptionOrNull()
+        val failure=runCatching { band.install(band.data) }.exceptionOrNull()
         assertTrue(failure is CommandRejected && failure.command==8 && failure.status==100005)
         assertEquals(4,band.units)
         assertEquals(1,band.registrations)
@@ -295,12 +295,12 @@ class WatchfaceTransferTest {
     }
 
     @Test fun firstWindowSentAt31PercentIsNotPresentedAsReceived()=runBlocking {
-        val assets=InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val assets=InstrumentationRegistry.getInstrumentation().context.assets
         val data=assets.open("Band-Frostworks.hwt").use(::watchfaceBytes)
         val band=Receiver(data,encrypted=false,unitSize=300)
         band.ranges.addLast(0 to 76800)
         band.stall=true
-        val failure=runCatching { withTimeout(8000){band.session.installFace(data,600)} }.exceptionOrNull()
+        val failure=runCatching { withTimeout(8000){band.install(data,600)} }.exceptionOrNull()
         assertTrue(failure is BandError && "手机已发 31%，手环未确认首段" in failure.message.orEmpty())
         assertFalse(band.confirmed)
         assertEquals(listOf(true,false),band.transferModes)
@@ -319,23 +319,25 @@ class WatchfaceTransferTest {
         assertEquals(47,60000*100/data.size)
         val band=Receiver(data)
         band.ranges.addAll(listOf(0 to 60000,59760 to 240,60000 to 60000,120000 to data.size-120000))
-        val result=withTimeout(15000){band.session.installFace(data)}
+        val result=withTimeout(15000){band.install(data)}
         assertEquals(result.face,result.list.single())
         assertArrayEquals(data,band.received)
         assertTrue(band.confirmed)
         assertEquals(1,band.registrations)
         assertFalse(band.session.unfinishedUpload)
-        assertTrue(band.messages.any { it.contains("47%") && it.contains("等待") })
-        assertTrue(band.messages.any { it.contains("补发") })
-        assertTrue(band.messages.any { it.contains("48%") })
-        assertTrue(band.messages.any { it.contains("99%") })
+        assertTrue(FaceTransfer(TransferStage.WAITING,47) in band.progress)
+        assertTrue(band.progress.any { it.stage==TransferStage.REPLAY })
+        assertTrue(band.progress.any { it.sentPercent==48 })
+        assertTrue(band.progress.any { it.sentPercent==99 })
+        assertTrue(band.progress.zipWithNext().all { (a,b)->a.sentPercent<=b.sentPercent })
+        assertEquals(FaceTransfer(TransferStage.CHECKING,100),band.progress.last())
     }
 
     @Test fun stalledWindowReleasesTheSessionWithoutRegisteringAgain()=runBlocking {
         val band=Receiver(spectrum(),encrypted=false)
         band.ranges.addLast(0 to 60000)
         band.stall=true
-        val failure=runCatching { withTimeout(8000){band.session.installFace(band.data,600)} }.exceptionOrNull()
+        val failure=runCatching { withTimeout(8000){band.install(band.data,600)} }.exceptionOrNull()
         assertTrue(failure is BandError && failure.message.orEmpty().contains("47%"))
         assertTrue(failure!!.message!!.contains("手环未确认首段"))
         assertEquals(listOf(true,false),band.transferModes)
@@ -345,12 +347,12 @@ class WatchfaceTransferTest {
     }
 
     @Test fun allCurrentTemplatesTransferWithTheirOwnLengths()=runBlocking {
-        val assets=InstrumentationRegistry.getInstrumentation().targetContext.assets
-        for(item in BuiltInFace.entries){
+        val assets=InstrumentationRegistry.getInstrumentation().context.assets
+        for(item in fixtureThemes()){
             val data=assets.open("${item.base}.hwt").use(::watchfaceBytes)
             val band=Receiver(data,encrypted=false)
             for(offset in data.indices step 60000) band.ranges.addLast(offset to minOf(60000,data.size-offset))
-            band.session.installFace(data)
+            band.install(data)
             assertTrue(band.confirmed)
             assertArrayEquals(data,band.received)
             assertEquals(1,band.registrations)
@@ -360,7 +362,7 @@ class WatchfaceTransferTest {
     @Test fun registrationRefusalIsDistinctFromAStalledTransfer()=runBlocking {
         val band=Receiver(spectrum())
         band.reject=true
-        val failure=runCatching { band.session.installFace(band.data) }.exceptionOrNull()
+        val failure=runCatching { band.install(band.data) }.exceptionOrNull()
         assertTrue(failure is BandError && failure.message.orEmpty().contains("28/02 · 100004"))
         assertEquals(0,band.units)
         assertEquals(listOf(true,false),band.transferModes)

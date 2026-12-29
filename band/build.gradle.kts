@@ -45,4 +45,6 @@ val notices = tasks.register<Copy>("copyNotices") {
 }
 
 android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/notices"))
+// Exercise the published files in the test APK. The application fetches only selected faces.
+android.sourceSets["androidTest"].assets.srcDir(rootProject.file("watchfaces"))
 tasks.named("preBuild") { dependsOn(notices) }

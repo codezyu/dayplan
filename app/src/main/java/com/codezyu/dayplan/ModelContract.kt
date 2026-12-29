@@ -9,7 +9,7 @@ import org.json.JSONObject
  * only refer to those already included.
  */
 internal object ModelContract {
-    const val VERSION = "dayplan/2"
+    const val VERSION = "dayplan/3"
     private val reportId = Regex("[RM][0-9]+")
 
     fun fields(vararg entries: Pair<String, Any?>): JSONObject =

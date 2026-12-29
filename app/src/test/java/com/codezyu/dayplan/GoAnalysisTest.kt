@@ -26,6 +26,7 @@ class GoAnalysisTest {
     private fun turn(
         settings: AiSettings = options,
         minutes: Long = 0,
+        person: Profile? = null,
         change: (DailyBoard) -> DailyBoard = { it },
     ): AnalysisContext {
         val today = date.toLocalDate()
@@ -42,11 +43,12 @@ class GoAnalysisTest {
         val history =
             List(5) { BandDay(today.minusDays((it + 1).toLong()), sleepMinutes = 420 + it) }
         val p =
-            Profile(
-                personalGoal = "某健康目标",
-                managed = setOf("private.chat"),
-                officeApps = setOf("office.chat"),
-            )
+            person
+                ?: Profile(
+                    personalGoal = "某健康目标",
+                    managed = setOf("private.chat"),
+                    officeApps = setOf("office.chat"),
+                )
         val record =
             DayRecord(
                 Changes(events = listOf(Appointment(1200, 1230, "保密会议"))),
@@ -106,7 +108,7 @@ class GoAnalysisTest {
                     "测量时活动未知",
                 ),
                 Journal(src.checkIns, today, zone),
-                knowledgeIds = listOf("W01", "N01"),
+                knowledgeIds = listOf("W01", "N01", "N05"),
                 screen30 = 30,
                 screen60 = 50,
                 screen120 = 50,
@@ -257,6 +259,58 @@ class GoAnalysisTest {
         assertFalse(limitedBasis.has("SLEEP"))
         assertFalse(limitedBasis.has("EARS"))
         assertFalse(limitedBasis.has("WATER"))
+    }
+
+    @Test
+    fun targetsAreScopedAndMeasurementsNeverAppearInModelInput() {
+        val person =
+            Profile(
+                waterAllowed = true,
+                waterGoalMl = 1800,
+                foodLimitKcal = 2270,
+                measurements = Measurements(1992, 178.5, 68.25, Sex.MALE),
+            )
+        val model =
+            turn(person = person) {
+                    it.copy(
+                        water = it.water.copy(recorded = 200, unquantified = true),
+                        lastDrinkMinute = 1087,
+                    )
+                }
+                .payload
+        val facts = model.getJSONArray("facts").objects().associateBy { it.getString("id") }
+        val drink = facts.getValue("DRINK").getJSONObject("fields")
+        assertEquals(1800, drink.getInt("minimumMl"))
+        assertEquals(200, drink.getInt("recordedMl"))
+        assertEquals(3, drink.getInt("minutesSinceLastRecord"))
+        assertTrue(drink.getInt("paceMl") > 200)
+        assertTrue(model.getBoolean("requireWaterCheck"))
+        assertEquals(
+            2270,
+            facts.getValue("FOOD_LIMIT").getJSONObject("fields").getInt("maximumKcal"),
+        )
+        assertTrue(
+            model.getJSONObject("actionUnits").getJSONObject("water").getBoolean("adultConfirmed")
+        )
+        for (field in
+            listOf(
+                "1992",
+                "178.5",
+                "68.25",
+                "MALE",
+                "birthYear",
+                "weightKg",
+                "heightCm",
+            )) assertFalse(field, model.toString().contains(field))
+        val hidden = turn(options.copy(journal = false), person = person).payload
+        assertFalse(hidden.toString().contains("minimumMl"))
+        assertFalse(hidden.toString().contains("FOOD_LIMIT"))
+        assertFalse(hidden.getBoolean("requireWaterCheck"))
+        assertFalse(
+            turn(person = person) { it.copy(water = it.water.copy(recorded = 1850)) }
+                .payload
+                .getBoolean("requireWaterCheck")
+        )
     }
 
     @Test

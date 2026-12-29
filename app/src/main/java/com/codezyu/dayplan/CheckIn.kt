@@ -101,6 +101,7 @@ internal data class CheckIn(
     val offlineEnd: Int? = null,
     val drinkMinute: Int? = null,
     val parts: List<MealPart> = emptyList(),
+    val savedMeals: Map<String, EstimateMeal> = emptyMap(),
 ) {
     val mealParts
         get() =
@@ -148,6 +149,8 @@ internal data class CheckIn(
             .apply {
                 put("foods", JSONArray(foods))
                 if (parts.isNotEmpty()) put("parts", JSONArray(parts.map { it.json() }))
+                if (savedMeals.isNotEmpty())
+                    put("priced", JSONArray(savedMeals.values.map { it.json() }))
                 put("meal", meal)
                 put("preferences", JSONArray(preferences))
                 put("replaces", replacesMeal)
@@ -221,6 +224,9 @@ internal data class CheckIn(
                 value.whole("offlineEnd"),
                 value.whole("drinkMinute"),
                 value.optJSONArray("parts").objects().map(MealPart::decode),
+                value.optJSONArray("priced").objects().mapNotNull(EstimateMeal::parse).associateBy {
+                    it.id
+                },
             )
         }
     }
@@ -263,8 +269,12 @@ internal data class CheckInEvent(val id: Long, val ms: Long, val data: CheckIn) 
             }
         }
         if (data.replacesMeal != null) return@buildList
-        val meal = data.energy
-        if (meal != null)
+        val amounts =
+            data.energy?.let { listOf(it) }
+                ?: data.mealParts.mapIndexed { index, part ->
+                    data.savedMeals[part.priceKey(index)]?.amount
+                }
+        for (meal in amounts.filterNotNull()) {
             add(
                 IntakeLog(
                     ms,
@@ -274,7 +284,8 @@ internal data class CheckInEvent(val id: Long, val ms: Long, val data: CheckIn) 
                     estimatedHigh = if (meal.estimated) meal.high else null,
                 )
             )
-        if ((meal == null && data.foods.isNotEmpty()) || meal?.missing?.isNotEmpty() == true)
+        }
+        if (amounts.any { it == null || it.missing.isNotEmpty() })
             add(IntakeLog(ms, IntakeKind.FOOD, 0, fromJournal = true, unquantified = true))
     }
 }
@@ -316,6 +327,24 @@ internal class Journal(events: List<CheckInEvent>, date: LocalDate, zone: ZoneId
                 (e.data.foods.isNotEmpty() || e.data.energy != null)
         }
     val mealInputs by lazy { mealInputs(meals, previousMeals) }
+
+    // M0, M1, ... are valid for one request only. Save each answer against the exact
+    // portion on its original row. Edits and their undo select different portion keys.
+    fun pricedRows(report: AnalysisResult): List<CheckInEvent> {
+        val quotes = report.mealEstimates.filter { it.amount != null }.associateBy { it.id }
+        val updates =
+            mealInputs.filter { it.needsEstimate && it.key in quotes }.groupBy { it.event.id }
+        return ordered.mapNotNull { original ->
+            val parts = updates[original.id] ?: return@mapNotNull null
+            val values =
+                parts.associate { part ->
+                    val key = part.priceKey
+                    key to quotes.getValue(part.key).copy(id = key)
+                }
+            original.copy(data = original.data.copy(savedMeals = original.data.savedMeals + values))
+        }
+    }
+
     val mealNames =
         meals.flatMap { it.data.mealParts }.map { it.name }.filter { it.isNotBlank() }.distinct()
     val recent =

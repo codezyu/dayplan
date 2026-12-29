@@ -33,8 +33,7 @@ internal fun AnalysisStatus(vm: Assistant, board: DailyBoard) {
             Tile {
                 Item(
                     value.message,
-                    if (review != null) "已保留 ${review.minute.clock()} 的分析，点此查看设置"
-                    else "点此查看 OpenCode Go 设置和重试",
+                    "查看设置或重试",
                     DayIcons.AutoAwesome,
                     onClick = { vm.show(Panel.AI) },
                 )
@@ -43,7 +42,7 @@ internal fun AnalysisStatus(vm: Assistant, board: DailyBoard) {
 }
 
 @Composable
-private fun FindingRow(item: Finding, result: AnalysisResult) {
+private fun FindingRow(item: Finding, result: AnalysisResult, completion: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
             listOfNotNull(item.domain?.let { AI_DOMAINS[it] }, item.label).joinToString(" · "),
@@ -51,7 +50,8 @@ private fun FindingRow(item: Finding, result: AnalysisResult) {
             fontWeight = FontWeight.SemiBold,
         )
         if (item.reason.isNotBlank()) Label(item.reason)
-        if (item.suggestion.isNotBlank()) Label(item.suggestion)
+        if (item.suggestion.isNotBlank() && item.actionable) Label(item.suggestion)
+        completion?.let { Label(it, color = palette.primary) }
         if (item.detail.isNotBlank()) Label(item.detail)
         for (id in item.ids) result.evidence[id]?.let { Label("· $it") }
     }
@@ -111,8 +111,19 @@ internal fun ResultCard(
             }
             if (expanded) {
                 HorizontalDivider(color = palette.outlineVariant)
-                FindingRow(r.action, r)
-                for (f in r.findings + r.hold) FindingRow(f, r)
+                val responses by
+                    produceState<Map<String, Response>?>(null, review.id, vm.sourceRevision) {
+                        value = withContext(Dispatchers.IO) { vm.app.store.responses(review.day) }
+                    }
+                val steps = review.steps().associateBy { it.domain }
+                fun state(id: String?): String? {
+                    val step = steps[id] ?: return null
+                    val answers = responses ?: return null
+                    return if (answers[step.key] == Response.DONE) "已完成" else "未完成"
+                }
+                FindingRow(r.action, r, state("MAIN"))
+                for (f in r.findings) FindingRow(f, r, state(f.domain))
+                for (f in r.hold) FindingRow(f, r)
                 for (m in r.mealEstimates) Label(
                     listOfNotNull(m.amount?.text, m.basis).joinToString(" · ")
                 )

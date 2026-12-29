@@ -35,6 +35,7 @@ interface BandHost {
     val wrist:Band
     fun onBandHealthChanged()
     fun watchWeather():String?
+    fun watchActivityGoal():Int?=null
     fun protectBandOwner(value:String):String
     fun readBandOwner(value:String):String
 }
@@ -48,6 +49,11 @@ class SyncWorker(ctx:Context,params:WorkerParameters):CoroutineWorker(ctx,params
     }
 }
 
+data class FaceInstallation(
+    val title:String, val progress:FaceTransfer=FaceTransfer(TransferStage.PREPARING,0),
+    val installed:Face?=null, val previewSaved:Boolean=true
+)
+
 data class BandState(
     val address:String?=null, val name:String="HUAWEI Band 8",
     val power:Int?=null, val firmware:String?=null, val synced:Long=0,
@@ -60,7 +66,7 @@ data class BandState(
     val period:Int=2, val onOpen:Boolean=true, val goal:Int=480, val revision:Int=0,
     val healthIncomplete:Boolean=false,
     val ownerSaved:Boolean=false, val controlError:String?=null, val verification:String?=null,
-    val verifying:Boolean=false
+    val verifying:Boolean=false, val installation:FaceInstallation?=null
 ){
     val occupied get()=busy || edits.pending.isNotEmpty()
     val needsControlAccess get()=controlError!=null || edits.failures.values.any { it.isControlDenial() }
@@ -349,7 +355,9 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         if(old.address==null) return
         val next=old.edits.enqueue(edit)
         pair.edit().putString("edits",next.encode()).apply()
-        current.update { it.copy(edits=next,failed=false) }
+        current.update { it.copy(edits=next,failed=false,
+            installation=if(edit is DeviceEdit.Install || edit is DeviceEdit.ChangeFace || edit==DeviceEdit.ReadFaces)
+                null else it.installation) }
         if(old.edits.pending.isEmpty()) wakeEdits()
     }
 
@@ -418,7 +426,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
                         "已读取表盘"
                     }
                     is DeviceEdit.ChangeFace -> applyFace(edit.face,edit.delete)
-                    is DeviceEdit.Install -> install(Uri.parse(edit.uri))
+                    is DeviceEdit.Install -> install(Uri.parse(edit.uri),edit.goalKcal)
                 }
             }
             completeEdit(null)
@@ -459,20 +467,26 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         if(delete) faceLibrary.remove(face)
         return "表盘已更新"
     }
-    fun queueInstall(uri:Uri) {
+    fun queueInstall(uri:Uri,goalKcal:Int?=null) {
         if(uri.scheme=="content") runCatching {
             app.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        enqueue(DeviceEdit.Install(uri.toString()))
+        enqueue(DeviceEdit.Install(uri.toString(),goalKcal))
     }
-    private suspend fun Session.install(uri:Uri):String {
+    internal fun dismissInstallation(value:FaceInstallation){
+        current.update { if(it.installation===value) it.copy(installation=null) else it }
+    }
+    private suspend fun Session.install(uri:Uri,goalKcal:Int?):String {
         report("正在检查本地表盘")
-        val pack=faceLibrary.read(uri)
+        val pack=faceLibrary.read(uri,goalKcal)
         val preview=pack.preview(uri.lastPathSegment?.substringAfterLast('/')?.removeSuffix(".hwt") ?: "本地表盘")
-        val result=installFace(pack.data)
+        val result=installFace(pack.data){ progress->
+            current.update { it.copy(installation=FaceInstallation(preview.title,progress)) }
+        }
         val saved=runCatching { faceLibrary.save(result.face,preview) }.isSuccess
-        current.update {it.copy(faces=result.list)}
-        return if(saved) "已安装${preview.title}" else "表盘已安装，预览图未能保存"
+        current.update {it.copy(faces=result.list,installation=it.installation?.copy(
+            installed=result.face,previewSaved=saved))}
+        return "已安装「${preview.title}」"
     }
     @Synchronized fun forget(){
         if(current.value.occupied) return
