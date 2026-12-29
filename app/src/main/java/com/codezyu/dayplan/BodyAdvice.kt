@@ -47,7 +47,9 @@ internal fun AnalysisView.adviceLines(
         val due =
             board.pendingActions
                 .firstOrNull {
-                    f.kind != null && f.kind in it.kinds && it.text.contains(f.suggestion)
+                    f.kind != null &&
+                        f.kind in it.kinds &&
+                        it.text.contains(f.noticeText ?: f.suggestion)
                 }
                 ?.at ?: planned
         lines += AdviceLine(title, text, dated, target, true, due?.takeIf { it > minute }?.clock())

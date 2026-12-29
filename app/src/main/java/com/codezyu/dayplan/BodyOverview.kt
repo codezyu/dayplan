@@ -50,6 +50,14 @@ internal fun StepButton(vm: Assistant, d: Dashboard, step: SuggestedStep) {
     val water = step.kind == ActionKind.WATER
     val day = d.calendarToday.plan.date
     val amount = d.profile.quickWaterMl
+    if (!done && step.durationSeconds != null) {
+        StartTimer(vm, d, step) {
+            vm.run(close = false, onSaved = { vm.refreshSources() }) {
+                vm.app.engine.respond(day, step.key, Response.DONE)
+            }
+        }
+        return
+    }
     val label =
         when {
             done -> "✓ 已完成"
@@ -188,14 +196,7 @@ internal fun BodyOverview(
                                 val done = step != null && d.responses[step.key] == Response.DONE
                                 if (!done) {
                                     val prefix = tip.whenText?.let { "$it  " }.orEmpty()
-                                    Text(
-                                        prefix + tip.text,
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp,
-                                        maxLines = 3,
-                                        overflow =
-                                            androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    )
+                                    Text(prefix + tip.text, fontSize = 14.sp, lineHeight = 20.sp)
                                 }
                                 if (step != null) {
                                     if (tip == tips.last()) Spacer(Modifier.weight(1f))

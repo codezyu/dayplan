@@ -10,6 +10,8 @@ import androidx.compose.ui.unit.dp
 
 /** Single-weight line icons at a 24 dp viewport. */
 object DayIcons {
+    val Completed = line("完成", "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M8 12L11 15L16 9")
+
     private fun line(name: String, path: String) =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
             .addPath(

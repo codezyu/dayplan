@@ -43,34 +43,37 @@ fun DayScreen(vm: Assistant, activity: MainActivity) {
         snackbarHost = { SnackbarHost(snacks) },
         bottomBar = {
             if (d != null && vm.panel == null) {
-                NavigationBar(
-                    containerColor = palette.surface,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.navigationBarsPadding().height(68.dp),
-                    windowInsets = WindowInsets(0, 0, 0, 0),
-                ) {
-                    val tabs =
-                        listOf(
-                            "此刻" to DayIcons.WbTwilight,
-                            "日程" to DayIcons.ViewTimeline,
-                            "状态" to DayIcons.Vitality,
-                            "档案" to DayIcons.PersonOutline,
-                        )
-                    tabs.forEachIndexed { i, pair ->
-                        NavigationBarItem(
-                            selected = vm.tab == i,
-                            onClick = { vm.selectTab(i) },
-                            label = { Text(pair.first) },
-                            icon = { Icon(pair.second, null) },
-                            colors =
-                                NavigationBarItemDefaults.colors(
-                                    indicatorColor = palette.primaryContainer,
-                                    selectedIconColor = palette.primary,
-                                    unselectedIconColor = palette.onSurfaceVariant,
-                                    unselectedTextColor = palette.onSurfaceVariant,
-                                    selectedTextColor = palette.primary,
-                                ),
-                        )
+                Column {
+                    TimerBar(vm, d)
+                    NavigationBar(
+                        containerColor = palette.surface,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier.navigationBarsPadding().height(68.dp),
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                    ) {
+                        val tabs =
+                            listOf(
+                                "此刻" to DayIcons.WbTwilight,
+                                "日程" to DayIcons.ViewTimeline,
+                                "状态" to DayIcons.Vitality,
+                                "档案" to DayIcons.PersonOutline,
+                            )
+                        tabs.forEachIndexed { i, pair ->
+                            NavigationBarItem(
+                                selected = vm.tab == i,
+                                onClick = { vm.selectTab(i) },
+                                label = { Text(pair.first) },
+                                icon = { Icon(pair.second, null) },
+                                colors =
+                                    NavigationBarItemDefaults.colors(
+                                        indicatorColor = palette.primaryContainer,
+                                        selectedIconColor = palette.primary,
+                                        unselectedIconColor = palette.onSurfaceVariant,
+                                        unselectedTextColor = palette.onSurfaceVariant,
+                                        selectedTextColor = palette.primary,
+                                    ),
+                            )
+                        }
                     }
                 }
             }

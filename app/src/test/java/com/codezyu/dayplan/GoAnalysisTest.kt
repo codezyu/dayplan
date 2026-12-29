@@ -190,6 +190,10 @@ class GoAnalysisTest {
                 .put("id", "Q0")
                 .put("basis", JSONArray().put("MEALS").put("R0"))
                 .put("suggestion", "晚餐可以点番茄鸡蛋、青菜和一小碗米饭")
+                .put(
+                    "step",
+                    JSONObject().put("kind", "MEAL").put("portion", "一小碗米饭").put("inMinutes", 0),
+                )
                 .put("reason", "快到下一餐，有饥饿感")
                 .put("confidence", "MEDIUM")
                 .put(

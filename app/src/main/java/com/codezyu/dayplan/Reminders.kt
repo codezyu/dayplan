@@ -19,6 +19,10 @@ import kotlinx.coroutines.launch
 private const val CHANNEL = "schedule"
 private const val REMIND = "com.codezyu.dayplan.REMIND"
 private const val FEEDBACK = "com.codezyu.dayplan.FEEDBACK"
+private const val TIMER_END = "com.codezyu.dayplan.TIMER_END"
+private const val TIMER_DONE = "com.codezyu.dayplan.TIMER_DONE"
+private const val TIMER_STOP = "com.codezyu.dayplan.TIMER_STOP"
+private const val TIMER_START = "com.codezyu.dayplan.TIMER_START"
 internal const val WATER_ENTRY = "com.codezyu.dayplan.WATER_ENTRY"
 private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
@@ -66,15 +70,48 @@ class Reminders(private val context: Context) {
                 else if (deadline == profile.wake + DAY) "morning" else "body-check",
                 exerciseAt?.takeIf { it == deadline },
             )
+        arm(AlarmManager.RTC_WAKEUP, time, intent)
+    }
+
+    private fun arm(type: Int, time: Long, intent: PendingIntent) {
         if (precise()) {
             try {
-                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
+                alarms.setExactAndAllowWhileIdle(type, time, intent)
                 return
             } catch (_: SecurityException) {
                 /* Permission changed during scheduling. */
             }
         }
-        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
+        alarms.setAndAllowWhileIdle(type, time, intent)
+    }
+
+    internal fun scheduleTimer(elapsed: Long?) {
+        val event =
+            PendingIntent.getBroadcast(
+                context,
+                30,
+                Intent(context, PlannerReceiver::class.java).setAction(TIMER_END),
+                FLAGS,
+            )
+        if (elapsed == null) alarms.cancel(event)
+        else arm(AlarmManager.ELAPSED_REALTIME_WAKEUP, elapsed, event)
+    }
+
+    internal fun dismissTimer(timer: ActionTimer) {
+        (context.applicationContext as? DayApp)?.wrist?.connection?.cancelReminder(timer.slot)
+        notifications.cancel(timer.slot)
+    }
+
+    internal fun timerFinished(timer: ActionTimer) {
+        val time = LocalDateTime.now()
+        val cue =
+            Cue(
+                time.toLocalTime().minuteOfDay(),
+                timer.key,
+                "${timer.label}时间到",
+                "可以收尾了，做完后点「已完成」。",
+            )
+        send(time.toLocalDate(), cue, null, timer)
     }
 
     fun dismiss() {
@@ -101,7 +138,10 @@ class Reminders(private val context: Context) {
         )
     }
 
-    fun post(date: LocalDate, cue: Cue, profile: Profile? = null): Boolean {
+    fun post(date: LocalDate, cue: Cue, profile: Profile? = null): Boolean =
+        send(date, cue, profile, null)
+
+    private fun send(date: LocalDate, cue: Cue, profile: Profile?, timer: ActionTimer?): Boolean {
         if (
             Build.VERSION.SDK_INT >= 33 &&
                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -111,7 +151,7 @@ class Reminders(private val context: Context) {
         if (!available()) return false
         val test = cue.id == "test"
         val quickWaterMl = profile?.quickWaterMl
-        val slot = if (test) 2 else 1
+        val slot = timer?.slot ?: if (test) 2 else 1
         val posted = System.currentTimeMillis()
         val lifetime = if (test) 120_000L else 600_000L
         notifications.createNotificationChannel(
@@ -120,7 +160,7 @@ class Reminders(private val context: Context) {
         val entry =
             PendingIntent.getActivity(
                 context,
-                if (test) 2 else 0,
+                timer?.slot ?: if (test) 2 else 0,
                 context.reminderIntent(cue.apps, profile),
                 FLAGS,
             )
@@ -136,6 +176,26 @@ class Reminders(private val context: Context) {
                 .setTimeoutAfter(lifetime)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
         val care = cue.id.startsWith("care-")
+        fun timerButton(action: String, label: String, key: String) {
+            val command =
+                Intent(context, PlannerReceiver::class.java)
+                    .setAction(action)
+                    .putExtra("date", date.toString())
+                    .putExtra("id", key)
+            builder.addAction(
+                Notification.Action.Builder(
+                        null,
+                        label,
+                        PendingIntent.getBroadcast(context, slot, command, FLAGS),
+                    )
+                    .build()
+            )
+        }
+        if (timer != null) {
+            timerButton(TIMER_DONE, "已完成", timer.key)
+            timerButton(TIMER_STOP, "未完成", timer.key)
+        }
+        cue.timerStep?.let { timerButton(TIMER_START, "开始计时", it) }
         if (cue.item?.fixed == false || care || cue.waterFeedbackId != null) {
             fun button(response: Response, text: String, id: String = cue.id) {
                 val drinking = response == Response.DONE && id.startsWith("care-") && "WATER" in id
@@ -186,7 +246,7 @@ class Reminders(private val context: Context) {
                     if (care && "WATER" in cue.id) "已喝水" else if (care) "已处理" else "完成",
                 )
                 button(Response.LATER, if (care) "10 分钟后" else "延后 10 分钟")
-                button(Response.SKIP, "跳过")
+                if (cue.timerStep == null) button(Response.SKIP, "跳过")
             }
         }
         notifications.notify(slot, builder.build())
@@ -210,6 +270,10 @@ class PlannerReceiver : BroadcastReceiver() {
                 val slot = intent.getStringExtra("id").orEmpty()
                 val date = intent.getStringExtra("date")
                 when (intent.action) {
+                    TIMER_END -> app.timers.restore()
+                    TIMER_START -> if (day.toString() == date) app.engine.startStepTimer(day, slot)
+                    TIMER_DONE,
+                    TIMER_STOP -> app.engine.closeStepTimer(slot, intent.action == TIMER_DONE)
                     FEEDBACK -> {
                         val action =
                             intent.getStringExtra("response")?.let { Response.valueOf(it) }
@@ -248,7 +312,10 @@ class PlannerReceiver : BroadcastReceiver() {
                             app.alarms.post(day, Cue(p.wake, "start", "今天的安排", text))
                         }
                     }
-                    else -> app.engine.refresh(now)
+                    else -> {
+                        app.timers.restore()
+                        app.engine.refresh(now)
+                    }
                 }
             } finally {
                 result.finish()

@@ -26,6 +26,7 @@ internal data class ModelNotice(
     val workoutTarget: Int? = null,
     val until: Int? = null,
     val stepKey: String? = null,
+    val durationSeconds: Int? = null,
 ) {
     fun satisfiedByWater(last: Int?): Boolean {
         if (kind != ActionKind.WATER || last == null) return false
@@ -105,7 +106,7 @@ internal class NoticeState(val date: LocalDate) {
                     decision.kind,
                     requestedAt,
                     requestedAt + decision.remindInMinutes,
-                    decision.action.label,
+                    decision.action.noticeText ?: decision.action.label,
                 ),
             )
         val workout = decision.afterWork
@@ -148,7 +149,8 @@ internal class NoticeState(val date: LocalDate) {
                         .map { notice ->
                             val step =
                                 steps.firstOrNull {
-                                    it.kind == notice.kind && it.text == notice.text
+                                    it.kind == notice.kind &&
+                                        (it.noticeText ?: it.text) == notice.text
                                 }
                             val earlier =
                                 prior[notice.kind]?.firstOrNull { old ->
@@ -163,6 +165,7 @@ internal class NoticeState(val date: LocalDate) {
                                 drinkAtDecision =
                                     if (notice.kind == ActionKind.WATER) lastDrink ?: -1 else null,
                                 stepKey = step?.key,
+                                durationSeconds = step?.durationSeconds,
                             )
                         })
                 .distinctBy { it.kind to it.due }
@@ -186,6 +189,7 @@ internal class NoticeState(val date: LocalDate) {
                     .put("workoutTarget", it.workoutTarget)
                     .put("until", it.until)
                     .put("step", it.stepKey)
+                    .put("seconds", it.durationSeconds)
             }
         )
 
@@ -201,6 +205,7 @@ internal class NoticeState(val date: LocalDate) {
                 it.whole("workoutTarget"),
                 it.whole("until"),
                 it.textOrNull("step"),
+                it.whole("seconds"),
             )
         }
 
@@ -427,7 +432,9 @@ internal class ActionOutput(private val app: DayApp) {
                 joint != null -> db.applyAdvice(day, joint)
                 due != null -> {
                     val id = state.delivered(due, minute)
-                    Cue(minute, id, due.text, "日序 · AI 行动提醒")
+                    val timed =
+                        state.lastBatch.singleOrNull()?.takeIf { it.durationSeconds != null }
+                    Cue(minute, id, due.text, "日序 · AI 行动提醒", timerStep = timed?.stepKey)
                 }
                 else -> null
             }

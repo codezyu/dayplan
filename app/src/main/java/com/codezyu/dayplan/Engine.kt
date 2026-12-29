@@ -521,6 +521,38 @@ internal constructor(
     }
 
     @Synchronized
+    internal fun startStepTimer(date: LocalDate, key: String): Outcome {
+        val state = db.notificationState(date)
+        val review = db.reviews(date, 1).firstOrNull { it.day == date }
+        val step =
+            review?.steps()?.firstOrNull { it.key == key }
+                ?: state.lastBatch
+                    .singleOrNull { it.stepKey == key }
+                    ?.let {
+                        SuggestedStep(key, "NOTICE", it.kind, it.text, it.due, it.durationSeconds)
+                    }
+                ?: return Outcome("这条建议已更新")
+        if (db.responses(date)[key] == Response.DONE) return Outcome("已完成")
+        if (!app.timers.start(date, step)) return Outcome("未启动新的计时")
+        state.queue = state.queue.filterNot { it.stepKey == key }
+        if (state.lastBatch.singleOrNull()?.stepKey == key) {
+            state.lastId = null
+            state.lastBatch = emptyList()
+            app.alarms.dismiss()
+        }
+        db.saveNotificationState(state)
+        return Outcome()
+    }
+
+    @Synchronized
+    internal fun closeStepTimer(key: String, completed: Boolean): Outcome {
+        val timer = app.timers.remove(key) ?: return Outcome()
+        db.react(timer.day, key, if (completed) Response.DONE else Response.SKIP)
+        versions.update { it + 1 }
+        return Outcome(summary = if (completed) "已完成" else "计时已停止")
+    }
+
+    @Synchronized
     fun respond(
         date: LocalDate,
         id: String,
@@ -534,6 +566,8 @@ internal constructor(
         val saved = db.read(date) ?: return Outcome("日程已更新")
         val offset = now.offsetFrom(date)
         if (id.startsWith("step-")) {
+            if (app.timers.state.value.any { it.key == id })
+                return closeStepTimer(id, response == Response.DONE)
             val review = db.reviews(date, 1).firstOrNull { it.day == date }
             val step = review?.steps()?.firstOrNull { it.key == id }
             if (step == null || response != Response.DONE) return Outcome("建议已更新")
@@ -640,6 +674,7 @@ internal constructor(
     @Synchronized
     fun clear() {
         app.alarms.cancel()
+        app.timers.clear()
         app.outside.enable(false)
         app.band.invalidate()
         app.music.reset()

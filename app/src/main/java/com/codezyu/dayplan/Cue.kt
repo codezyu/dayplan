@@ -8,6 +8,7 @@ data class Cue(
     val item: Block? = null,
     val apps: String = "",
     val waterFeedbackId: String? = null,
+    val timerStep: String? = null,
 )
 
 internal fun Block.closeMessages(at: Int = end) =

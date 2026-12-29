@@ -9,7 +9,9 @@ import org.json.JSONObject
  * only refer to those already included.
  */
 internal object ModelContract {
-    const val VERSION = "dayplan/3"
+    const val VERSION = "dayplan/4"
+    val timedKinds =
+        setOf(ActionKind.SCREEN, ActionKind.QUIET, ActionKind.MOVEMENT, ActionKind.REST)
     private val reportId = Regex("[RM][0-9]+")
 
     fun fields(vararg entries: Pair<String, Any?>): JSONObject =
@@ -123,8 +125,7 @@ internal object ModelContract {
             return "${text.trimEnd('，','。')}约 $water 毫升"
         }
         if (!item.isNull("amountMl")) return null
-        val timed =
-            kind in setOf(ActionKind.QUIET, ActionKind.SCREEN, ActionKind.MOVEMENT, ActionKind.REST)
+        val timed = kind in timedKinds
         if (!timed) return text.takeIf { item.isNull("durationSeconds") }
         if (seconds == null && !notify && item.isNull("durationSeconds")) return text
         if (seconds == null || seconds !in 1..DAY * 60 || text.any(Char::isDigit)) return null
@@ -135,5 +136,22 @@ internal object ModelContract {
                 else -> "${seconds/60} 分 ${seconds%60} 秒"
             }
         return "${text.trimEnd('，','。')} $duration"
+    }
+
+    /**
+     * A duration comes from seconds on the wire. A number mentioned in prose cannot start a timer.
+     */
+    fun concreteText(item: JSONObject, kind: ActionKind, data: JSONObject): String? {
+        val text = actionText(item, kind, data, notify = true) ?: return null
+        val detail =
+            when (kind) {
+                ActionKind.MEAL -> item.textOrNull("portion")
+                ActionKind.ROUTINE -> item.textOrNull("doneWhen")
+                ActionKind.REVIEW,
+                ActionKind.WORKOUT -> return null
+                else -> return text
+            } ?: return null
+        val completion = InputMeaning.redact(detail)
+        return if (text.contains(completion)) text else text.trimEnd('。', '，') + "，" + completion
     }
 }

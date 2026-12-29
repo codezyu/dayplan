@@ -72,6 +72,7 @@ internal class DailyAnalysis(
             past,
             if (settings.journal) app.store.reviews(input.board.plan.date, 1).firstOrNull()
             else null,
+            app.timers.state.value.filterNot { it.ended }.map { it.key }.toSet(),
         )
     }
 

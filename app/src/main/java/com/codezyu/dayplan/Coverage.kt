@@ -61,6 +61,7 @@ internal data class PlannedNotice(
     val text: String,
     val refs: List<String>,
     val until: Int? = null,
+    val durationSeconds: Int? = null,
 ) {
     fun encode() =
         JSONObject()
@@ -69,6 +70,7 @@ internal data class PlannedNotice(
             .put("text", text)
             .put("basis", JSONArray(refs))
             .put("until", until)
+            .put("durationSeconds", durationSeconds)
 
     companion object {
         fun parse(o: JSONObject): PlannedNotice? {
@@ -80,6 +82,10 @@ internal data class PlannedNotice(
                 o.whole("inMinutes")?.takeIf { it in 0..DAY } ?: return null,
                 o.textOrNull("text") ?: return null,
                 o.optJSONArray("basis").strings().distinct(),
+                durationSeconds =
+                    o.whole("durationSeconds")?.takeIf {
+                        type in ModelContract.timedKinds && it in 1..DAY * 60
+                    },
             )
         }
     }
@@ -183,13 +189,67 @@ internal class Coverage(private val context: AnalysisContext) {
         )
     }
 
-    private fun complete(row: JSONObject) = !requested || decision(row) != null
+    private val requireSteps = context.payload.optBoolean("requireActionSteps")
+    private var missingMain: ActionKind? = null
+    private var correctedMain: JSONObject? = null
+    private var firstBatch = true
+
+    private data class Step(
+        val text: String,
+        val kind: ActionKind?,
+        val seconds: Int?,
+        val delay: Int?,
+    )
+
+    private fun step(row: JSONObject): Step? {
+        val id = row.optString("id").uppercase()
+        val notice = if (requested) decision(row)?.notice else null
+        if (!requireSteps) {
+            val text =
+                if (id in questions) row.optString("suggestion")
+                else notice?.text ?: row.optString("suggestion")
+            return Step(text, notice?.kind, notice?.durationSeconds, notice?.delay)
+        }
+        if (
+            notice != null &&
+                (notice.kind in ModelContract.timedKinds || notice.kind == ActionKind.WATER)
+        )
+            return Step(notice.text, notice.kind, notice.durationSeconds, notice.delay)
+        if (!row.optBoolean("actionable", true)) return null
+        val fields = row.optJSONObject("step") ?: return null
+        val kind =
+            ActionKind.entries.firstOrNull { it.name == fields.optString("kind").uppercase() }
+                ?: return null
+        if (notice != null && notice.kind != kind) return null
+        val delay = notice?.delay ?: fields.whole("inMinutes") ?: return null
+        if (
+            delay !in 0 until timeLeft ||
+                delay >= (questions[id]?.optInt("untilMinutes", timeLeft) ?: timeLeft)
+        )
+            return null
+        val command = JSONObject(fields.toString()).put("text", row.textOrNull("suggestion"))
+        val text = ModelContract.concreteText(command, kind, context.payload) ?: return null
+        return Step(text, kind, fields.whole("durationSeconds"), delay)
+    }
+
+    private fun needsStep(row: JSONObject): Boolean =
+        requireSteps &&
+            !row.optBoolean("skip") &&
+            row.optBoolean("actionable", true) &&
+            !(row.optString("id") == "EXERCISE" && parseExercise(row)?.description != null) &&
+            step(row) == null
+
+    private fun complete(row: JSONObject) = (!requested || decision(row) != null) && !needsStep(row)
 
     val decisions: List<FollowUp>
-        get() = if (requested) observations.values.mapNotNull(::decision) else emptyList()
+        get() =
+            if (requested) observations.values.filterNot(::needsStep).mapNotNull(::decision)
+            else emptyList()
 
     val decisionsComplete: Boolean
-        get() = !requested || expected.all { observations[it]?.let(::complete) == true }
+        get() =
+            (!requested && !requireSteps) ||
+                expected.all { observations[it]?.let(::complete) == true }
 
     private fun parseExercise(row: JSONObject) =
         context.afterWork?.let {
@@ -204,6 +264,30 @@ internal class Coverage(private val context: AnalysisContext) {
             ?.let(::parseExercise)
 
     fun add(json: JSONObject) {
+        if (requireSteps) {
+            val main = json.optJSONObject("action")
+            val kind = ActionKind.entries.find { it.name == main?.optString("kind")?.uppercase() }
+            if (main != null && kind != null) {
+                val concrete = ModelContract.concreteText(main, kind, context.payload)
+                if (
+                    firstBatch &&
+                        main.optBoolean("actionable", true) &&
+                        json.optString("delivery").uppercase() in setOf("IN_APP", "NOTIFY") &&
+                        concrete == null
+                )
+                    missingMain = kind
+                else if (
+                    !firstBatch &&
+                        kind == missingMain &&
+                        concrete != null &&
+                        valid(main.optJSONArray("basis").strings())
+                ) {
+                    correctedMain = main
+                    missingMain = null
+                }
+            }
+            firstBatch = false
+        }
         val grouped =
             json.optJSONArray("assessments").validRows().groupBy { it.optString("id").uppercase() }
         for ((id, rows) in grouped) {
@@ -260,23 +344,28 @@ internal class Coverage(private val context: AnalysisContext) {
         observations.mapNotNull { (id, it) ->
             val question = questions[id]
             if (question != null && it.optBoolean("skip")) return@mapNotNull null
-            val scheduled = if (requested) decision(it)?.notice else null
+            val execution = step(it)
             Finding(
                 question?.getString("name") ?: it.getString("state"),
                 it.textOrNull("unknown").orEmpty(),
                 it.getJSONArray("basis").strings(),
-                kind = scheduled?.kind,
+                kind = execution?.kind,
                 domain = id,
                 reason = it.getString("reason"),
-                suggestion =
-                    if (question != null) it.getString("suggestion")
-                    else scheduled?.text ?: it.optString("suggestion"),
+                suggestion = execution?.text.orEmpty(),
                 plannedAt =
-                    scheduled?.let { notice ->
-                        context.time.toLocalTime().minuteOfDay() + notice.delay
+                    execution?.delay?.let { delay ->
+                        context.time.toLocalTime().minuteOfDay() + delay
                     },
                 adviceTitle = question?.getString("name"),
-                actionable = scheduled != null || it.optBoolean("actionable", true),
+                actionable =
+                    execution != null &&
+                        (execution.kind != null || it.optBoolean("actionable", true)),
+                durationSeconds = execution?.seconds,
+                noticeText =
+                    if (requested && execution != null)
+                        decision(it)?.notice?.text?.takeIf { text -> text != execution.text }
+                    else null,
                 target = question?.textOrNull("target"),
                 confidence =
                     Confidence.entries.firstOrNull { level ->
@@ -288,13 +377,18 @@ internal class Coverage(private val context: AnalysisContext) {
     fun repair(): JSONObject? {
         val absent = expected.filter { observations[it]?.let(::complete) != true }
         val unpriced = meals.filter { estimates[it]?.isNull("low") != false }
-        if (absent.isEmpty() && unpriced.isEmpty()) return null
+        if (absent.isEmpty() && unpriced.isEmpty() && missingMain == null) return null
         return JSONObject(context.payload.toString())
             .apply {
                 if ("EXERCISE" !in absent) remove("afterWork")
                 val basis = optJSONObject("domainBasis")
                 for (id in domains - absent.toSet()) basis?.remove(id)
                 put("missingDecisions", JSONArray(absent.filter(observations::containsKey)))
+                put("missingMainStep", missingMain?.name)
+                put(
+                    "missingSteps",
+                    JSONArray(absent.filter { id -> observations[id]?.let(::needsStep) == true }),
+                )
                 put(
                     "adviceRequests",
                     JSONArray(questions.filterKeys { it in absent }.values.toList()),
@@ -306,6 +400,7 @@ internal class Coverage(private val context: AnalysisContext) {
     }
 
     fun merge(first: JSONObject): JSONObject {
+        correctedMain?.let { first.put("action", it) }
         if (expected.isNotEmpty()) first.put("assessments", JSONArray(observations.values.toList()))
         return first.put("mealEstimates", JSONArray(estimates.values.toList()))
     }

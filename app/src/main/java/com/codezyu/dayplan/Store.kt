@@ -500,6 +500,14 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
 
     internal fun notificationState(date: LocalDate) = NoticeState.read(date, get("body_notices"))
 
+    internal fun savedTimers() =
+        get("action_timers")
+            ?.let { text -> org.json.JSONArray(text).objects().map(ActionTimer::read) }
+            .orEmpty()
+
+    internal fun saveTimers(timers: List<ActionTimer>) =
+        put("action_timers", org.json.JSONArray(timers.map { it.json() }).toString())
+
     internal fun saveNotificationState(state: NoticeState) {
         val value = state.encode()
         if (value != get("body_notices")) put("body_notices", value)

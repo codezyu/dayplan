@@ -49,6 +49,8 @@ internal data class Finding(
     val target: String? = null,
     val confidence: Confidence? = null,
     val actionable: Boolean = true,
+    val durationSeconds: Int? = null,
+    val noticeText: String? = null,
 ) {
     fun json() =
         JSONObject()
@@ -64,6 +66,8 @@ internal data class Finding(
             .put("target", target)
             .put("confidence", confidence?.name)
             .put("actionable", actionable)
+            .put("durationSeconds", durationSeconds)
+            .put("noticeText", noticeText)
 
     companion object {
         fun read(o: JSONObject) =
@@ -80,6 +84,8 @@ internal data class Finding(
                 o.textOrNull("target"),
                 Confidence.entries.firstOrNull { it.name == o.optString("confidence") },
                 o.optBoolean("actionable", true),
+                o.whole("durationSeconds"),
+                o.textOrNull("noticeText"),
             )
     }
 }
@@ -190,17 +196,33 @@ internal data class AnalysisResult(
                                 )
                         }
                     val delivery = Delivery.valueOf(json.getString("delivery").uppercase())
+                    val formatted =
+                        requireNotNull(
+                            ModelContract.actionText(
+                                advice,
+                                kind,
+                                context.payload,
+                                delivery == Delivery.NOTIFY,
+                            )
+                        )
+                    val concrete =
+                        if (
+                            context.payload.optBoolean("requireActionSteps") &&
+                                delivery !in setOf(Delivery.URGENT, Delivery.SILENT)
+                        )
+                            ModelContract.concreteText(advice, kind, context.payload)
+                        else formatted
+                    if (delivery == Delivery.NOTIFY) require(concrete != null && main.actionable)
                     val action =
                         main.copy(
-                            label =
-                                requireNotNull(
-                                    ModelContract.actionText(
-                                        advice,
-                                        kind,
-                                        context.payload,
-                                        delivery == Delivery.NOTIFY,
-                                    )
-                                )
+                            label = concrete ?: formatted,
+                            noticeText =
+                                formatted.takeIf { delivery == Delivery.NOTIFY && it != concrete },
+                            actionable = main.actionable && concrete != null,
+                            durationSeconds =
+                                advice.whole("durationSeconds")?.takeIf {
+                                    kind in ModelContract.timedKinds
+                                },
                         )
                     val delay = json.whole("remindInMinutes")?.takeIf { it in 0..DAY }
                     if (delivery == Delivery.NOTIFY) {

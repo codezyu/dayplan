@@ -12,6 +12,8 @@ internal data class SuggestedStep(
     val kind: ActionKind?,
     val text: String,
     val at: Int,
+    val durationSeconds: Int? = null,
+    val noticeText: String? = null,
 )
 
 internal fun Review.steps(): List<SuggestedStep> {
@@ -19,13 +21,30 @@ internal fun Review.steps(): List<SuggestedStep> {
     if (!report.canSchedule || report.delivery == Delivery.URGENT) return emptyList()
     val held = report.hold.mapNotNull { it.kind }
     return buildList<SuggestedStep> {
-        fun addStep(domain: String, kind: ActionKind?, text: String, at: Int?) {
+        fun addStep(
+            domain: String,
+            kind: ActionKind?,
+            text: String,
+            at: Int?,
+            seconds: Int?,
+            notice: String? = null,
+        ) {
             if (text.isBlank() || kind in held) return
             val time = at ?: minute
             val same = firstOrNull {
                 kind != null && it.kind == kind && it.text == text && it.at == time
             }
-            add(SuggestedStep(same?.key ?: "step-$id-$domain", domain, kind, text, time))
+            add(
+                SuggestedStep(
+                    same?.key ?: "step-$id-$domain",
+                    domain,
+                    kind,
+                    text,
+                    time,
+                    seconds,
+                    notice,
+                )
+            )
         }
         val configured =
             report.findings.filter { it.adviceTitle != null }.mapNotNull { it.target }.toSet()
@@ -35,19 +54,37 @@ internal fun Review.steps(): List<SuggestedStep> {
             val workout =
                 report.afterWork?.takeIf { domain == "EXERCISE" && it.description != null }
             if (workout != null)
-                addStep(domain, ActionKind.WORKOUT, workout.description!!, workout.start)
-            else if (f.actionable) addStep(domain, f.kind, f.suggestion, f.plannedAt)
+                addStep(
+                    domain,
+                    ActionKind.WORKOUT,
+                    workout.description!!,
+                    workout.start,
+                    workout.minutes?.times(60),
+                )
+            else if (f.actionable)
+                addStep(domain, f.kind, f.suggestion, f.plannedAt, f.durationSeconds, f.noticeText)
         }
         if (report.action.actionable && report.delivery != Delivery.SILENT)
-            addStep("MAIN", report.kind, report.action.label, report.action.plannedAt)
+            addStep(
+                "MAIN",
+                report.kind,
+                report.action.label,
+                report.action.plannedAt,
+                report.action.durationSeconds,
+                report.action.noticeText,
+            )
         for ((i, item) in report.reminders.withIndex()) {
-            if (none { it.text == item.text && it.kind == item.kind })
-                addStep("EXTRA$i", item.kind, item.text, minute + item.delay)
+            if (none { (it.noticeText ?: it.text) == item.text && it.kind == item.kind })
+                addStep("EXTRA$i", item.kind, item.text, minute + item.delay, item.durationSeconds)
         }
     }
 }
 
-internal fun Review.stepFeedback(responses: Map<String, Response>, minute: Int): JSONArray =
+internal fun Review.stepFeedback(
+    responses: Map<String, Response>,
+    minute: Int,
+    running: Set<String> = emptySet(),
+): JSONArray =
     JSONArray(
         steps()
             .distinctBy { it.key }
@@ -57,6 +94,7 @@ internal fun Review.stepFeedback(responses: Map<String, Response>, minute: Int):
                     .put("kind", step.kind?.name)
                     .put("minutesSinceDue", minute - step.at)
                     .put("completed", responses[step.key] == Response.DONE)
+                    .put("inProgress", step.key in running)
             }
     )
 

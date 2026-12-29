@@ -36,6 +36,7 @@ internal object AnalysisInput {
         knowledge: Knowledge,
         experience: List<String> = emptyList(),
         previous: Review? = null,
+        running: Set<String> = emptySet(),
     ): AnalysisContext {
         val p = frame.profile
         val c = frame.record.changes
@@ -696,7 +697,7 @@ internal object AnalysisInput {
                         settings.journal &&
                         it.result.requested.all(settings::inScope)
                 }
-                ?.stepFeedback(frame.responses, minute)
+                ?.stepFeedback(frame.responses, minute, running)
         return AnalysisContext(
             JSONObject()
                 .put("period", period)
@@ -714,6 +715,7 @@ internal object AnalysisInput {
                 .put("actionUnits", quantities)
                 .put("minutesUntilBed", (p.night - minute).coerceAtLeast(0))
                 .put("requireFollowUp", p.reminders)
+                .put("requireActionSteps", true)
                 .put("requireWaterCheck", needsWaterCheck)
                 .put("previousActions", progress)
                 .put("mealIds", mealIds)

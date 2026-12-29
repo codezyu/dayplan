@@ -24,6 +24,7 @@ class DayApp : Application(), BandHost {
             .addObserver(
                 object : DefaultLifecycleObserver {
                     override fun onStart(owner: LifecycleOwner) {
+                        scope.launch { timers.restore() }
                         if (!permitted(false)) return
                         wrist.connection.refresh()
                         scope.launch { wrist.sync(background = true, reason = HealthRefresh.OPEN) }
@@ -69,5 +70,6 @@ class DayApp : Application(), BandHost {
     }
 
     val alarms by lazy { Reminders(this) }
+    internal val timers by lazy { ActionTimers(this) }
     val engine by lazy { Engine(this) }
 }

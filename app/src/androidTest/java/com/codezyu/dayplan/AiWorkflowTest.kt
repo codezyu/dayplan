@@ -114,6 +114,7 @@ class AiWorkflowTest {
                             .put("state", "已分析")
                             .put("reason", "基于日程")
                             .put("suggestion", "观察")
+                            .put("actionable", false)
                             .put("followUp", JSONObject().put("mode", "NONE"))
                             .put(
                                 "basis",
@@ -155,6 +156,13 @@ class AiWorkflowTest {
                         val id = row.getString("id")
                         row.put("suggestion", "行动$id")
                             .put("actionable", id == "EYES" || id == "MIND")
+                            .put(
+                                "step",
+                                JSONObject()
+                                    .put("kind", "SCREEN")
+                                    .put("durationSeconds", 60)
+                                    .put("inMinutes", 0),
+                            )
                     }
                     if (feedPrices)
                         answer.put(
@@ -344,6 +352,10 @@ class AiWorkflowTest {
                 .put("reason", "接下来是晚餐，你说现在有点饿")
                 .put("basis", JSONArray().put("MEALS").put("R0"))
                 .put("suggestion", "晚餐可以点番茄鸡蛋、炒青菜和一小碗米饭")
+                .put(
+                    "step",
+                    JSONObject().put("kind", "MEAL").put("portion", "一小碗米饭").put("inMinutes", 0),
+                )
             envelope(reply)
         }
         val engine = Engine(app, fake) { now }
