@@ -1,5 +1,28 @@
 [
   {
+    "id": "Frostworks",
+    "about": "灯光跟随手环自带进度，可改目标字样。按 500 千卡点亮请选择「雪雾工厂 500」。",
+    "feature": "goal",
+    "stages": [
+      "待机",
+      "桥灯",
+      "厂房",
+      "满充"
+    ],
+    "initial": 3,
+    "title": "雪雾工厂",
+    "version": "2.1.1",
+    "bytes": 253239,
+    "sha256": "7a901e734200da03e8d8f02214881a59407c2dee4b4013e1cb26ca6979b63fad",
+    "cover": "bcd2b3228d3a53d3e0c0f8e899c7338f1187941092c288c19e251c8fc86a062d",
+    "extras": {
+      "0.webp": "49aa1e181fb26b555cf187fcb6625ade3e5d935727f79f786e2ae536c2ef286e",
+      "1.webp": "9735ceb0880c8d1aaa97f7de70e4ab75f6bd97ce6d6854451f9638bb1a5973e9",
+      "2.webp": "3ec6a2423154e6934c22f374727cc2c56028adb4d3668ccddcd5fb03cbcc7396",
+      "3.webp": "a03c766472e69fa90679b53950dee3583ad3e65ab535abdef69804a9ba4d443d"
+    }
+  },
+  {
     "id": "Frost500",
     "about": "按手环实际千卡点亮塔身，达到 500 千卡亮塔顶。步数目标不变。",
     "stages": [
@@ -25,29 +48,6 @@
       "1.webp": "f0897d7c50545e8c51f189e91bdab51c311be3173934975db804f243fd5c9a93",
       "2.webp": "c76f982fdf5a304750338105b8ea10fab77625dd7812c4465843a1d19701d17e",
       "3.webp": "238acb28c1eadb53d98ebfb31324d0de4fdec92189bb503d9367e058a3d476c3"
-    }
-  },
-  {
-    "id": "Frostworks",
-    "about": "灯光跟随手环自带进度，可改目标字样。按 500 千卡点亮请选择「雪雾工厂 500」。",
-    "feature": "goal",
-    "stages": [
-      "待机",
-      "桥灯",
-      "厂房",
-      "满充"
-    ],
-    "initial": 3,
-    "title": "雪雾工厂",
-    "version": "2.1.1",
-    "bytes": 253239,
-    "sha256": "7a901e734200da03e8d8f02214881a59407c2dee4b4013e1cb26ca6979b63fad",
-    "cover": "bcd2b3228d3a53d3e0c0f8e899c7338f1187941092c288c19e251c8fc86a062d",
-    "extras": {
-      "0.webp": "49aa1e181fb26b555cf187fcb6625ade3e5d935727f79f786e2ae536c2ef286e",
-      "1.webp": "9735ceb0880c8d1aaa97f7de70e4ab75f6bd97ce6d6854451f9638bb1a5973e9",
-      "2.webp": "3ec6a2423154e6934c22f374727cc2c56028adb4d3668ccddcd5fb03cbcc7396",
-      "3.webp": "a03c766472e69fa90679b53950dee3583ad3e65ab535abdef69804a9ba4d443d"
     }
   },
   {
