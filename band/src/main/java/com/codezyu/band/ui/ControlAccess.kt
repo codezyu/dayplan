@@ -95,12 +95,11 @@ import kotlinx.coroutines.launch
 @Composable private fun OwnerDialog(s:BandState,dismiss:()->Unit,confirm:(BandOwner)->Unit) {
     // Never put an owner identifier in saved UI state, logs or the task queue.
     var number by remember { mutableStateOf("") }
-    var help by remember { mutableStateOf(false) }
     var checked by remember { mutableStateOf(false) }
     var agreements by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest=dismiss,title={Text("核对原华为账号")},text={
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Caption("请使用这只手环上次绑定华为运动健康时的账号。仅填写 17 位数字 ID，无需手机号、密码或验证码。")
+            Caption("这里只接受原华为运动健康账号的 17 位数字 ID。找不到时点「取消」，返回后可以直接用现有配对检查控制权限。")
             OutlinedTextField(number,{value->
                 val digits=value.trim()
                 if(digits.length<=17 && digits.all { it in '0'..'9' }){
@@ -109,8 +108,6 @@ import kotlinx.coroutines.launch
                 }
             },label={Text("原账号 ID")},singleLine=true,modifier=Modifier.fillMaxWidth(),
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
-            TextButton({help=!help}){Text(if(help)"收起说明" else "如何找到这 17 位数字？")}
-            if(help) Caption("电脑用原账号登录 cloud.huawei.com。Chrome 按 ⌘⌥I（Windows 按 F12），在「应用 → Cookie → cloud.huawei.com」查看 userId。只在这里填写数字，请勿复制整段 Cookie。记不起原账号时先找回账号，不要猜测。")
             Caption("填错 ID 可能触发手环重置。无法确认原账号或手环提示不一致时，请取消，切勿重置。",color=scheme.error)
             CheckLine("已核对是原账号，同意发给本手环验证。通过后仅在本机加密保存，以便重连。",checked){checked=it}
             if(s.has(1,0x30)) CheckLine("可选 · 我已同意华为用户许可、设备信息管理及软件更新服务声明，允许向手环确认。",agreements){agreements=it}

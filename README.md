@@ -74,7 +74,7 @@
 
 0.8.3 把扩展能力查询提前到蓝牙鉴权后，并在复用空闲连接时先检查会话。在业务操作前发现失效会重新连接。参考 [OpenWatch 的手环 11 设备记录](https://github.com/Hale-MTU/OpenWatch/blob/6891c2867375479d0d55eeea8e393c7cd1e1b171/docs/engineering/architecture.md)，手环 8 上的授权结果还需要实机验证。手环返回无权限不能单独证明账号不匹配。
 
-如果仍受限，且手环曾经用华为运动健康绑定，点“核对原账号”。先确认原账号，再按[Gadgetbridge 的账号 ID 说明](https://gadgetbridge.org/basics/pairing/huawei-honor-pairing/)查找本人的 17 位数字 ID。只在本机填写这串数字。无法确认时先取消，切勿猜测。错误的账号可能触发设备重置，见[其他机型的实测反馈](https://github.com/burak4arslan/huawei-watch-sideload-ios/issues/4)。日序不会发送空账号或自动切换账号。是否向手环确认已同意的相关声明由本人选择。
+没有原账号 ID 时，直接用现有配对检查即可。若仍受限，并且已确认这只手环原来绑定的华为运动健康账号，才使用“核对原账号”。此处按 [Gadgetbridge 的账号 ID 说明](https://gadgetbridge.org/basics/pairing/huawei-honor-pairing/)只接受 17 位数字 ID。无需提交登录信息或 Cookie。无法确认时先取消，切勿猜测。错误的账号可能触发设备重置，见[其他机型的实测反馈](https://github.com/burak4arslan/huawei-watch-sideload-ios/issues/4)。日序不会发送空账号或自动切换账号。是否向手环确认已同意的相关声明由本人选择。
 
 核验按手环报告的能力执行。读到受控数据且没有权限拒绝时，原账号 ID 用本机密钥加密保存，仅用于同一只手环重连，不传给 AI。可在检查结果的“详情”中移除。另一款手环或另一固件的结果不能保证这只手环的行为。请以闹钟和已安装表盘的实际返回为准，查找和安装需要自行再次点选。
 

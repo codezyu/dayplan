@@ -111,6 +111,9 @@ class StateReminderTest {
             assertNull(
                 engine.setProfile(settings.copy(quickWaterMl = 125), now.plusMinutes(4)).error
             )
+            assertEquals(125, app.store.profile()!!.quickWaterMl)
+            assertNull(engine.setProfile(settings, now.plusMinutes(5)).error)
+            assertNull(app.store.profile()!!.quickWaterMl)
             assertEquals(
                 listOf(210, 210),
                 app.store.checkIns(0, Long.MAX_VALUE).map { it.data.waterMl },

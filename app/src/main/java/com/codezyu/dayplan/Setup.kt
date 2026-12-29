@@ -263,20 +263,17 @@ fun Preferences(vm: Assistant, d: Dashboard) {
         mutableStateOf(d.profile.activeKcalGoal?.toString().orEmpty())
     }
     var water by rememberSaveable { mutableStateOf(p.quickWaterMl?.toString().orEmpty()) }
-    val valid =
-        (target.isBlank() || (target.toIntOrNull() ?: 0) > 0) &&
-            (water.isBlank() || (water.toIntOrNull() ?: 0) > 0)
+    val targetValid = target.isBlank() || (target.toIntOrNull() ?: 0) > 0
+    val waterMl = drinkMillilitres(water)
+    val waterValid = water.isBlank() || waterMl != null
     PanelPage(
         "生活偏好",
         vm,
         {
-            WideButton("保存偏好", !vm.busy && valid) {
+            WideButton("保存偏好", !vm.busy && targetValid && waterValid) {
                 vm.run {
                     vm.app.engine.setProfile(
-                        p.copy(
-                            activeKcalGoal = target.toIntOrNull(),
-                            quickWaterMl = water.toIntOrNull(),
-                        )
+                        p.copy(activeKcalGoal = target.toIntOrNull(), quickWaterMl = waterMl)
                     )
                 }
             }
@@ -319,10 +316,12 @@ fun Preferences(vm: Assistant, d: Dashboard) {
                 label = { Text("每日活动消耗目标") },
                 suffix = { Text("千卡") },
                 placeholder = { Text("选填") },
-                isError = !valid,
+                isError = !targetValid,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                supportingText = { Text(if (valid) "只比较活动消耗，不含静息消耗。留空可取消。" else "请输入正整数或留空。") },
+                supportingText = {
+                    Text(if (targetValid) "只比较活动消耗，不含静息消耗。留空可取消。" else "请输入正整数或留空。")
+                },
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                 shape = RoundedCornerShape(14.dp),
             )

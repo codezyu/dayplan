@@ -164,6 +164,9 @@ class AssistantScreenTest {
                 assertNull(app.store.profile()!!.quickWaterMl)
                 assertTrue(app.store.checkIns(0, Long.MAX_VALUE).isEmpty())
                 press("已喝水")
+                editor().text = "0"
+                visible(By.text("请用大于 0 的整数填写毫升数。"))
+                assertNull(app.store.profile()!!.quickWaterMl)
                 editor().text = "230"
                 press("记录并设为默认")
                 visible(By.text("已喝 230 ml"))
@@ -255,6 +258,7 @@ class AssistantScreenTest {
                 assertFalse(device.hasObject(By.textContains("186A4")))
                 assertFalse(device.hasObject(By.textContains("100004")))
                 press("核对原账号")
+                visible(By.textContains("直接用现有配对检查控制权限"))
                 editor().text = example
                 visible(By.textContains("可能触发手环重置"))
                 // The label has its own enabled semantics. Tapping it without consent must

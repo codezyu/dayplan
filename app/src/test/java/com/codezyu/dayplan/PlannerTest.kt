@@ -212,6 +212,12 @@ class PlannerTest {
     }
 
     @Test
+    fun quickDrinkTakesOnlyTheEnteredMillilitres() {
+        assertEquals(175, drinkMillilitres(" 175 "))
+        listOf("", "0", "-30", "25.5", "100 250").forEach { assertNull(drinkMillilitres(it)) }
+    }
+
+    @Test
     fun oldPreferencesAskOnceAndDoNotSupplyAnInventedDrink() {
         val original = p.json().apply { remove("quickWaterMl") }
         assertNull(profileFrom(original).quickWaterMl)
