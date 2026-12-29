@@ -286,6 +286,8 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
             if(health) current.update { it.copy(healthIncomplete=true) }
             val text=when {
                 e is SecurityException -> "请在系统设置中允许访问附近设备"
+                e is CommandRejected && e.service==0x28 && e.status==NO_PERMISSION && state.value.faces!=null ->
+                    "可以读取列表，但手环拒绝了本次安装（100004，28/%02X）。请等手环退出传输，再刷新已安装表盘。".format(e.command)
                 e is IOException && (e is BandError || e.message?.any { it.code>255 }==true) -> e.message!!
                 !state.value.connected -> "配对验证失败。请确认设备未被其他应用占用，并在手环端确认连接。"
                 editing -> "连接中断，手环未确认操作"

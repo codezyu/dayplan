@@ -12,6 +12,9 @@ fun isBand8(name: String?) = name?.let {
 interface BandLink : AutoCloseable {
     suspend fun send(bytes: ByteArray, maxBlock: Int)
     suspend fun sendFile(bytes:ByteArray,maxBlock:Int) = send(bytes,maxBlock)
+    /** The file writer has exclusive use of the link until it restores normal operation. */
+    fun fileTransfer(active:Boolean) {}
+    fun poll():ByteArray? = null
     suspend fun read(): ByteArray
     suspend fun disconnect() = close()
     suspend fun awaitDisconnect():Unit = kotlinx.coroutines.awaitCancellation()

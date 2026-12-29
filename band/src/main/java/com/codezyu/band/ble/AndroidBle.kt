@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.UUID
@@ -71,6 +72,10 @@ private val writeId=uuid4("fe01")
 private val notifyId=uuid4("fe02")
 private val cccd=uuid4("2902")
 
+// On Android 14 the stack can negotiate 517 even when this app requested 247. Keep file
+// fragments within the requested ATT payload, and within the two reported limits.
+internal fun fileWriteSize(payload:Int,peer:Int) = minOf(244,payload,peer).coerceAtLeast(1)
+
 @SuppressLint("MissingPermission")
 private class GattLink : BluetoothGattCallback(),BandLink {
     private lateinit var gatt:BluetoothGatt
@@ -83,6 +88,7 @@ private class GattLink : BluetoothGattCallback(),BandLink {
     private val mtu=CompletableDeferred<Int>()
     private val writes=AtomicReference<CompletableDeferred<Unit>?>(null)
     private val inbox=Channel<ByteArray>(Channel.UNLIMITED)
+    private var priorityRaised=false
 
     private fun fail(e:IOException){
         connected.completeExceptionally(e)
@@ -138,8 +144,15 @@ private class GattLink : BluetoothGattCallback(),BandLink {
     }
     override suspend fun send(bytes:ByteArray,maxBlock:Int)=write(bytes,maxBlock,false)
     override suspend fun sendFile(bytes:ByteArray,maxBlock:Int)=write(bytes,maxBlock,true)
+    override fun fileTransfer(active:Boolean) {
+        if(active==priorityRaised) return
+        val priority=if(active) BluetoothGatt.CONNECTION_PRIORITY_HIGH
+                     else BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+        val accepted=runCatching { gatt.requestConnectionPriority(priority) }.getOrDefault(false)
+        priorityRaised=active && accepted
+    }
     private suspend fun write(bytes:ByteArray,maxBlock:Int,file:Boolean) {
-        val size=minOf(maxWrite,maxBlock).coerceAtLeast(1)
+        val size=if(file) fileWriteSize(maxWrite,maxBlock) else minOf(maxWrite,maxBlock).coerceAtLeast(1)
         // A long file burst can outrun the peripheral when Android only confirms local queuing.
         val acknowledged=file && writer.properties and BluetoothGattCharacteristic.PROPERTY_WRITE!=0
         val mode=if(!acknowledged && writer.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0)
@@ -151,9 +164,13 @@ private class GattLink : BluetoothGattCallback(),BandLink {
             val ok=if(Build.VERSION.SDK_INT>=33) gatt.writeCharacteristic(writer,part,mode)==BluetoothStatusCodes.SUCCESS
                 else { writer.writeType=mode; writer.value=part;gatt.writeCharacteristic(writer) }
             if (!ok || withTimeoutOrNull(8_000){ done.await() }==null) throw IOException("写入手环失败")
+            // Without an ATT response this callback can be immediate. Pace each physical
+            // fragment, including those inside a single multi-fragment 28/06 unit.
+            if(file && mode==BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) delay(5)
         }
     }
 
+    override fun poll()=inbox.tryReceive().getOrNull()
     override suspend fun read()=inbox.receive()
 
     override suspend fun awaitDisconnect() = disconnected.await()

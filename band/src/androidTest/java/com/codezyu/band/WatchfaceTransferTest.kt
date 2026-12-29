@@ -24,7 +24,7 @@ class WatchfaceTransferTest {
     }
 
     /** A simulated band requests each window, and checks every byte sent back to it. */
-    private class Receiver(val data:ByteArray,val encrypted:Boolean=true):BandLink {
+    private class Receiver(val data:ByteArray,val encrypted:Boolean=true,val unitSize:Int=240):BandLink {
         val messages=mutableListOf<String>()
         val received=ByteArray(data.size)
         val ranges=ArrayDeque<Pair<Int,Int>>()
@@ -33,6 +33,10 @@ class WatchfaceTransferTest {
         var confirmed=false
         var registrations=0
         var units=0
+        var requestEarlyAt:Int?=null
+        var stopAt:Int?=null
+        val transferModes=mutableListOf<Boolean>()
+        override fun fileTransfer(active:Boolean){ transferModes+=active }
         private var file=""
         private val id=19.toByte()
         private val peer=HuaweiPacket.ParamsProvider().apply { secretKey=ByteArray(16){it.toByte()} }
@@ -79,7 +83,7 @@ class WatchfaceTransferTest {
                 0x28 to 3 -> {
                     assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(data),packet.tlv.getBytes(3))
                     reply(0x28,4,HuaweiTLV().put(1,id).put(2,"1.0").put(3,30).put(4,0)
-                        .put(5,240).put(6,60000).put(7,0).put(8,0).put(9,(if(encrypted)0 else 1).toByte()))
+                        .put(5,unitSize).put(6,unitSize*256).put(7,0).put(8,0).put(9,(if(encrypted)0 else 1).toByte()))
                 }
                 0x28 to 4 -> requestWindow()
                 0x27 to 5 -> {
@@ -103,15 +107,72 @@ class WatchfaceTransferTest {
             assertEquals(id,unit.get())
             assertEquals(sequence++,unit.get().toInt() and 255)
             assertEquals(offset,unit.int)
-            val size=minOf(240,end-offset)
+            val size=minOf(unitSize,end-offset)
             assertEquals(size,unit.remaining())
             unit.get(received,offset,size)
             offset+=size
             units++
-            if(offset==end) requestWindow()
+            when {
+                stopAt==units -> reply(0x28,8,HuaweiTLV().put(1,id).put(127,100005))
+                requestEarlyAt==units || offset==end -> requestWindow()
+            }
         }
+        override fun poll()=responses.tryReceive().getOrNull()
         override suspend fun read()=responses.receive()
         override fun close()=Unit
+    }
+
+    @Test fun frostworksHonorsACorrectionDuringTheFirstWindowAt31Percent()=runBlocking {
+        val assets=InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val data=assets.open("Band-Frostworks.hwt").use(::watchfaceBytes)
+        // Synthetic negotiation, with a correction arriving one unit before the end of
+        // a 256-unit window. The next unit must use the corrected offset and sequence 0.
+        val band=Receiver(data,unitSize=300)
+        band.session.params.sliceSize=185
+        band.requestEarlyAt=255
+        assertEquals(31,76500*100/data.size)
+        band.ranges.addAll(listOf(0 to 76800,76200 to 600))
+        for(offset in 76800 until data.size step 76800)
+            band.ranges.addLast(offset to minOf(76800,data.size-offset))
+        val result=withTimeout(20000) { band.session.installFace(data) }
+        assertEquals(result.face,result.list.single())
+        assertArrayEquals(data,band.received)
+        assertEquals(1,band.registrations)
+        assertEquals(listOf(true,false),band.transferModes)
+        assertTrue(band.messages.any { "补发" in it })
+        assertFalse(band.session.unfinishedUpload)
+    }
+
+    @Test fun aDeviceStopDuringTransmissionStopsAtTheCurrentUnit()=runBlocking {
+        val band=Receiver(spectrum(),encrypted=false)
+        band.ranges.addLast(0 to 60000)
+        band.stopAt=4
+        val failure=runCatching { band.session.installFace(band.data) }.exceptionOrNull()
+        assertTrue(failure is CommandRejected && failure.command==8 && failure.status==100005)
+        assertEquals(4,band.units)
+        assertEquals(1,band.registrations)
+        assertEquals(listOf(true,false),band.transferModes)
+        assertTrue(band.session.unfinishedUpload)
+    }
+
+    @Test fun firstWindowSentAt31PercentIsNotPresentedAsReceived()=runBlocking {
+        val assets=InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val data=assets.open("Band-Frostworks.hwt").use(::watchfaceBytes)
+        val band=Receiver(data,encrypted=false,unitSize=300)
+        band.ranges.addLast(0 to 76800)
+        band.stall=true
+        val failure=runCatching { withTimeout(8000){band.session.installFace(data,600)} }.exceptionOrNull()
+        assertTrue(failure is BandError && "手机已发 31%，手环未确认首段" in failure.message.orEmpty())
+        assertFalse(band.confirmed)
+        assertEquals(listOf(true,false),band.transferModes)
+        assertEquals(256,band.units)
+        assertEquals(1,band.registrations)
+    }
+
+    @Test fun androidAndBandBothLimitTheWriteSize() {
+        assertEquals(244,fileWriteSize(514,512))
+        assertEquals(182,fileWriteSize(182,244))
+        assertEquals(20,fileWriteSize(244,20))
     }
 
     @Test fun spectrumCrosses47PercentAndHandlesARepeatedWindow()=runBlocking {
@@ -137,6 +198,8 @@ class WatchfaceTransferTest {
         band.stall=true
         val failure=runCatching { withTimeout(8000){band.session.installFace(band.data,600)} }.exceptionOrNull()
         assertTrue(failure is BandError && failure.message.orEmpty().contains("47%"))
+        assertTrue(failure!!.message!!.contains("手环未确认首段"))
+        assertEquals(listOf(true,false),band.transferModes)
         assertTrue(band.session.unfinishedUpload)
         assertEquals(250,band.units)
         assertEquals(1,band.registrations)
@@ -161,6 +224,7 @@ class WatchfaceTransferTest {
         val failure=runCatching { band.session.installFace(band.data) }.exceptionOrNull()
         assertTrue(failure is BandError && failure.message.orEmpty().contains("28/02 · 100004"))
         assertEquals(0,band.units)
+        assertEquals(listOf(true,false),band.transferModes)
         assertEquals(1,band.registrations)
         assertFalse(band.session.unfinishedUpload)
     }

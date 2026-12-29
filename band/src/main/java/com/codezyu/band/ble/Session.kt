@@ -85,6 +85,11 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
         while(pending.isEmpty()) pending.addAll(frames.accept(link.read()))
         return pending.removeFirst()
     }
+    /** Drain already delivered notifications between file units, using the same frame decoder. */
+    internal fun pollNext():HuaweiPacket? {
+        while(pending.isEmpty()) pending.addAll(frames.accept(link.poll() ?: return null))
+        return pending.removeFirst()
+    }
     internal suspend fun handleEvent(message:HuaweiPacket) {
         when(message) {
             is Watchface.WatchfaceConfirm.Response -> {

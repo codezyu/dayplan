@@ -49,7 +49,7 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
             "$status · 待确认 $waiting 项。可离开页面。"
         }
         s.busy -> s.message
-        errors.isNotEmpty() -> errors.entries.last().let { "${it.key}未确认，${it.value}" }
+        errors.isNotEmpty() -> errors.entries.last().let { "上次${it.key}未确认，${it.value}" }
         page==Page.FACES && "表盘" !in s.message -> ""
         page==Page.ALARMS && "闹钟" !in s.message -> ""
         else -> s.message

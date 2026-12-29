@@ -52,45 +52,100 @@ fun watchfaceBytes(input:InputStream):ByteArray = readFacePackage(input).data
 
 internal data class InstalledFace(val face:Face,val list:List<Face>)
 
+private class FaceWindow(var position:Int,val end:Int,var sequence:Int=0)
+
 internal suspend fun Session.installFace(data:ByteArray,idleMillis:Long=30_000):InstalledFace {
     val name=String.format(Locale.ROOT,"%09d_1.0.0",Random.nextInt(1_000_000_000))
     val info=FileUpload.FileInfoSend.Request(params,data.size,name,FileUpload.Filetype.watchface,null,null,null,null)
     report("正在请求手环接收表盘…")
     unfinishedUpload=true
-    send(info.serialize())
+    link.fileTransfer(true)
+    try {
+        send(info.serialize())
+        transferFace(data,idleMillis)
+    } finally {
+        link.fileTransfer(false)
+    }
+    report("正在核对手环上的表盘…")
+    delay(750)
+    val installed=faces()
+    val added=installed.firstOrNull { it.name==name.substringBefore('_') }
+        ?: throw BandError("传输已结束，手环尚未确认安装，请刷新表盘列表")
+    return InstalledFace(added,installed)
+}
+
+private suspend fun Session.transferFace(data:ByteArray,idleMillis:Long) {
     var fileId:Byte?=null
     var transfer:FileUpload.FileUploadParams?=null
+    var window:FaceWindow?=null
+    val queued=ArrayDeque<FileUpload.FileNextChunkParams>()
+    val sender=FileUpload.FileNextChunkSend(params)
     var sent=0
+    var confirmed=0
+    var retransmitting=false
     var advanced=TimeSource.Monotonic.markNow()
-    fun percent()=(sent*100L/data.size).toInt()
+    fun percent(bytes:Int=sent)=(bytes*100L/data.size).toInt()
     fun stalled():Nothing {
         val stage=when {
             sent==0 -> "手环未开始接收表盘"
-            sent<data.size -> "已发送 ${percent()}%，手环未继续请求数据（28/05）"
-            else -> "已发送全部数据，手环未确认接收（28/07）"
+            window!=null && retransmitting -> "手环请求补发后进度未推进（28/05）"
+            sent<data.size -> "手机已发 ${percent()}%，" +
+                (if(confirmed==0)"手环未确认首段" else "手环确认到 ${percent(confirmed)}%") + "（28/05）"
+            else -> "手机已发完，手环未确认接收（28/07）"
         }
-        throw BandError("$stage。传输已停止，请重新连接后读取表盘列表。")
+        throw BandError("$stage。等手环退出安装后刷新表盘列表，未安装再重试。")
     }
     while(true){
         // Unrelated events and repeated requests for the same bytes do not extend the deadline.
         val remaining=idleMillis-advanced.elapsedNow().inWholeMilliseconds
-        val packet=withTimeoutOrNull(remaining) { next() } ?: stalled()
+        if(remaining<=0) stalled()
+        val active=window
+        // A 28/05 can correct the offset while a burst is still in flight. Give it and
+        // 28/08 priority at unit boundaries, without splitting an on-wire unit or
+        // introducing a second consumer of the session's notifications.
+        val packet=when {
+            active!=null -> pollNext()
+            queued.isNotEmpty() -> queued.removeFirst()
+            else -> withTimeoutOrNull(remaining) { next() } ?: stalled()
+        }
+        if(packet==null) {
+            checkNotNull(active)
+            val config=checkNotNull(transfer)
+            val length=minOf(config.unit_size,active.end-active.position)
+            val parts=sender.serializeFileUnit(data,active.position,length,config.file_id,
+                active.sequence++,config.no_encrypt.toInt()==0)
+            for(part in parts) link.sendFile(part,params.mtu)
+            active.position+=length
+            if(active.position>sent){
+                val before=percent()
+                sent=active.position
+                advanced=TimeSource.Monotonic.markNow()
+                if(percent()!=before) report("手机正在发送表盘 · ${percent()}%")
+            }
+            if(active.position==active.end){
+                window=null
+                report(if(sent==data.size) "表盘已发送，等待手环确认…"
+                    else "手机已发 ${percent()}%，等待手环请求下一段…")
+            } else {
+                val pause=if(retransmitting) maxOf(config.interval,10) else config.interval
+                if(pause>0) delay(pause.toLong())
+            }
+            continue
+        }
         if(packet.serviceId!=FileUpload.id){
             handleEvent(packet)
             continue
         }
-        packet.parseTlv()
         val id=fileId
         if(id!=null && packet.commandId.toInt() in 5..8 &&
             packet.tlv?.getAsInteger(1,id.toInt() and 255)!=(id.toInt() and 255)) continue
+        val status=packet.tlv?.getAsInteger(0x7f,0) ?: 0
+        if((status!=0 || packet is FileUpload.FileInfoSend.Response) && status!=HuaweiConstants.RESULT_SUCCESS_INT){
+            if(packet is FileUpload.FileInfoSend.Response) unfinishedUpload=false
+            throw CommandRejected(0x28,packet.commandId.toInt(),status)
+        }
+        packet.parseTlv()
         when (packet) {
-            is FileUpload.FileInfoSend.Response -> {
-                if(packet.result!=HuaweiConstants.RESULT_SUCCESS_INT) {
-                    unfinishedUpload=false
-                    if(packet.result==NO_PERMISSION) throw CommandRejected(0x28,2,packet.result)
-                    throw BandError("手环拒绝安装（28/02 · ${packet.result}）")
-                }
-            }
             is FileUpload.FileHashSend.Response -> {
                 if(fileId==null) advanced=TimeSource.Monotonic.markNow()
                 fileId=packet.fileId
@@ -99,34 +154,24 @@ internal suspend fun Session.installFace(data:ByteArray,idleMillis:Long=30_000):
             }
             is FileUpload.FileUploadConsultAck.Response -> {
                 if(transfer==null) advanced=TimeSource.Monotonic.markNow()
+                window=null
+                queued.clear()
                 transfer=packet.fileUploadParams
                 fileId=transfer.file_id
                 send(FileUpload.FileUploadConsultAck.Request(params,transfer.no_encrypt,transfer.file_id).serialize())
             }
             is FileUpload.FileNextChunkParams -> {
                 val config=transfer ?: throw BandError("未完成传输协商")
-                var pos=packet.bytesUploaded
+                val pos=packet.bytesUploaded
                 if(pos !in data.indices || packet.nextchunkSize<=0 || config.unit_size<=0) throw BandError("表盘传输进度异常")
-                val end=pos+minOf(packet.nextchunkSize,data.size-pos)
-                val sender=FileUpload.FileNextChunkSend(params)
-                var sequence=0
-                if(pos<sent) report("手环请求补发表盘数据 · 已发送 ${percent()}%")
-                while(pos<end) {
-                    if(advanced.elapsedNow().inWholeMilliseconds>=idleMillis) stalled()
-                    val length=minOf(config.unit_size,end-pos)
-                    val parts=sender.serializeFileUnit(data,pos,length,config.file_id,sequence++,config.no_encrypt.toInt()==0)
-                    for(part in parts) link.sendFile(part,params.mtu)
-                    pos+=length
-                    if(pos>sent) {
-                        val before=percent()
-                        sent=pos
-                        advanced=TimeSource.Monotonic.markNow()
-                        if(percent()!=before) report("正在发送表盘 · ${percent()}%")
-                    }
-                    if(pos<end && config.interval>0) delay(config.interval.toLong())
+                if(active!=null && pos>=active.end) {
+                    queued.addLast(packet)
+                    continue
                 }
-                report(if(sent==data.size) "表盘已发送，等待手环确认…"
-                    else "已发送 ${percent()}%，等待手环请求下一段…")
+                confirmed=pos
+                retransmitting=pos<sent
+                if(retransmitting) report("手环请求补发，从 ${percent(pos)}% 继续")
+                window=FaceWindow(pos,pos+minOf(packet.nextchunkSize,data.size-pos))
             }
             is FileUpload.FileUploadResult.Response -> {
                 send(FileUpload.FileUploadResult.Request(params,fileId ?: throw BandError("缺少表盘编号")).serialize())
@@ -136,10 +181,4 @@ internal suspend fun Session.installFace(data:ByteArray,idleMillis:Long=30_000):
             is FileUpload.FileUploadDeviceResponse.Response -> throw BandError("传输失败（${packet.code}）")
         }
     }
-    report("正在核对手环上的表盘…")
-    delay(750)
-    val installed=faces()
-    val added=installed.firstOrNull { it.name==name.substringBefore('_') }
-        ?: throw BandError("传输已结束，手环尚未确认安装，请刷新表盘列表")
-    return InstalledFace(added,installed)
 }
