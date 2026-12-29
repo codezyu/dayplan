@@ -57,17 +57,7 @@ internal data class BodyAssessment(
         fun from(data: JSONObject): BodyAssessment {
             val domains =
                 AI_DOMAINS.filterKeys { it != "OUTSIDE" }
-                    .map { (id, name) ->
-                        BodyDomain(
-                            id,
-                            name,
-                            Priority.UNKNOWN,
-                            "待 AI 分析",
-                            "暂无本轮 AI 结果。",
-                            "可在档案的 OpenCode Go 中查看分析设置。",
-                            "",
-                        )
-                    }
+                    .map { (id, name) -> BodyDomain(id, name, Priority.UNKNOWN, "", "", "", "") }
             return BodyAssessment(
                 domains,
                 BodyPolicy(data.getJSONObject("regulation").toString()),
@@ -85,21 +75,46 @@ internal data class BodyPoint(val date: LocalDate, val minute: Int, val state: S
     private val snapshot by lazy { JSONObject(state) }
     val labels: Map<String, String> by lazy {
         val values = snapshot.getJSONObject("states")
-        values.keys().asSequence().associateWith { values.getString(it) }
+        values
+            .keys()
+            .asSequence()
+            .associateWith { values.getString(it) }
+            .filterValues { it.isFindingLabel() }
     }
 
     fun measurement(id: String): String? =
         snapshot.optJSONObject("details")?.optString(id)?.takeIf { it.isNotBlank() }
 
+    fun retaining(previous: BodyPoint?): BodyPoint {
+        if (previous == null || previous.date != date || previous.minute != minute) return this
+        val missing = previous.labels.keys - labels.keys
+        if (missing.isEmpty()) return this
+        val value = JSONObject(state)
+        val states = value.getJSONObject("states")
+        val details = value.optJSONObject("details") ?: JSONObject()
+        for (id in missing) {
+            states.put(id, previous.labels[id])
+            previous.measurement(id)?.let { details.put(id, it) }
+        }
+        return copy(state = value.put("details", details).toString())
+    }
+
     companion object {
-        fun from(now: LocalDateTime, b: DailyBoard): BodyPoint {
+        fun from(now: LocalDateTime, b: DailyBoard, includeFindings: Boolean = true): BodyPoint {
             val states = JSONObject()
-            b.body.domains.forEach { states.put(it.id, it.state) }
+            val details = JSONObject()
+            if (includeFindings)
+                b.body.domains
+                    .filter { it.priority != Priority.UNKNOWN && it.state.isFindingLabel() }
+                    .forEach {
+                        states.put(it.id, it.state)
+                        details.put(it.id, it.basis)
+                    }
             val data =
                 JSONObject()
                     .put("states", states)
                     .put("context", b.snapshot)
-                    .put("details", JSONObject(b.body.domains.associate { it.id to it.basis }))
+                    .put("details", details)
                     .put("screen", b.screenMinutes)
                     .put("listening", b.musicMinutes)
                     .put("activity", b.body.workoutMinutes)
@@ -213,7 +228,12 @@ internal class BodyMonitor(private val app: DayApp) {
             )
         }
 
-    fun keep(board: DailyBoard, stamp: LocalDateTime, reminders: Boolean): DailyBoard {
+    fun keep(
+        board: DailyBoard,
+        stamp: LocalDateTime,
+        reminders: Boolean,
+        accepted: Boolean = false,
+    ): DailyBoard {
         val date = stamp.toLocalDate()
         val minute = stamp.toLocalTime().minuteOfDay()
         val recent = app.store.recentBody(date)
@@ -223,8 +243,13 @@ internal class BodyMonitor(private val app: DayApp) {
                 last.date != date ||
                 minute - last.minute >= 15 ||
                 minute < last.minute ||
-                board.body.domains.any { last.labels[it.id] != it.state }
-        if (changed) app.store.recordBody(BodyPoint.from(stamp, board))
+                accepted && board.body.domains.any { it.priority != Priority.UNKNOWN }
+        // Keep observations for the personal baseline, even without AI. Only an accepted
+        // report may add a state change. A refresh never re-dates an older conclusion.
+        if (changed)
+            app.store.recordBody(
+                BodyPoint.from(stamp, board, includeFindings = accepted).retaining(last)
+            )
         if (reminders)
             app.store.saveAdvice(
                 if (app.store.aiSettings().enabled) board.copy(advice = emptyList()) else board

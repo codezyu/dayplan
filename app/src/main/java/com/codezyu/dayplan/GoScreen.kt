@@ -88,7 +88,7 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
             RowSwitch("手环与运动", settings.health, "睡眠、心率、压力、活动、消耗和个人活动目标") {
                 settings = settings.copy(health = it)
             }
-            RowSwitch("用屏与播放", settings.exposure, "手机、推算的电脑使用和音乐时长") {
+            RowSwitch("用屏与播放", settings.exposure, "手机、电脑估计和播放时长，含后台媒体时长，不含应用名或标题") {
                 settings = settings.copy(exposure = it)
             }
             RowSwitch("室外环境", settings.environment, "仅天气和空气质量数值，无坐标") {

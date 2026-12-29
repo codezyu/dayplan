@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
 import java.time.LocalDateTime
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,7 +100,8 @@ class AndroidContractTest {
             assertEquals("UNKNOWN", report.body.domains.first { it.id == "EARS" }.priority.name)
             assertEquals("UNKNOWN", report.body.domains.first { it.id == "EYES" }.priority.name)
             val first = app.store.recentBody(date)
-            assertTrue(first.first().labels.containsKey("MIND"))
+            assertTrue(first.first().labels.isEmpty())
+            assertTrue(JSONObject(first.first().state).has("screen"))
             val again = app.engine.refresh(now, false, observations = sources)!!
             assertEquals(report.plan, again.plan)
             assertEquals(first, app.store.recentBody(date))

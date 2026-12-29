@@ -18,7 +18,9 @@ class DayApp : Application(), BandHost {
     val planner by lazy { Planner() }
     val store by lazy { Store(this) }
     internal val outside by lazy { OutdoorMonitor(this) }
-    internal val music by lazy { MusicClock(store) }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    internal val playbackIO = Dispatchers.IO.limitedParallelism(1)
+    internal val music by lazy { MusicClock(store, BiliVisibility(this)) }
     internal val body by lazy { BodyMonitor(this) }
     override val wrist by lazy { Band(this) }
     internal val migration by lazy { BandMigration(this) }

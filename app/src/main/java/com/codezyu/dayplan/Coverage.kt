@@ -17,6 +17,24 @@ internal val AI_DOMAINS =
         "OUTSIDE" to "室外环境",
     )
 
+internal fun AiSettings.inScope(id: String): Boolean =
+    when (id) {
+        "EYES",
+        "EARS" -> exposure
+        "OUTSIDE" -> environment
+        "HEART",
+        "SLEEP",
+        "EXERCISE" -> health
+        "FUEL",
+        "WATER" -> journal
+        else -> id in AI_DOMAINS
+    }
+
+/** Older versions recorded these UI messages as if they were observations. */
+internal fun String.isFindingLabel(): Boolean =
+    isNotBlank() &&
+        replace(" ", "") !in setOf("待AI分析", "待分析", "AI分析中", "正在分析", "尚未分析", "未分析", "暂无本轮AI结果。")
+
 internal data class EstimateMeal(val id: String, val low: Int?, val high: Int?, val basis: String) {
     val amount
         get() =
@@ -94,7 +112,7 @@ internal class Coverage(private val context: AnalysisContext) {
             if (
                 id in domains &&
                     (id != "EXERCISE" || context.afterWork == null || parseExercise(o) != null) &&
-                    o.textOrNull("state") != null &&
+                    o.textOrNull("state")?.isFindingLabel() == true &&
                     o.textOrNull("reason") != null &&
                     o.textOrNull("suggestion") != null &&
                     valid(o.optJSONArray("basis").strings())
@@ -114,6 +132,18 @@ internal class Coverage(private val context: AnalysisContext) {
     fun missingDomains() = domains.filterNot(observations::containsKey)
 
     fun missingMeals() = meals.filterNot(estimates::containsKey)
+
+    fun findings(): List<Finding> =
+        observations.map { (id, it) ->
+            Finding(
+                it.getString("state"),
+                it.textOrNull("unknown").orEmpty(),
+                it.getJSONArray("basis").strings(),
+                domain = id,
+                reason = it.getString("reason"),
+                suggestion = it.getString("suggestion"),
+            )
+        }
 
     fun repair(): JSONObject? {
         val absent = missingDomains()

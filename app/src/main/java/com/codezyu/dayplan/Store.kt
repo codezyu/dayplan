@@ -196,6 +196,39 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
         )
     }
 
+    /** Display-only recovery, including when a recent answer omitted one of the domains. */
+    internal fun latestFindings(day: LocalDate, settings: AiSettings): Map<String, DatedFinding> {
+        val wanted = AI_DOMAINS.keys.filter(settings::inScope).toSet()
+        val result = linkedMapOf<String, DatedFinding>()
+        readableDatabase
+            .rawQuery(
+                "SELECT day,minute,result FROM ai_reviews WHERE day BETWEEN ? AND ? ORDER BY id DESC",
+                arrayOf(day.minusDays(6).toString(), day.toString()),
+            )
+            .use { rows ->
+                while (result.size < wanted.size && rows.moveToNext()) {
+                    val value = JSONObject(rows.getString(2))
+                    if (value.optJSONArray("requested").strings().any { it !in wanted }) continue
+                    for (item in value.optJSONArray("findings").validRows()) {
+                        val id = item.textOrNull("domain") ?: continue
+                        if (
+                            id !in wanted ||
+                                id in result ||
+                                item.textOrNull("label")?.isFindingLabel() != true
+                        )
+                            continue
+                        result[id] =
+                            DatedFinding(
+                                LocalDate.parse(rows.getString(0)),
+                                rows.getInt(1),
+                                Finding.read(item),
+                            )
+                    }
+                }
+            }
+        return result
+    }
+
     internal fun experience(day: LocalDate): List<String> =
         readableDatabase
             .rawQuery(
@@ -375,8 +408,20 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
 
     internal fun musicMillis(date: LocalDate): Long = get("music/$date")?.toLong() ?: 0L
 
-    internal fun addMusic(date: LocalDate, millis: Long) =
-        put("music/$date", (musicMillis(date) + millis).toString())
+    internal fun backgroundMusicMillis(date: LocalDate): Long =
+        get("music-background/$date")?.toLong() ?: 0L
+
+    internal fun addMusic(date: LocalDate, millis: Long, background: Long = 0L) {
+        if (background == 0L) {
+            put("music/$date", (musicMillis(date) + millis).toString())
+            return
+        }
+        updateRange {
+            put("music/$date", (musicMillis(date) + millis).toString())
+            put("music-background/$date", (backgroundMusicMillis(date) + background).toString())
+            Outcome()
+        }
+    }
 
     // Keep only action text for existing reminders. Measurements stay off the lock screen.
     internal fun saveAdvice(board: DailyBoard) {

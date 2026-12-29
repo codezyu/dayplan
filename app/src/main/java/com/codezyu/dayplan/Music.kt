@@ -1,16 +1,22 @@
 package com.codezyu.dayplan
 
+import android.app.KeyguardManager
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.media.AudioAttributes
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import androidx.core.content.ContextCompat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -21,15 +27,34 @@ internal data class MusicTime(
     val connected: Boolean,
     val seconds: Int?,
     val playingSeconds: Int?,
+    val backgroundSeconds: Int = 0,
+    val video: VideoPosition = VideoPosition.OFF,
 )
 
 /** A single clock for all music sessions. Only per-day durations reach SQLite. */
-internal class MusicClock(private val store: Store) {
+internal class MusicClock(
+    private val store: Store,
+    private val visibility: PlayerVisibility = PlayerVisibility { _, _, _ -> emptyList() },
+) {
     private var connected = false
-    private var started: Instant? = null
-    private var checkpoint: Instant? = null
-    private var accruedMs = 0L
-    private var pausedAt: Instant? = null
+    private var playingMusic = false
+    private var videoApp: String? = null
+    private var locked = false
+    private var position = VideoPosition.OFF
+    private var checkpoint: Long? = null
+    private var playing = false
+    private var bout = 0L
+    private var pausedAt: Long? = null
+
+    private fun updatePlayback(now: Long) {
+        val active = connected && (playingMusic || position == VideoPosition.BACK)
+        if (active == playing) return
+        if (active) {
+            if (pausedAt?.let { now - it in 0 until 600000L } != true) bout = 0
+            pausedAt = null
+        } else pausedAt = now
+        playing = active
+    }
 
     @Synchronized
     fun changed(
@@ -37,60 +62,96 @@ internal class MusicClock(private val store: Store) {
         playing: Boolean,
         now: Instant = Instant.now(),
         zone: ZoneId = ZoneId.systemDefault(),
+        videoPlayer: String? = null,
+        screenLocked: Boolean = false,
     ) {
+        val at = now.toEpochMilli()
+        flush(at, zone)
         connected = available
-        if (playing && available && started == null) {
-            if (pausedAt?.plusSeconds(10 * 60)?.isAfter(now) != true) accruedMs = 0L
+        playingMusic = playing && available
+        videoApp = videoPlayer?.takeIf { available && it in biliPlayers }
+        locked = screenLocked
+        val pkg = videoApp
+        position =
+            when {
+                pkg == null -> VideoPosition.OFF
+                locked -> VideoPosition.BACK
+                else ->
+                    visibility.during(pkg, at, at).lastOrNull()?.position ?: VideoPosition.UNKNOWN
+            }
+        updatePlayback(at)
+        if (!available) {
             pausedAt = null
-            started = now
-            checkpoint = now
-        } else if (!playing || !available) {
-            flush(now, zone)
-            started?.let {
-                accruedMs += (now.toEpochMilli() - it.toEpochMilli()).coerceAtLeast(0)
-                pausedAt = now
-            }
-            if (!available) {
-                pausedAt = null
-                accruedMs = 0
-            }
-            started = null
-            checkpoint = null
+            bout = 0L
         }
+        checkpoint = if (available && (playingMusic || pkg != null)) at else null
     }
 
-    private fun flush(now: Instant, zone: ZoneId) {
-        var at = checkpoint ?: return
-        if (now <= at) return
-        while (at < now) {
-            val date = at.atZone(zone).toLocalDate()
-            val end = minOf(now, date.plusDays(1).atStartOfDay(zone).toInstant())
-            store.addMusic(date, end.toEpochMilli() - at.toEpochMilli())
-            at = end
+    // Count the union of overlapping music sessions and background video. Record the latter as
+    // a subset so playback with two controllers can never add two minutes in a single minute.
+    private fun flush(until: Long, zone: ZoneId) {
+        var cursor = checkpoint ?: return
+        if (until <= cursor) return
+        val totals = linkedMapOf<LocalDate, LongArray>()
+        fun count(end: Long) {
+            if (!playing) {
+                cursor = end
+                return
+            }
+            while (cursor < end) {
+                val date = Instant.ofEpochMilli(cursor).atZone(zone).toLocalDate()
+                val stop =
+                    minOf(end, date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+                val spent = stop - cursor
+                val amounts = totals.getOrPut(date) { LongArray(2) }
+                amounts[0] += spent
+                if (position == VideoPosition.BACK) amounts[1] += spent
+                bout += spent
+                cursor = stop
+            }
         }
-        checkpoint = now
+        val pkg = videoApp
+        if (pkg != null && !locked) {
+            val events =
+                visibility.during(pkg, cursor, until).ifEmpty {
+                    listOf(PositionEvent(cursor, VideoPosition.UNKNOWN))
+                }
+            for (event in events) {
+                if (event.at !in cursor..until) continue
+                count(event.at)
+                position = event.position
+                updatePlayback(cursor)
+            }
+        }
+        count(until)
+        for ((date, amounts) in totals) store.addMusic(date, amounts[0], amounts[1])
+        checkpoint = until
     }
 
     @Synchronized
     fun read(date: LocalDate, now: Instant, zone: ZoneId, granted: Boolean): MusicTime {
-        flush(now, zone)
+        flush(now.toEpochMilli(), zone)
         val ms = store.musicMillis(date)
         val total = if (ms > 0 || connected) (ms / 1000).toInt() else null
-        val bout =
-            started?.let {
-                ((accruedMs + now.toEpochMilli() - it.toEpochMilli()) / 1000)
-                    .coerceAtLeast(0)
-                    .toInt()
-            }
-        return MusicTime(granted, connected, total, bout)
+        return MusicTime(
+            granted,
+            connected,
+            total,
+            if (playing) (bout / 1000).toInt() else null,
+            (store.backgroundMusicMillis(date) / 1000).toInt(),
+            position,
+        )
     }
 
     @Synchronized
     fun reset() {
-        accruedMs = 0
-        pausedAt = null
-        started = null
         checkpoint = null
+        playingMusic = false
+        videoApp = null
+        position = VideoPosition.OFF
+        playing = false
+        bout = 0
+        pausedAt = null
     }
 }
 
@@ -135,14 +196,69 @@ class MusicListener : NotificationListenerService() {
             .getOrDefault(false)
     }
 
-    private var wasPlaying = false
+    private data class Playback(val music: Boolean, val player: String?, val locked: Boolean)
 
-    private fun update() {
-        val playing = controllers.any { it.playingMusic() } && app.store.profile() != null
-        app.music.changed(true, playing)
-        if (playing != wasPlaying) {
-            wasPlaying = playing
-            app.scope.launch { app.engine.refresh(readBand = false) }
+    private var last: Playback? = null
+    private val screenReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                update(
+                    when (intent.action) {
+                        Intent.ACTION_SCREEN_OFF -> true
+                        Intent.ACTION_USER_PRESENT -> false
+                        else -> null
+                    }
+                )
+            }
+        }
+
+    private fun watchScreen(enable: Boolean) {
+        if (enable)
+            ContextCompat.registerReceiver(
+                this,
+                screenReceiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_USER_PRESENT)
+                },
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        else unregisterReceiver(screenReceiver)
+    }
+
+    private fun update(screenLocked: Boolean? = null) {
+        val active = controllers.filter { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+        val candidate = active.firstOrNull { it.packageName in biliPlayers }?.packageName
+        val hasProfile = active.isNotEmpty() && app.store.profile() != null
+        val player = candidate.takeIf { hasProfile }
+        val locked =
+            player != null &&
+                (screenLocked
+                    ?: (!getSystemService(PowerManager::class.java).isInteractive ||
+                        getSystemService(KeyguardManager::class.java).isKeyguardLocked))
+        val state = Playback(hasProfile && active.any { it.playingMusic() }, player, locked)
+        val prior = last
+        if (prior == state) return
+        if ((prior?.player != null) != (player != null)) watchScreen(player != null)
+        last = state
+        submit(state, prior != null || state.music || player != null)
+    }
+
+    private fun submit(state: Playback?, refresh: Boolean) {
+        val now = Instant.now()
+        val zone = ZoneId.systemDefault()
+        val owner = app
+        owner.scope.launch(owner.playbackIO) {
+            owner.music.changed(
+                state != null,
+                state?.music == true,
+                now,
+                zone,
+                state?.player,
+                state?.locked == true,
+            )
+            if (refresh) owner.scope.launch { owner.engine.refresh(readBand = false) }
         }
     }
 
@@ -171,11 +287,10 @@ class MusicListener : NotificationListenerService() {
         sessions.removeOnActiveSessionsChangedListener(listener)
         controllers.forEach { it.unregisterCallback(callback) }
         controllers.clear()
-        app.music.changed(false, false)
-        if (wasPlaying) {
-            wasPlaying = false
-            app.scope.launch { app.engine.refresh(readBand = false) }
-        }
+        val prior = last ?: return
+        if (prior.player != null) watchScreen(false)
+        last = null
+        submit(null, prior.music || prior.player != null)
     }
 
     override fun onListenerDisconnected() {

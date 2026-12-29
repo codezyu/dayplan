@@ -104,7 +104,12 @@ internal constructor(
             report,
             requestedAt = input.sources.now.offsetFrom(input.board.plan.date),
         )
-        app.body.keep(input.board.reviewed(report), now, input.frame.profile.reminders)
+        app.body.keep(
+            input.board.reviewed(report),
+            now,
+            input.frame.profile.reminders,
+            accepted = true,
+        )
         reschedule(now)
         versions.update { it + 1 }
     }

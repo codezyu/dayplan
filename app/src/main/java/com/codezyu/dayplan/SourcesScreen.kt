@@ -83,11 +83,14 @@ fun SourcesScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
                     }
             }
         }
-        Label("用系统亮屏、解锁、锁屏和息屏事件估算手机时长。不保存应用名单、浏览内容或屏幕画面。电脑时间按已过去的工作时段推算。")
+        Label("手机时长按亮屏和解锁事件估算。B 站有播放会话时，结合使用情况访问区分前台和后台。不保存应用名单、浏览内容或屏幕画面。电脑按已过去的工时估算。")
         Tile {
             Item(
                 "音乐播放时长",
                 when {
+                    board?.music?.video == VideoPosition.BACK -> "已识别 B 站后台播放"
+                    board?.music?.video == VideoPosition.FRONT -> "B 站正在前台播放"
+                    board?.music?.video == VideoPosition.UNKNOWN -> "B 站正在播放，前后台未确认"
                     board?.music?.connected == true -> "已连接播放会话"
                     board?.music?.granted == true -> "已授权，等待系统连接"
                     else -> "需单独开启通知使用权"
@@ -113,7 +116,7 @@ fun SourcesScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
             }
         }
         Label(
-            "Android 的通知使用权范围较广。日序只订阅播放器的播放与暂停状态，不读取通知正文、不记录歌名，也不使用麦克风。仅汇总授权后可识别的音乐会话，不支持的播放器可能漏计。"
+            "请开启「日序 · 音乐播放时长」的通知使用权。识别音乐和 B 站后台或锁屏播放，需要播放器向 Android 提供播放状态。暂停不计时，暂停满 10 分钟再播放另起一段。只保存每日累计时长，不读取通知正文、歌名、视频标题或麦克风。"
         )
         Label("可以随时在系统设置中关闭这些权限。饮水提醒和活动偏好可在“生活偏好”调整。")
         Tile { Item("生活偏好", "年龄、饮水与活动", DayIcons.Tune, onClick = { vm.show(Panel.RULES) }) }

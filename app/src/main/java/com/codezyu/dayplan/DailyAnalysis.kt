@@ -1,15 +1,39 @@
 package com.codezyu.dayplan
 
+import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+
+internal data class DatedFinding(val day: LocalDate, val minute: Int, val finding: Finding) {
+    fun timeText(today: LocalDate): String =
+        when (day) {
+            today -> minute.clock()
+            today.minusDays(1) -> "昨天 ${minute.clock()}"
+            else -> "${day.monthValue}/${day.dayOfMonth} ${minute.clock()}"
+        }
+}
 
 internal data class AnalysisView(
     val settings: AiSettings = AiSettings(),
     val review: Review? = null,
     val pending: Boolean = false,
     val message: String? = null,
-)
+    // Only display individual findings from earlier input. Never reuse the previous action,
+    // exercise, meal indices or notification timings with different records.
+    val latest: Map<String, DatedFinding> = emptyMap(),
+    val date: LocalDate? = null,
+) {
+    fun rememberFindings(items: List<Finding>, day: LocalDate, minute: Int): AnalysisView {
+        val fresh =
+            items.mapNotNull { finding ->
+                val id = finding.domain ?: return@mapNotNull null
+                if (!settings.inScope(id) || !finding.label.isFindingLabel()) return@mapNotNull null
+                id to DatedFinding(day, minute, finding)
+            }
+        return if (fresh.isEmpty()) this else copy(latest = latest + fresh)
+    }
+}
 
 internal data class AnalysisFrame(
     val frame: BodyFrame,
@@ -30,6 +54,8 @@ internal class DailyAnalysis(
     val state = MutableStateFlow(AnalysisView())
     private var last: AnalysisFrame? = null
     private var attempted: String? = null
+    private var running: AnalysisFrame? = null
+    private var queued: AnalysisFrame? = null
     // A network failure gets one retry on a later, already scheduled refresh. No extra alarm.
     private var retryAfter: LocalDateTime? = null
     private var serial = 0L
@@ -57,7 +83,14 @@ internal class DailyAnalysis(
         attempted = null
         retryAfter = null
         last = null
-        state.value = AnalysisView(app.store.aiSettings())
+        running = null
+        queued = null
+        val options = app.store.aiSettings()
+        val old = state.value
+        state.value =
+            if (options.enabled && old.settings == options && app.store.hasKey())
+                AnalysisView(options, latest = old.latest, date = old.date)
+            else AnalysisView(options)
     }
 
     fun update(input: AnalysisFrame, force: Boolean) {
@@ -73,28 +106,58 @@ internal class DailyAnalysis(
             ++serial
             attempted = null
             retryAfter = null
+            running = null
+            queued = null
             state.value = AnalysisView(options)
             return
         }
+        val prior = state.value
+        val base =
+            if (prior.date == day && options == prior.settings)
+                AnalysisView(options, latest = prior.latest, date = day)
+            else AnalysisView(options, latest = db.latestFindings(day, options), date = day)
         if (sleeping && !force) {
-            if (state.value.review?.day != day && !state.value.pending)
-                state.value =
-                    AnalysisView(options, db.reviews(day, 1).firstOrNull { it.day == day })
+            if (prior.date != day || prior.settings != options) {
+                invalidate()
+                state.value = base
+            }
             return
         }
         val turn = context(input, options)
+        val active = running
+        if (
+            !force &&
+                active != null &&
+                prior.settings == options &&
+                active.frame.record == record &&
+                active.frame.profile == input.frame.profile &&
+                active.frame.responses == input.frame.responses &&
+                active.board.journal.revision == input.board.journal.revision &&
+                record.plan.current(offset)?.id ==
+                    record.plan.current(active.sources.now.offsetFrom(day))?.id
+        ) {
+            // A burst of automatic sensor refreshes gets one follow-up with the most recent data.
+            queued = if (turn.token != attempted) input else null
+            return
+        }
         val retry = !force && attempted == turn.token && retryAfter?.let { at >= it } == true
         if (!force && attempted == turn.token && !retry) return
         val number = ++serial
         attempted = turn.token
+        queued = null
+        running = null
         retryAfter = null
         val recent =
             db.reviews(day, 1).firstOrNull()?.takeIf { it.day == day && it.token == turn.token }
         if (!force && !retry && recent != null) {
-            state.value = AnalysisView(options, recent)
+            state.value =
+                base
+                    .copy(review = recent)
+                    .rememberFindings(recent.result.findings, day, recent.minute)
             return
         }
-        state.value = AnalysisView(options, recent, pending = true)
+        running = input
+        state.value = base.copy(review = recent, pending = true)
         val request = client.request(options, PromptTask.ANALYSE, turn.payload)
         app.scope.launch {
             val response = runCatching {
@@ -111,10 +174,18 @@ internal class DailyAnalysis(
                             val coverage = Coverage(turn)
                             coverage.add(json)
                             coverage.repair()?.let { missing ->
+                                val partial = coverage.findings()
                                 val key =
                                     synchronized(owner) {
-                                        if (serial == number && options == db.aiSettings()) db.key()
-                                        else null
+                                        if (
+                                            serial == number &&
+                                                options == db.aiSettings() &&
+                                                clock().toLocalDate() == day
+                                        ) {
+                                            state.value =
+                                                state.value.rememberFindings(partial, day, offset)
+                                            if (queued == null) db.key() else null
+                                        } else null
                                     }
                                 if (key != null)
                                     runCatching {
@@ -134,6 +205,9 @@ internal class DailyAnalysis(
                 }
             synchronized(owner) {
                 if (number != serial) return@synchronized
+                running = null
+                val next = queued
+                queued = null
                 val now = clock()
                 if (
                     now.toLocalDate() != day ||
@@ -144,6 +218,14 @@ internal class DailyAnalysis(
                             record.plan.current(offset)?.id
                 ) {
                     invalidate()
+                    return@synchronized
+                }
+                if (next != null) {
+                    // A changed input must never execute a stale action. Its predecessor can still
+                    // supply a dated, read-only description during the replacement request.
+                    if (report != null)
+                        state.value = state.value.rememberFindings(report.findings, day, offset)
+                    update(next, false)
                     return@synchronized
                 }
                 if (report == null) {
@@ -167,7 +249,8 @@ internal class DailyAnalysis(
                             recent != null -> "，沿用 ${recent.minute.clock()} 的分析"
                             else -> "，已保留本机记录"
                         }
-                    state.value = AnalysisView(options, recent, message = reason + note)
+                    state.value =
+                        state.value.copy(review = recent, pending = false, message = reason + note)
                     return@synchronized
                 }
                 val applied =
@@ -183,7 +266,10 @@ internal class DailyAnalysis(
                         }
                         .getOrNull()
                 if (applied == null) {
-                    state.value = AnalysisView(options, message = "无法核对这次日程调整，已保留原安排")
+                    state.value =
+                        state.value
+                            .rememberFindings(report.findings, day, offset)
+                            .copy(pending = false, message = "无法核对这次日程调整，已保留原安排")
                     return@synchronized
                 }
                 val accepted =
@@ -213,7 +299,10 @@ internal class DailyAnalysis(
                 }
                 last = revised
                 attempted = key
-                state.value = AnalysisView(options, saved)
+                state.value =
+                    base
+                        .copy(review = saved)
+                        .rememberFindings(accepted.findings, day, now.offsetFrom(day))
                 owner.analysisApplied(now, revised, accepted)
             }
         }

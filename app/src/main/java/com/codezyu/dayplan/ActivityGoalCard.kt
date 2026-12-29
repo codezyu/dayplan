@@ -42,10 +42,9 @@ internal fun ActivityGoalCard(vm: Assistant, d: Dashboard, board: DailyBoard) {
             at > now ->
                 if (d.profile.reminders) "预计 ${at.clock()} 评估下班后的运动安排"
                 else "已关闭定时提醒，${at.clock()} 后可在这里查看建议。"
-            ai.pending -> "正在结合今天的活动和恢复情况分析…"
             session != null -> null
             evening.request(now) == null -> "今天的活动时段已结束。"
-            else -> ai.message ?: "等待下班后的运动分析"
+            else -> ai.message
         }
     Tile {
         Column(

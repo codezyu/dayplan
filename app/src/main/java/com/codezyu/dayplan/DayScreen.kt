@@ -447,6 +447,8 @@ private fun StateSummary(vm: Assistant, d: Dashboard) {
     val auto = energy == Energy.AUTO
     val analysis = vm.ai.review?.takeIf { it.day == record.plan.date }?.result
     val mind = analysis?.finding("MIND")
+    val previousMind =
+        vm.ai.latest["MIND"]?.takeIf { it.day == record.plan.date && vm.ai.settings.enabled }
     val sleep = d.insight.today?.sleepMinutes?.let { "主睡眠 ${it.duration()}" }
     var adjusting by remember(record.plan.date) { mutableStateOf(false) }
     Row(
@@ -459,17 +461,17 @@ private fun StateSummary(vm: Assistant, d: Dashboard) {
                     vm.board?.journal?.urgent == true -> "请优先留意当前不适"
                     !auto -> "今日修正 · ${energy.label}"
                     mind != null -> "精神 · ${mind.label}"
-                    vm.ai.pending -> "AI 正在逐项分析"
-                    analysis != null -> "AI · 已完成 ${analysis.findings.size} 项分析"
-                    !vm.ai.settings.enabled -> "尚未开启 AI 分析"
-                    else -> "等待 AI 分析"
+                    previousMind != null -> "精神 · ${previousMind.finding.label}"
+                    else -> vm.board?.journal?.alertness()?.change?.label ?: "今日记录"
                 },
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.primary,
             )
             Label(
-                if (analysis != null)
+                if (mind == null && previousMind != null)
+                    listOfNotNull(sleep, "上次判断 ${previousMind.minute.clock()}").joinToString(" · ")
+                else if (analysis != null)
                     listOfNotNull(
                             sleep,
                             mind?.suggestion?.ifBlank { null } ?: analysis.action.label,
@@ -480,7 +482,7 @@ private fun StateSummary(vm: Assistant, d: Dashboard) {
                             sleep,
                             vm.ai.message
                                 ?: if (!vm.ai.settings.enabled) "档案 → OpenCode Go 可开启分析和提醒"
-                                else "已保存当前记录",
+                                else vm.board?.steps?.let { "今日 $it 步" } ?: "点开状态查看今天的记录",
                         )
                         .joinToString(" · ")
             )

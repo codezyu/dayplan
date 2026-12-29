@@ -58,7 +58,7 @@ internal data class MealAssessment(val input: MealInput, val estimate: EstimateM
 
     val line
         get() =
-            input.title + " · " + (amount?.text ?: if (estimate != null) "份量不足，暂不能估算" else "未分析")
+            input.title + " · " + (amount?.text ?: if (estimate != null) "份量不足，暂不能估算" else "已记食物")
 }
 
 internal fun Journal.assessedMeals(report: AnalysisResult?): List<MealAssessment> {

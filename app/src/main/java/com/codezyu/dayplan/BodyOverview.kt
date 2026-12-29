@@ -46,43 +46,49 @@ private fun BodyDomain.shortName() =
         else -> name
     }
 
-private fun BodyDomain.cardState(board: DailyBoard): String =
-    when (id) {
-        "FUEL" ->
-            if (priority == Priority.RECORDED && board.energy.display != null)
-                "${board.energy.display} 千卡"
-            else state
-        else -> state
-    }
-
-@Composable
-private fun tone(priority: Priority) =
-    when (priority) {
-        Priority.NOW -> if (isSystemInDarkTheme()) Color(0xFFFFB79A) else Color(0xFFAD4225)
-        Priority.NEXT -> if (isSystemInDarkTheme()) Color(0xFFFFD794) else Color(0xFF905400)
-        Priority.WATCH -> if (isSystemInDarkTheme()) Color(0xFFD4B9FF) else Color(0xFF7141A7)
-        Priority.RECORDED -> palette.primary
-        Priority.UNKNOWN -> palette.onSurfaceVariant
-    }
-
 @Composable
 internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val body = board.body
-    val review = vm.ai.review?.takeIf { it.day == board.plan.date }
-    val now = vm.now.toLocalTime().minuteOfDay()
+    val review =
+        vm.ai.review?.takeIf {
+            it.day == board.plan.date &&
+                it.result.canSchedule &&
+                !vm.ai.pending &&
+                vm.ai.message == null
+        }
+    val cards = body.domains.associate { it.id to vm.ai.display(board, d.insight.today, it) }
+    val last =
+        cards.values.mapNotNull { it.judged }.maxWithOrNull(compareBy({ it.day }, { it.minute }))
+    val focus =
+        cards["MIND"]?.takeIf {
+            it.judged != null && it.judged.day == last?.day && it.judged.minute == last.minute
+        } ?: cards.values.firstOrNull { it.judged != null && it.judged == last }
     val title =
         review?.result?.action?.label
-            ?: when {
-                vm.ai.pending -> "AI 正在逐项分析"
-                !vm.ai.settings.enabled -> "今日身体记录"
-                else -> "本轮尚未分析"
-            }
+            ?: if (focus != null) "${focus.domain.shortName()} · ${focus.headline}" else "今日身体记录"
+    val caption =
+        when {
+            review != null -> "AI 身体分析 · ${review.minute.clock()}"
+            last != null -> "最近判断 · ${last.timeText(board.plan.date)}"
+            else -> "本机记录 · ${vm.now.toLocalTime().minuteOfDay().clock()}"
+        }
+    val details =
+        review?.result?.action?.detail?.takeIf(String::isNotBlank)
+            ?: listOfNotNull(
+                    d.insight.today?.sleepMinutes?.let { "主睡眠 ${it.duration()}" },
+                    board.steps?.let { "$it 步" },
+                    if (board.phoneMinutes != null || board.computerMinutes > 0)
+                        "用屏 ${board.screenMinutes.duration()}"
+                    else null,
+                )
+                .joinToString(" · ")
+                .ifBlank { "点开下方项目查看记录和来源" }
     Box(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(Color(0xFF3442AF))
-            .clickable { if (review != null) selected = "MIND" else vm.show(Panel.AI) }
+            .clickable { selected = focus?.domain?.id ?: "MIND" }
     ) {
         Sky(vm.now.hour, Modifier.matchParentSize())
         Column(
@@ -94,11 +100,7 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(DayIcons.Vitality, null, Modifier.size(17.dp), tint = Color(0xFFFFD397))
-                Text(
-                    review?.let { "AI 身体分析 · ${it.minute.clock()}" } ?: "身体记录 · ${now.clock()}",
-                    fontSize = 13.sp,
-                    color = Color.White,
-                )
+                Text(caption, fontSize = 13.sp, color = Color.White)
             }
             Text(
                 title,
@@ -108,15 +110,8 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
                 lineHeight = 31.sp,
                 color = Color.White,
             )
-            val text =
-                review?.result?.action?.detail?.ifBlank { "点下方各项查看判断依据和下一步。" }
-                    ?: when {
-                        vm.ai.pending -> "记录已保存，等待本轮结果。"
-                        !vm.ai.settings.enabled -> "点此开启 AI 综合分析，查看各项判断和建议。"
-                        else -> "已保留实际记录，点此配置或重新分析。"
-                    }
             Text(
-                text,
+                details,
                 Modifier.fillMaxWidth(.72f),
                 fontSize = 14.sp,
                 lineHeight = 21.sp,
@@ -126,12 +121,19 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         for (row in parts.chunked(3)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 for (id in row) {
-                    val part = body.domains.first { it.id == id }
-                    val accent = tone(part.priority)
+                    val display = cards.getValue(id)
+                    val part = display.domain
+                    val accent =
+                        if (display.judged != null || !display.reading.missing) palette.primary
+                        else palette.onSurfaceVariant
                     Column(
                         Modifier.weight(1f)
+                            .fillMaxHeight()
                             .clip(RoundedCornerShape(17.dp))
                             .background(
                                 lerp(
@@ -161,39 +163,43 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
-                        Text(
-                            part.cardState(board),
-                            color = accent,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                        )
+                        Text(display.headline, color = accent, fontSize = 12.sp, lineHeight = 17.sp)
+                        display.judged?.let { value ->
+                            val sub =
+                                when {
+                                    !display.current &&
+                                        (review != null ||
+                                            value.day != last?.day ||
+                                            value.minute != last.minute) ->
+                                        "上次 " + value.timeText(board.plan.date)
+                                    display.reading.missing ||
+                                        display.reading.summary == display.headline -> null
+                                    else -> display.reading.summary
+                                }
+                            if (sub != null)
+                                Text(
+                                    sub,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    color = palette.onSurfaceVariant,
+                                )
+                        }
                     }
                 }
             }
         }
     }
     Label("点任一项查看依据、恢复建议和近 7 天的变化。状态反映可观察的负担，不能用于诊断。")
-    val part = body.domains.find { it.id == selected }
-    if (part != null) BodySheet(vm, part, board) { selected = null }
+    cards[selected]?.let { display -> BodySheet(vm, display, board) { selected = null } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BodySheet(vm: Assistant, part: BodyDomain, board: DailyBoard, close: () -> Unit) {
+private fun BodySheet(vm: Assistant, display: BodyDisplay, board: DailyBoard, close: () -> Unit) {
     val context = LocalContext.current
-    val history =
-        remember(board.history, part.id) {
-            val points = mutableListOf<Pair<BodyPoint, String>>()
-            for (row in board.history.asReversed()) {
-                val label = row.labels[part.id] ?: continue
-                if (
-                    label != points.lastOrNull()?.second ||
-                        row.date != points.lastOrNull()?.first?.date
-                )
-                    points += row to label
-            }
-            points.asReversed().take(10)
-        }
+    val part = display.domain
+    val judged = display.judged
+    val history = remember(board.history, part.id) { board.history.changesFor(part.id) }
     ModalBottomSheet(
         onDismissRequest = close,
         containerColor = palette.surface,
@@ -212,30 +218,54 @@ private fun BodySheet(vm: Assistant, part: BodyDomain, board: DailyBoard, close:
                 Glyph(part.icon(), 44)
                 Column {
                     Text(part.name, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text(part.state, color = tone(part.priority), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        display.headline,
+                        color = palette.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    judged?.let {
+                        Label(
+                            (if (display.current) "分析于 " else "上次判断 · ") +
+                                it.timeText(board.plan.date)
+                        )
+                    }
                 }
             }
-            SectionTitle("判断依据")
-            Text(part.basis, fontSize = 15.sp, lineHeight = 23.sp)
-            if (part.id == "EYES" || part.id == "MIND")
-                Label(
-                    "手机解锁用屏 ${board.phoneMinutes?.duration()?:"未接入"} · 电脑估计 ${board.computerMinutes.duration()}。重叠时段只算一次。"
-                )
-            if (part.id == "HEART") Label("最近一次心率保留采样时刻。运动时段只根据明确记录识别，静息和睡眠心率分别比较。")
-            Text(
-                part.action,
-                Modifier.fillMaxWidth()
-                    .background(palette.primaryContainer, RoundedCornerShape(14.dp))
-                    .padding(15.dp),
-                color = palette.onPrimaryContainer,
-                lineHeight = 22.sp,
-            )
-            if (part.priority == Priority.UNKNOWN || part.id == "HEART") {
+            SectionTitle("今日记录")
+            Text(display.reading.detail, fontSize = 15.sp, lineHeight = 23.sp)
+            if (judged != null) {
+                val finding = judged.finding
+                SectionTitle(if (display.current) "判断依据" else "当时的依据")
+                if (finding.reason.isNotBlank())
+                    Text(finding.reason, fontSize = 15.sp, lineHeight = 23.sp)
+                if (finding.detail.isNotBlank()) Label("仍不确定 · " + finding.detail)
+                if (finding.suggestion.isNotBlank()) {
+                    if (!display.current) Label("当时的建议 · ${judged.timeText(board.plan.date)}")
+                    Text(
+                        finding.suggestion,
+                        Modifier.fillMaxWidth()
+                            .background(palette.primaryContainer, RoundedCornerShape(14.dp))
+                            .padding(15.dp),
+                        color = palette.onPrimaryContainer,
+                        lineHeight = 22.sp,
+                    )
+                }
+            }
+            val settingsDisabled = !vm.ai.settings.enabled || !vm.ai.settings.inScope(part.id)
+            if (display.reading.missing || part.id == "HEART" || part.id == "EARS") {
                 TextButton({
                     close()
                     vm.show(Panel.SOURCES)
                 }) {
                     Text("查看数据来源")
+                }
+            }
+            if (settingsDisabled || vm.ai.message != null) {
+                TextButton({
+                    close()
+                    vm.show(Panel.AI)
+                }) {
+                    Text(if (settingsDisabled) "设置 AI 分析范围" else "查看连接和重试")
                 }
             }
             if (history.isNotEmpty()) {
@@ -255,7 +285,7 @@ private fun BodySheet(vm: Assistant, part: BodyDomain, board: DailyBoard, close:
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            if (row != board.history.firstOrNull())
+                            if (row.date != judged?.day || row.minute != judged.minute)
                                 row.measurement(part.id)?.let { Label(it) }
                         }
                     }

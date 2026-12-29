@@ -396,7 +396,10 @@ internal fun JournalRows(vm: Assistant, journal: Journal) {
                             ?.takeIf { it.isNotEmpty() }
                             ?.joinToString("、", prefix = "未计入："),
                         item.energy?.basis?.takeIf { expanded && it.isNotBlank() },
-                        estimates.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.line },
+                        estimates
+                            .filter { it.estimate != null }
+                            .takeIf { it.isNotEmpty() }
+                            ?.joinToString("\n") { it.line },
                         details.takeIf { expanded && it.isNotEmpty() }?.joinToString("\n"),
                     )
                     .joinToString(" · ")

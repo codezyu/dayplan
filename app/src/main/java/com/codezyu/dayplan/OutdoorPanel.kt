@@ -96,7 +96,7 @@ internal fun OutdoorPanel(vm: Assistant, board: DailyBoard) {
                             )
                             .joinToString("  ·  ")
                     )
-                Text(advice?.advice ?: "等待 AI 结合你的安排分析。", fontSize = 15.sp, lineHeight = 22.sp)
+                advice?.let { Text(it.advice, fontSize = 15.sp, lineHeight = 22.sp) }
                 state.report?.let { Label("本小时室外预报 · ${it.fetchedTime} 获取。室内情况未知。") }
                 if (state.message.isNotBlank()) Label(state.message)
                 TextButton(

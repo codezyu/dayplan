@@ -233,17 +233,7 @@ internal data class AnalysisResult(
             val fields = ids.merge(JSONObject())
             val estimates =
                 fields.optJSONArray("mealEstimates").objects().mapNotNull(EstimateMeal::parse)
-            val findings =
-                fields.optJSONArray("assessments").objects().map {
-                    Finding(
-                        it.getString("state"),
-                        it.textOrNull("unknown").orEmpty(),
-                        it.getJSONArray("basis").strings(),
-                        domain = it.getString("id").uppercase(),
-                        reason = it.getString("reason"),
-                        suggestion = it.getString("suggestion"),
-                    )
-                }
+            val findings = ids.findings()
             if (findings.isEmpty() && estimates.isEmpty()) return null
             return AnalysisResult(
                 findings,

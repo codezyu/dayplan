@@ -101,7 +101,7 @@ internal object AnalysisInput {
                 p.json(),
                 knowledge.version,
                 settings.encode(),
-                "complete-domains-4",
+                "complete-domains-5",
                 workout != null,
             )
         if (settings.health) {
@@ -236,14 +236,17 @@ internal object AnalysisInput {
                     "今天可见的用屏区间",
                     "近半小时用屏 ${board.screen30} 分钟，近一小时 ${board.screen60} 分钟，近两小时 ${board.screen120} 分钟，当前连续用屏 ${board.visualMinutes} 分钟。本人报告的非电脑时段已扣除，不据此推定已休息。",
                 )
-            board.musicMinutes?.let {
-                fact("MEDIA", "播放会话", "可识别的音乐 $it 分钟，当前连续 ${board.playingMinutes} 分钟。不能确认实际收听或音量。")
-            }
+            fact("MEDIA", "播放会话", board.music.exposureFact())
             markers.addAll(
                 listOf(
                     board.screen.authorized,
                     board.music.connected,
                     board.music.playingSeconds != null,
+                    when {
+                        board.music.video == VideoPosition.BACK -> "background-playing"
+                        board.music.backgroundSeconds > 0 -> "background-recorded"
+                        else -> null
+                    },
                     board.screen.periods?.size,
                     board.screen.periods?.lastOrNull()?.first,
                 )
@@ -471,24 +474,7 @@ internal object AnalysisInput {
         return AnalysisContext(
             JSONObject()
                 .put("period", period)
-                .put(
-                    "requiredDomains",
-                    JSONObject(
-                        AI_DOMAINS.filterKeys { key ->
-                            when (key) {
-                                "EYES",
-                                "EARS" -> settings.exposure
-                                "OUTSIDE" -> settings.environment
-                                "HEART",
-                                "SLEEP",
-                                "EXERCISE" -> settings.health
-                                "FUEL",
-                                "WATER" -> settings.journal
-                                else -> true
-                            }
-                        }
-                    ),
-                )
+                .put("requiredDomains", JSONObject(AI_DOMAINS.filterKeys(settings::inScope)))
                 .put("mealIds", mealIds)
                 .put("afterWork", workout)
                 .put("facts", facts)

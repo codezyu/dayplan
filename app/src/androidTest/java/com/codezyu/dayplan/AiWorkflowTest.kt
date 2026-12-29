@@ -407,6 +407,186 @@ class AiWorkflowTest {
     }
 
     @Test
+    fun refreshRepairAndNetworkFailureNeverReplaceAnEarlierJudgementWithProgress() {
+        val app = ctx.applicationContext as DayApp
+        org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        val start = date.atTime(10, 20)
+        var time = start
+        val calls = AtomicInteger()
+        val sent = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val repairing = CountDownLatch(1)
+        val finishRepair = CountDownLatch(1)
+        val fake = GoClient { _, _ ->
+            when (calls.incrementAndGet()) {
+                1 -> envelope(response())
+                2 -> {
+                    sent.countDown()
+                    answer.await(12, TimeUnit.SECONDS)
+                    val next = response()
+                    next.getJSONArray("assessments").objects().forEach {
+                        it.put("state", if (it.getString("id") == "EARS") "待 AI 分析" else "下一轮结论")
+                    }
+                    envelope(next)
+                }
+                3 -> {
+                    repairing.countDown()
+                    finishRepair.await(12, TimeUnit.SECONDS)
+                    envelope(JSONObject().put("assessments", JSONArray()))
+                }
+                else -> throw GoFailure(429)
+            }
+        }
+        val engine = Engine(app, fake) { time }
+        fun settled(e: Engine) = runBlocking {
+            withTimeout(15000) { e.analysis.state.first { !it.pending } }
+        }
+        fun update(e: Engine, offset: Int): DailyBoard {
+            val src =
+                app.body
+                    .collect(time)
+                    .copy(
+                        screen =
+                            ScreenUse(
+                                true,
+                                listOf((32400 + offset) to time.toLocalTime().toSecondOfDay()),
+                            )
+                    )
+            return e.refresh(time, false, observations = src)!!
+        }
+        try {
+            assertNull(
+                engine
+                    .setProfile(
+                        Profile(reminders = false, workDays = emptySet(), movement = false),
+                        time,
+                    )
+                    .error
+            )
+            engine.configure(settings, "local-test")
+            update(engine, 0)
+            val first = settled(engine)
+            assertEquals("已分析", first.latest.getValue("EARS").finding.label)
+            time = start.plusMinutes(20)
+            val current = update(engine, 2)
+            assertTrue(sent.await(10, TimeUnit.SECONDS))
+            val view = engine.analysis.state.value
+            assertTrue(view.pending)
+            assertNull(view.review)
+            for (part in current.body.domains) {
+                val item = view.display(current, null, part)
+                assertEquals("已分析", item.headline)
+                assertEquals("10:20", item.judged!!.timeText(date))
+                assertFalse(item.current)
+            }
+            val history = app.store.recentBody(date)
+            assertTrue(history.first().labels.isEmpty())
+            assertEquals(1, history.changesFor("EARS").size)
+            answer.countDown()
+            assertTrue(repairing.await(10, TimeUnit.SECONDS))
+            assertEquals("下一轮结论", engine.analysis.state.value.latest.getValue("EYES").finding.label)
+            assertEquals("已分析", engine.analysis.state.value.latest.getValue("EARS").finding.label)
+            finishRepair.countDown()
+            val complete = settled(engine)
+            assertEquals(listOf("EARS"), complete.review!!.result.missing)
+            assertEquals(620, complete.latest.getValue("EARS").minute)
+            assertEquals(640, complete.latest.getValue("EYES").minute)
+            val cold = Engine(app, fake) { time }
+            time = start.plusMinutes(22)
+            val after = update(cold, 5)
+            val failed = settled(cold)
+            assertTrue(failed.message!!.contains("限流"))
+            assertEquals(620, failed.latest.getValue("EARS").minute)
+            assertEquals("下一轮结论", failed.latest.getValue("EYES").finding.label)
+            assertEquals(1, after.history.changesFor("EARS").size)
+            assertEquals(2, after.history.changesFor("EYES").size)
+            assertTrue(after.history.none { "待 AI 分析" in it.state })
+            assertTrue(app.store.notificationState(date).queue.isEmpty())
+            cold.configure(settings.copy(enabled = false))
+            update(cold, 6)
+            assertTrue(cold.analysis.state.value.latest.isEmpty())
+            assertEquals(4, calls.get())
+        } finally {
+            answer.countDown()
+            finishRepair.countDown()
+            engine.clear()
+        }
+    }
+
+    @Test
+    fun burstOfPlaybackUpdatesKeepsOneLatestFollowUpAndDropsStaleCommands() {
+        val app = ctx.applicationContext as DayApp
+        org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        val begun = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val seen = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val engine =
+            Engine(
+                app,
+                GoClient { _, body ->
+                    val facts =
+                        JSONObject(
+                                body.getJSONArray("messages").getJSONObject(1).getString("content")
+                            )
+                            .getJSONObject("data")
+                            .getJSONArray("facts")
+                    seen +=
+                        facts.objects().single { it.getString("id") == "MEDIA" }.getString("value")
+                    if (seen.size == 1) {
+                        begun.countDown()
+                        release.await(12, TimeUnit.SECONDS)
+                        envelope(response().put("delivery", "NOTIFY"))
+                    } else envelope(response())
+                },
+            ) {
+                now
+            }
+        try {
+            assertNull(
+                engine
+                    .setProfile(
+                        Profile(workDays = emptySet(), reminders = false, movement = false),
+                        now,
+                    )
+                    .error
+            )
+            engine.configure(settings, "local-test")
+            val src = app.body.collect(now)
+            fun sample(n: Int) =
+                engine.refresh(
+                    now,
+                    false,
+                    observations =
+                        src.copy(
+                            screen = ScreenUse(true, listOf((35000 + n) to 36400)),
+                            music =
+                                MusicTime(
+                                    true,
+                                    true,
+                                    n * 60,
+                                    if (n > 0) n * 60 else null,
+                                    n * 60,
+                                    if (n > 0) VideoPosition.BACK else VideoPosition.OFF,
+                                ),
+                        ),
+                )
+            sample(0)
+            assertTrue(begun.await(10, TimeUnit.SECONDS))
+            for (n in 1..4) sample(n)
+            assertEquals(1, seen.size)
+            release.countDown()
+            runBlocking { withTimeout(15000) { engine.analysis.state.first { !it.pending } } }
+            assertEquals(2, seen.size)
+            assertTrue(seen.last().contains("后台媒体 4 分钟"))
+            assertFalse(seen.last().contains("B 站"))
+            assertEquals(Delivery.IN_APP, app.store.reviews(date).single().result.delivery)
+        } finally {
+            release.countDown()
+            engine.clear()
+        }
+    }
+
+    @Test
     fun aLateResultCannotUndoANewerReportOrReenableSharing() {
         val app = ctx.applicationContext as DayApp
         org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())

@@ -1,5 +1,7 @@
 package com.codezyu.dayplan
 
+import androidx.activity.compose.setContent
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -51,6 +53,79 @@ class AssistantScreenTest {
         // dialog and locate its actual contents before editing or reading a prompt.
         visible(By.text("保存提示词"))
         return visible(By.clazz("android.widget.EditText").textStartsWith(expected.take(8)))
+    }
+
+    @Test
+    fun aPendingRefreshShowsTheLastJudgementWhileItsDetailsRemainOpen() {
+        assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        try {
+            assertNull(app.engine.setProfile(Profile(reminders = false)).error)
+            val view = app.engine.snapshot()!!
+            val board = app.engine.refresh(readBand = false)!!
+            val date = board.plan.date
+            val previous =
+                AnalysisView(AiSettings(enabled = true), date = date, pending = true)
+                    .rememberFindings(
+                        listOf(
+                            Finding(
+                                "眼睛已有判断",
+                                "",
+                                listOf("EYES"),
+                                domain = "EYES",
+                                reason = "保留上次依据",
+                                suggestion = "保留当时建议",
+                            )
+                        ),
+                        date,
+                        640,
+                    )
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                visible(By.text("记一下"))
+                scenario.onActivity { activity ->
+                    val vm = ViewModelProvider(activity)[Assistant::class.java]
+                    activity.setContent {
+                        DayTheme {
+                            androidx.compose.foundation.layout.Column {
+                                BodyOverview(vm, view, board)
+                            }
+                        }
+                    }
+                }
+                visible(By.text("今日身体记录"))
+                app.engine.analysis.state.value = previous
+                visible(By.text("最近判断 · 10:40"))
+                assertFalse(device.hasObject(By.text("待 AI 分析")))
+                press("眼睛")
+                visible(By.text("当时的建议 · 10:40"))
+                visible(By.text("保留上次依据"))
+                assertFalse(device.hasObject(By.textContains("暂无本轮 AI 结果")))
+                app.engine.analysis.state.value =
+                    previous.copy(pending = false, message = "连接暂时不可用")
+                visible(By.text("保留上次依据"))
+                val replacement =
+                    previous
+                        .copy(pending = false)
+                        .rememberFindings(
+                            listOf(
+                                Finding(
+                                    "刚更新的判断",
+                                    "",
+                                    emptyList(),
+                                    domain = "EYES",
+                                    reason = "本次依据",
+                                    suggestion = "本次建议",
+                                )
+                            ),
+                            date,
+                            646,
+                        )
+                app.engine.analysis.state.value = replacement
+                visible(By.text("本次依据"))
+                assertFalse(device.hasObject(By.text("保留上次依据")))
+            }
+        } finally {
+            app.engine.clear()
+        }
     }
 
     @Test

@@ -31,6 +31,10 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("今日状态", Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            if (vm.ai.pending) {
+                CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(11.dp))
+            }
             FilledTonalButton(
                 onClick = { vm.show(Panel.SOURCES) },
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
@@ -72,8 +76,8 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
                 board.reviewAt?.let { Item("下次 AI 复查", end = it.clock()) }
             }
         }
-        PersonalOverview(d, board)
         BodyOverview(vm, d, board)
+        PersonalOverview(d, board)
         OutdoorPanel(vm, board)
         if (
             board.advice.isNotEmpty() &&
@@ -316,16 +320,40 @@ private fun ScreenTime(vm: Assistant, b: DailyBoard) {
         ) {
             vm.show(Panel.SOURCES)
         }
+        val music = b.music
+        val playing = music.playingSeconds
+        val source =
+            when {
+                !music.granted -> "音乐播放时长未授权"
+                !music.connected -> "系统媒体会话未连接"
+                music.video == VideoPosition.BACK -> "B 站后台播放中"
+                music.video == VideoPosition.UNKNOWN -> "检测到 B 站播放，前后台未确认"
+                playing != null -> "播放中 · 本段 " + if (playing < 60) "不足 1 分钟" else playing.playTime()
+                music.video == VideoPosition.FRONT -> "B 站前台视频不计入后台聆听"
+                else -> "音乐与 B 站后台播放，重叠只计一次"
+            }
         UseRow(
-            "听歌",
-            if (b.playingMinutes > 0) "正在播放 · 已连续 ${b.playingMinutes.duration()}"
-            else "授权后可识别的播放时间",
+            "聆听",
+            source,
             DayIcons.Music,
             palette.onSurfaceVariant,
-            b.musicMinutes?.duration() ?: if (b.music.granted) "等待连接" else "去授权",
+            when {
+                music.seconds != null && music.seconds > 0 -> music.seconds.playTime()
+                playing != null -> "不足 1 分钟"
+                !music.granted -> "去授权"
+                !music.connected -> "查看权限"
+                else -> "未识别到"
+            },
         ) {
             vm.show(Panel.SOURCES)
         }
+        if (music.backgroundSeconds > 0 || music.video == VideoPosition.BACK)
+            Label(
+                "其中 B 站后台 · " +
+                    if (music.backgroundSeconds < 60) "不足 1 分钟"
+                    else music.backgroundSeconds.playTime(),
+                Modifier.padding(start = 48.dp, end = 14.dp, bottom = 10.dp),
+            )
     }
     Label("手机和电脑重叠时间只计一次。离屏满 5 分钟后重新计一段，短暂停顿不计入时长。")
 }

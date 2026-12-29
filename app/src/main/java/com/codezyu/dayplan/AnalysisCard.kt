@@ -18,13 +18,7 @@ internal fun AnalysisStatus(vm: Assistant, board: DailyBoard) {
     val review = value.review
     when {
         board.journal.urgent -> UrgentHint()
-        value.pending -> {
-            Tile {
-                Item("正在分析", "结合最近记录和可用时间", DayIcons.AutoAwesome) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                }
-            }
-        }
+        value.pending -> Unit
         !value.settings.enabled ->
             Tile {
                 Item(
@@ -92,9 +86,9 @@ private fun ResultCard(vm: Assistant, review: Review, history: Boolean = false) 
             Label(r.applied, color = palette.primary)
             if (history && r.delivery == Delivery.NOTIFY && r.remindInMinutes > 0)
                 Label("建议在 ${(review.minute+r.remindInMinutes).clock()} 提醒，到时根据最新状态复核。")
-            if (r.unpriced.isNotEmpty()) Label("本轮还有 ${r.unpriced.size} 条餐食未分析")
-            if (r.missing.isNotEmpty())
-                Label("未分析 · " + r.missing.joinToString("、") { AI_DOMAINS[it].orEmpty() })
+            if (history && r.unpriced.isNotEmpty()) Label("本轮有 ${r.unpriced.size} 条餐食没有估算结果")
+            if (history && r.missing.isNotEmpty())
+                Label("本轮缺少 · " + r.missing.joinToString("、") { AI_DOMAINS[it].orEmpty() })
             for (h in r.hold) Label(
                 listOf(h.label, h.detail).filter { it.isNotEmpty() }.joinToString(" · ")
             )
