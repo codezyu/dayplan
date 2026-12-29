@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import kotlin.time.TimeSource
 
 open class BandError(message:String):IOException(message)
 
@@ -67,6 +68,8 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
     internal var unfinishedUpload=false
     internal var ownerError:String?=null
         private set
+    private var lastReply=TimeSource.Monotonic.markNow()
+    private var checkLink=false
     fun hasExtension(n:Int) = ((extensions.getOrNull(n/8)?.toInt() ?: 0) and (1 shl (n%8))) != 0
     var power: Int?=null
         private set
@@ -106,9 +109,12 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
              else throw ResponseTimeout(service,command)
         val status=result.tlv?.getAsInteger(0x7f,-1) ?: -1
         val weatherReady=service==0x0f && command==9 && status==0x000186a3
-        if (status>0 && status!=HuaweiConstants.RESULT_SUCCESS_INT && !weatherReady && result !is DeviceConfig.SecurityNegotiation.Response)
+        if (status>0 && status!=HuaweiConstants.RESULT_SUCCESS_INT && !weatherReady && result !is DeviceConfig.SecurityNegotiation.Response) {
+            if(status==NO_PERMISSION) checkLink=true
             throw CommandRejected(service,command,status)
+        }
         result.parseTlv()
+        lastReply=TimeSource.Monotonic.markNow()
         return result
     }
     suspend fun ask(packet:HuaweiPacket,timeout:Long=9000):HuaweiPacket {
@@ -164,12 +170,38 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
         params.pinCode=pin.pinCode
     }
 
-    internal suspend fun identify(owner:BandOwner?=null,deviceName:String="HUAWEI Band 8") {
+    private suspend fun readBattery(timeout:Long) {
+        val battery=ask(DeviceConfig.BatteryLevel.Request(params),timeout) as DeviceConfig.BatteryLevel.Response
+        power=battery.level.toInt().takeIf { it in 0..100 }
+        checkLink=false
+    }
+
+    /** A connected GATT link may have lost its session. Probe only when reusing an idle or
+     * rejected link, before starting an operation. Never repeat writes on another connection. */
+    internal suspend fun reusable():Boolean {
+        if(!checkLink && lastReply.elapsedNow().inWholeSeconds<15) return true
+        return try {
+            readBattery(2500)
+            true
+        } catch(_:IOException) { false }
+          catch(_:HuaweiPacket.ParseException) { false }
+    }
+
+    internal suspend fun identify(owner:BandOwner?=null,deviceName:String="HUAWEI Band 8",
+                                  expandFirst:Boolean=true) {
         report("正在读取电量与设备能力")
+        // On a held Huawei connection 01/37 must precede ordinary queries. Use the previous
+        // capability list when known. Discovery below still works on older devices.
+        suspend fun expand() {
+            optional {
+                extensions=(ask(DeviceConfig.ExpandCapability.Request(params),2500)
+                    as DeviceConfig.ExpandCapability.Response).expandCapabilities ?: byteArrayOf()
+            }
+        }
+        if(expandFirst) expand()
         firmware=optional { (ask(DeviceConfig.ProductInfo.Request(params, GB.HuaweiDeviceType.BLE)) as DeviceConfig.ProductInfo.Response).softwareVersion }
         optional { ask(DeviceConfig.TimeRequest(params)) }
-        val battery=ask(DeviceConfig.BatteryLevel.Request(params)) as DeviceConfig.BatteryLevel.Response
-        power=battery.level.toInt().takeIf { it in 0..100 }
+        readBattery(9000)
         val known=DeviceConfig.SupportedServices.knownSupportedServices
         val answers=(ask(DeviceConfig.SupportedServices.Request(params,known)) as DeviceConfig.SupportedServices.Response).supportedServices
         val active=listOf(1)+known.indices.filter { answers.getOrNull(it)?.toInt()==1 }.map { known[it].toInt() }
@@ -188,9 +220,7 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
             val response=ask(request) as DeviceConfig.SupportedCommands.Response
             for (row in response.commandsLists) commands[row.service]=row.commands.map { it.toInt() and 255 }.toSet()
         }
-        if(supports(1,0x37)) optional {
-            extensions=(ask(DeviceConfig.ExpandCapability.Request(params)) as DeviceConfig.ExpandCapability.Response).expandCapabilities ?: byteArrayOf()
-        }
+        if(!expandFirst && supports(1,0x37)) expand()
         // A control failure must not prevent access to the user's existing health records.
         if(owner!=null) {
             try { setupOwner(owner,deviceName) }

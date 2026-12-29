@@ -26,16 +26,19 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun EntryTile(vm: Assistant) {
+    val amount = vm.data?.profile?.quickWaterMl
     Tile {
         Item("记一下", "饮食、感受或日程变化", DayIcons.EditCalendar, onClick = { vm.show(Panel.CHECKIN) }) {
             FilledTonalButton(
-                onClick = { vm.saveReport(CheckIn(drinkUnknown = true), false) },
+                onClick = {
+                    if (amount == null) vm.drinkPrompt = DrinkPrompt() else vm.quickWater(amount)
+                },
                 enabled = !vm.busy,
                 contentPadding = PaddingValues(horizontal = 12.dp),
             ) {
                 Icon(DayIcons.Drop, null, Modifier.size(17.dp))
                 Spacer(Modifier.width(3.dp))
-                Text("已喝水", fontSize = 14.sp)
+                Text(drinkButton(amount), fontSize = 14.sp, maxLines = 1)
             }
         }
     }

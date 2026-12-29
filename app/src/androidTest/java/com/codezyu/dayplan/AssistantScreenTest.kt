@@ -129,6 +129,52 @@ class AssistantScreenTest {
     }
 
     @Test
+    fun compactHomeAndStatusUseOneQuickDrinkPreference() {
+        assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        try {
+            assertNull(
+                app.engine
+                    .setProfile(Profile(reminders = false, managed = setOf("private.fixture")))
+                    .error
+            )
+            ActivityScenario.launch(MainActivity::class.java).use {
+                visible(By.text("今日状态"))
+                assertFalse(device.hasObject(By.text("管理私人应用")))
+                assertFalse(device.hasObject(By.text("活动消耗")))
+                press("已喝水")
+                visible(By.text("设置一次饮水量"))
+                press("取消")
+                assertNull(app.store.profile()!!.quickWaterMl)
+                assertTrue(app.store.checkIns(0, Long.MAX_VALUE).isEmpty())
+                press("已喝水")
+                editor().text = "230"
+                press("记录并设为默认")
+                visible(By.text("已喝 230 ml"))
+                assertEquals(230, app.store.profile()!!.quickWaterMl)
+                assertEquals(230, app.store.checkIns(0, Long.MAX_VALUE).single().data.waterMl)
+                press("今日状态")
+                visible(By.text("数据来源"))
+                press("已喝 230 ml")
+                val stop = android.os.SystemClock.elapsedRealtime() + 10000
+                while (
+                    app.store.checkIns(0, Long.MAX_VALUE).size < 2 &&
+                        android.os.SystemClock.elapsedRealtime() < stop
+                ) android.os.SystemClock.sleep(50)
+                visible(By.text("饮水 230 毫升"))
+                assertEquals(2, app.store.checkIns(0, Long.MAX_VALUE).size)
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                visible(By.text("已喝 230 ml"))
+                press("档案")
+                press("应用管理")
+                visible(By.text("保存名单"))
+            }
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
     fun commonActionsHaveOneEntryAndNestedSettingsReturnToTheReminderScreen() {
         assumeTrue(app.store.profile() == null && !app.store.hasKey())
         try {

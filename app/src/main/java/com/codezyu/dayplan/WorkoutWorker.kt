@@ -2,6 +2,7 @@ package com.codezyu.dayplan
 
 import android.content.Context
 import androidx.work.*
+import com.codezyu.band.ble.HealthRefresh
 import com.codezyu.band.ble.permitted
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -29,8 +30,7 @@ class WorkoutWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         )
             return Result.success()
         val watch = app.wrist
-        if (watch.state.value.period > 0 && app.permitted(false) && watch.needsRefresh())
-            watch.sync(background = true)
+        if (app.permitted(false)) watch.sync(background = true, reason = HealthRefresh.SCHEDULED)
         // The sync callback may have started the same analysis already. The normal token
         // deduplicates it.
         app.engine.refresh()

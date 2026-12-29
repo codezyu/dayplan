@@ -1,8 +1,13 @@
 package com.codezyu.dayplan
 
 import android.app.Application
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.codezyu.band.Band
 import com.codezyu.band.BandHost
+import com.codezyu.band.ble.HealthRefresh
+import com.codezyu.band.ble.permitted
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +15,23 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class DayApp : Application(), BandHost {
+    override fun onCreate() {
+        super.onCreate()
+        // One foreground event for the entire app. Moving between the planner and the
+        // built-in band activity never starts a second read.
+        ProcessLifecycleOwner.get()
+            .lifecycle
+            .addObserver(
+                object : DefaultLifecycleObserver {
+                    override fun onStart(owner: LifecycleOwner) {
+                        if (!permitted(false)) return
+                        wrist.connection.refresh()
+                        scope.launch { wrist.sync(background = true, reason = HealthRefresh.OPEN) }
+                    }
+                }
+            )
+    }
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val knowledge by lazy {
         Knowledge(assets.open("knowledge.json").bufferedReader().use { it.readText() })

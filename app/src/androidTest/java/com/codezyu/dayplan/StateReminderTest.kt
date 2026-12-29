@@ -86,6 +86,54 @@ class StateReminderTest {
     }
 
     @Test
+    fun firstReminderDrinkSavesTheUsersAmountOnceAndKeepsTheOriginalTime() {
+        assumeTrue(app.store.profile() == null)
+        try {
+            val now = sunday.atMinute(600)
+            val engine = app.engine
+            val settings = profile.copy(reminders = false)
+            assertNull(engine.setProfile(settings, now).error)
+            val state = app.store.notificationState(sunday)
+            val id = state.delivered(TimedAction(600, setOf(ActionKind.WATER), "喝水约 150 毫升"), 600)
+            app.store.saveNotificationState(state)
+            assertNull(app.store.profile()!!.quickWaterMl)
+            assertNotNull(engine.quickWater(0, DrinkPrompt(sunday, id), now).error)
+            assertTrue(app.store.checkIns(0, Long.MAX_VALUE).isEmpty())
+            assertNull(engine.quickWater(210, DrinkPrompt(sunday, id), now).error)
+            assertEquals(210, app.store.profile()!!.quickWaterMl)
+            assertNotNull(engine.quickWater(210, DrinkPrompt(sunday, id), now).error)
+            assertNull(engine.quickWater(210, null, now.plusMinutes(2)).error)
+            val records = app.store.checkIns(0, Long.MAX_VALUE).sortedBy { it.ms }
+            assertEquals(listOf(210, 210), records.map { it.data.waterMl })
+            assertEquals(listOf(true, false), records.map { it.data.fromReminder })
+            assertTrue(records.none { it.data.drinkUnknown })
+            assertEquals(420, engine.refresh(now.plusMinutes(3), false)!!.water.recorded)
+            assertNull(
+                engine.setProfile(settings.copy(quickWaterMl = 125), now.plusMinutes(4)).error
+            )
+            assertEquals(
+                listOf(210, 210),
+                app.store.checkIns(0, Long.MAX_VALUE).map { it.data.waterMl },
+            )
+        } finally {
+            app.engine.clear()
+        }
+    }
+
+    @Test
+    fun notificationTapTargetsOnlyTheSelectedPrivateApps() {
+        val profile =
+            profile.copy(managed = setOf("android", "office"), officeApps = setOf("office"))
+        val close = app.reminderIntent("stop", profile)
+        assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, close.action)
+        assertEquals("package:android", close.dataString)
+        val multiple = profile.copy(managed = profile.managed + "second")
+        assertEquals("open", app.reminderIntent("open", multiple).getStringExtra("apps"))
+        assertEquals("stop", app.reminderIntent("stop", multiple).getStringExtra("apps"))
+        assertNull(app.reminderIntent("stop", profile.copy(officeApps = profile.managed)).data)
+    }
+
+    @Test
     fun oneConfirmationCommitsTheCalendarAndReportTogetherOrNeither() {
         assumeTrue(app.store.profile() == null)
         try {

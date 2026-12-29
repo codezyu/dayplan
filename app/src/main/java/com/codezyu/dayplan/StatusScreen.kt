@@ -53,7 +53,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
         if (board.journal.today.isNotEmpty()) JournalRows(vm, board.journal)
         BodyOverview(vm, d, board)
         SectionTitle("AI 提醒安排")
-        ReminderSummary(vm, d, bodyOnly = true)
+        ReminderSummary(vm, d)
         if (d.profile.activeKcalGoal != null) ActivityGoalCard(vm, d, board)
         PersonalOverview(d, board)
         OutdoorPanel(vm, board)
@@ -195,7 +195,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
             }
         }
         DrinkDetails(board)
-        Label("已确认餐次来自你明确记录的早餐、午餐、晚餐或日程完成操作。只有计划不算吃过。点「已喝水」只更新时间，不增加毫升数。")
+        Label("用餐计划不计入实际摄入。快捷饮水按按钮上的量记录，可在「档案 → 生活偏好」修改。")
         if (!d.profile.waterAllowed) {
             Tile {
                 Item(

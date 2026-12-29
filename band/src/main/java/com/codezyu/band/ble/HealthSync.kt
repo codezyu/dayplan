@@ -18,6 +18,7 @@ private suspend fun Session.oldFile(name:String, start:Int, end:Int, sleep:Boole
     if(name !in files.fileNames) return byteArrayOf()
     val limits=ask(Old.FileParameters.Request(params,if(sleep) 1 else 4)) as Old.FileParameters.Response
     val meta=ask(Old.FileInfo.Request(params,name)) as Old.FileInfo.Response
+    if(meta.fileLength>0) report(if(sleep)"正在接收睡眠记录…" else "正在接收压力记录…")
     val max=limits.maxBlockSize.toInt() and 0xffff
     if(max==0) throw BandError("手环未提供有效的文件分块大小")
     val buf=ByteArrayOutputStream()
@@ -46,6 +47,7 @@ private suspend fun Session.newFile(name:String,type:New.FileType,start:Int,end:
     val id=init.fileId
     val buf=ByteArrayOutputStream()
     if(init.fileSize>0){
+        report(if(type==New.FileType.RRI)"正在接收压力记录…" else "正在接收睡眠记录…")
         val info=ask(New.FileInfo.Request(params,id)) as New.FileInfo.Response
         if(info.fileId!=id || info.maxBlockSize<=0) throw BandError("手环文件参数异常")
         while(buf.size()<init.fileSize){
@@ -96,17 +98,16 @@ private suspend fun Session.syncTruSleep(batch:JSONObject, start:Int,end:Int) {
     if(bytes.isNotEmpty()) batch.put("status",GB.hexdump(bytes))
 }
 
-private suspend fun Session.syncStress(store:HealthStore,points:JSONArray,start:Int,end:Int) {
+private suspend fun Session.syncStress(points:JSONArray,start:Int,end:Int):String? {
     val name="rrisqi_data.bin"
     val bytes=if(stressFileV2) newFile(name,New.FileType.RRI,start,end) else oldFile(name,start,end,false)
-    if (bytes.isEmpty()) return
+    if (bytes.isEmpty()) return null
     val records=HuaweiStressParser.parseRri(bytes)?.stressData.orEmpty()
-    records.filter { it.score.toInt() in 1..100 && it.features?.size==12 }.maxByOrNull { it.endTime }?.let {
-        store.calibration=HuaweiStressParser.stressDataToJsonStr(it)
-    }
     for(row in records){
         if (row.score.toInt() in 1..100) points.put(JSONArray().put(row.startTime/1000).put("stress").put(row.score.toInt()))
     }
+    return records.filter { it.score.toInt() in 1..100 && it.features?.size==12 }
+        .maxByOrNull { it.endTime }?.let(HuaweiStressParser::stressDataToJsonStr)
 }
 
 private suspend fun Session.pages(sleep:Boolean,start:Int,end:Int):JSONArray {
@@ -150,28 +151,19 @@ private suspend fun Session.todayTotals(points:JSONArray):Boolean {
     return steps
 }
 
-internal data class SyncWindows(val activity:Int,val sleep:Int,val sleepFile:Int,val stress:Int)
+internal data class HealthRead(
+    val batch:JSONObject, val activityAt:Long?, val complete:Boolean, val checks:HealthChecks,
+    val missing:List<String>, val calibration:String?, val checkedSleep:Boolean
+)
 
-internal fun syncWindows(end:Int, heads:JSONObject, checkedActivity:Long, lastComplete:Long):SyncWindows {
-    // Page timestamps are in seconds. Repeat the last minute so a partial sample can be replaced.
-    val initial=end-3*86400
-    val oldest=end-7*86400
-    fun resume(value:Int, fallback:Int):Int = if(value in 1..end) maxOf(oldest,value) else fallback
-    val checked=resume((checkedActivity/1000).toInt(),initial)
-    val complete=resume((lastComplete/1000).toInt(),initial)
-    val minute=resume(heads.optInt("activity"),checked)
-    // Older versions committed partial pages. Revisit the initial window once
-    // before trusting a high-water mark from that database or a restored backup.
-    val activity=if(checkedActivity==0L) minOf(minute,initial) else minute
-    // Legacy sleep pages and the optional TruSleep files have independent clocks.
-    // When there is no record yet, let the band return a night that started before yesterday's sync.
-    val noSleep=minOf(complete,end-36*3600)
-    return SyncWindows(
-        activity=activity-activity%60,
-        sleep=resume(heads.optInt("sleep"),noSleep),
-        sleepFile=resume(heads.optInt("sleepFile"),noSleep),
-        stress=resume(heads.optInt("stress"),complete)
-    )
+internal data class SyncReport(val missing:List<String>, val checkedSleep:Boolean, val changedStages:Int) {
+    val sleepIncomplete get()="睡眠" in missing || "科学睡眠" in missing
+    val description get()=when {
+        missing.isNotEmpty() -> "部分完成，未读取${missing.joinToString("、")}"
+        changedStages>0 -> "同步完成 · 睡眠记录已更新"
+        checkedSleep -> "同步完成 · 睡眠无变化"
+        else -> "活动与心率已同步 · 睡眠沿用近期记录"
+    }
 }
 
 internal class HealthReadFailure(message:String):BandError(message)
@@ -182,10 +174,20 @@ internal class HealthReadFailure(message:String):BandError(message)
  */
 internal suspend fun Session.fetchHealth(
     store:HealthStore,
+    recheckSleep:Boolean=false,
     reconnect:(suspend ()->Session)?=null,
-):List<String>{
+):SyncReport {
     val end=Instant.now().epochSecond.toInt()
-    val from=syncWindows(end,store.syncHeads(end),store.lastActivityCheck,store.lastSync)
+    val checks=store.checks
+    val from=syncWindows(end,store.syncHeads(end),store.lastActivityCheck,store.lastSync,checks,recheckSleep)
+    val read=readHealth(from,end,checks,reconnect)
+    val changes=store.publish(read)
+    return SyncReport(read.missing,read.checkedSleep,changes)
+}
+
+internal suspend fun Session.readHealth(
+    from:SyncWindows, end:Int, previous:HealthChecks=HealthChecks(), reconnect:(suspend ()->Session)?=null,
+):HealthRead{
     val points=JSONArray()
     val batch=JSONObject().put("points",points)
     val finished=mutableSetOf<String>()
@@ -195,15 +197,18 @@ internal suspend fun Session.fetchHealth(
     val file="科学睡眠"
     val totals="今日汇总"
     var hasTotals=false
+    var calibration:String?=null
+    val fileEnabled=supports(7,0x16) || hasExtension(143)
+    val checkedSleep=from.sleep!=null || (fileEnabled && from.sleepFile!=null)
     var session=this
     var recoveryFailure:String?=null
-    fun hasSleep()=sleep in finished || file in finished
-    fun hasStreams()=activity in finished || hasSleep() || hasTotals
+    fun hasSleep()=sleep in finished || file in finished || from.sleep==null || (fileEnabled && from.sleepFile==null)
+    fun hasStreams()=activity in finished || sleep in finished || file in finished || hasTotals
 
     suspend fun read(first:Boolean) {
         suspend fun part(name:String,block:suspend Session.()->Unit) {
             if(name in finished) return
-            session.report("正在同步$name")
+            if(name==activity || name==totals) session.report("正在同步$name")
             try {
                 session.block()
                 finished.add(name)
@@ -224,10 +229,11 @@ internal suspend fun Session.fetchHealth(
             hasTotals=todayTotals(points)
             if(!hasTotals) missing["今日累计步数"]="未返回累计步数"
         }
-        part(sleep){ batch.put("legacy",pages(true,from.sleep,end)) }
-        if(session.supports(7,0x16) || session.hasExtension(143))
+        if(from.sleep!=null) part(sleep){ batch.put("legacy",pages(true,from.sleep,end)) }
+        if(fileEnabled && from.sleepFile!=null)
             part(file){ syncTruSleep(batch,from.sleepFile,end) }
-        if(session.supports(0x20,9)) part("压力"){ syncStress(store,points,from.stress,end) }
+        if(session.supports(0x20,9) && from.stress!=null)
+            part("压力"){ calibration=syncStress(points,from.stress,end) }
     }
     for(attempt in 0..1){
         var interrupted=false
@@ -242,8 +248,14 @@ internal suspend fun Session.fetchHealth(
         val reason=recoveryFailure ?: missing.entries.firstOrNull()?.let { "${it.key} · ${it.value}" } ?: "未收到记录"
         throw HealthReadFailure("同步未完成，$reason。已保留本机记录，请靠近手环后重试。")
     }
-    store.publish(batch,if(activity in finished) end*1000L else null,activity in finished && hasSleep())
     if(activity !in finished) missing.putIfAbsent(activity,"未完成")
     if(!hasSleep()) missing.putIfAbsent(sleep,"未完成")
-    return missing.keys.toList()
+    fun checked(name:String,prior:Long)=when(name) {
+        in finished -> end*1000L
+        in missing -> 0L
+        else -> prior
+    }
+    return HealthRead(batch,if(activity in finished) end*1000L else null,activity in finished && hasSleep(),
+        HealthChecks(checked(sleep,previous.sleep),checked(file,previous.sleepFile),checked("压力",previous.stress)),
+        missing.keys.toList(),calibration,checkedSleep)
 }

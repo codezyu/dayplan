@@ -54,17 +54,14 @@ internal fun upcomingReminders(
 }
 
 @Composable
-internal fun ReminderSummary(vm: Assistant, d: Dashboard, bodyOnly: Boolean = false) {
-    val wrist by vm.app.wrist.state.collectAsStateWithLifecycle()
+internal fun ReminderSummary(vm: Assistant, d: Dashboard) {
     val relay by vm.app.wrist.connection.state.collectAsStateWithLifecycle()
     val minute = vm.now.offsetFrom(d.today.plan.date)
-    val next = upcomingReminders(d, vm.board, minute).firstOrNull { !bodyOnly || it.fromAi }
+    val next = upcomingReminders(d, vm.board, minute).firstOrNull { it.fromAi }
     val route = reminderRoute(d.profile.reminders, vm.notifications, relay)
-    val needsWrist = wrist.needsControlAccess && wrist.address != null
     val review = vm.board?.reviewAt?.takeIf { it > minute }
     val title =
         when {
-            needsWrist && !bodyOnly -> "手环控制受限"
             !d.profile.reminders || !vm.notifications -> route
             next != null -> "${next.at.clock()}  ${next.title}"
             review != null -> "${review.clock()}  自动复查"
@@ -73,9 +70,8 @@ internal fun ReminderSummary(vm: Assistant, d: Dashboard, bodyOnly: Boolean = fa
         }
     val sub =
         when {
-            needsWrist && !bodyOnly -> "检查闹钟、表盘和手环权限"
             !d.profile.reminders || !vm.notifications -> "点此设置手机和手环提醒"
-            next != null -> (if (next.fromAi) "AI 行动" else "下次日程") + " · " + route
+            next != null -> "AI 行动 · " + route
             review != null -> "复查后再决定是否提醒"
             !vm.ai.settings.enabled || !d.hasKey -> "设置 AI 综合分析"
             else -> route
@@ -84,11 +80,10 @@ internal fun ReminderSummary(vm: Assistant, d: Dashboard, bodyOnly: Boolean = fa
         Item(
             title,
             sub,
-            if (needsWrist && !bodyOnly) DayIcons.Watch else DayIcons.Schedule,
+            DayIcons.Schedule,
             onClick = {
                 vm.show(
                     when {
-                        needsWrist && !bodyOnly -> Panel.BAND
                         d.profile.reminders &&
                             vm.notifications &&
                             next == null &&
@@ -135,7 +130,7 @@ internal fun ReminderScreen(vm: Assistant, d: Dashboard, activity: MainActivity)
                         if (relay.localReminders) relay.localStatus else "蓝牙直发，无需读取其他应用的通知",
                     ) {
                         band.connection.setLocalReminders(it)
-                        if (it && !activity.permitted(false)) activity.connectWrist(true)
+                        if (it && !activity.permitted(false)) activity.connectWrist(sync = false)
                     }
                     if (relay.localReminders) {
                         RowSwitch(
@@ -253,7 +248,7 @@ internal fun QuickHelp(vm: Assistant) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("日常只看「此刻」", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Label("看顶部就知道现在做什么。「已喝水」点一次只记时间。点「日程」看全天，点「状态」看依据或撤销记录。")
+            Label("顶部显示现在和接下来要做的事。「已喝水」首次填写每次的量。点「日程」看全天，点「状态」看详情或撤销记录。")
             Tile {
                 Item(
                     "记一下",

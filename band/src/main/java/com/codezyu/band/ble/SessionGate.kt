@@ -14,14 +14,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** One owner for the long-lived connection, one exchange at a time on the wire.
  * A session opened by pairing, sync or a queued edit can be adopted without reconnecting.
  */
-internal class SessionGate<T:Any>(private val close:suspend (T)->Unit) {
+internal class SessionGate<T:Any>(
+    private val reusable:suspend (T)->Boolean={true},
+    private val close:suspend (T)->Unit
+) {
     private val io=Mutex()
     private val owner=Mutex()
     private val current=MutableStateFlow<T?>(null)
 
     inner class Exchange internal constructor() {
         val live get()=current.value
-        suspend fun acquire(open:suspend ()->T):T = live ?: open().also { current.value=it }
+        suspend fun acquire(open:suspend ()->T):T {
+            live?.let { if(reusable(it)) return it else drop() }
+            return open().also { current.value=it }
+        }
         suspend fun discard() = drop()
     }
 
@@ -37,7 +43,11 @@ internal class SessionGate<T:Any>(private val close:suspend (T)->Unit) {
     }
 
     suspend fun <R> onSession(session:T,block:suspend T.()->R):R?=io.withLock {
-        if(current.value===session) session.block() else null
+        when {
+            current.value!==session -> null
+            !reusable(session) -> { drop(); null }
+            else -> session.block()
+        }
     }
 
     /** An explicit request can reconnect while the owner is waiting. Adopt that link immediately.

@@ -54,7 +54,7 @@ import kotlin.math.*
             Caption(when {
                 s.address==null -> "连接手环，查看每晚的睡眠变化。"
                 unfinished -> "本次同步未完成。请靠近手环后点右上角重试，历史记录仍保留。"
-                else -> "佩戴手环入睡，醒来后同步数据。"
+                else -> "醒来后可点右上角刷新，补读最近的睡眠记录。"
             },Modifier.padding(top=7.dp),lavender)
         }
     }

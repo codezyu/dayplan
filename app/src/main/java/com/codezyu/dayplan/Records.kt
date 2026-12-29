@@ -27,6 +27,7 @@ fun Profile.json() =
         put("net", netMinutes)
         put("age", age.name)
         put("water", waterAllowed)
+        put("quickWaterMl", quickWaterMl)
         put("movement", movement)
         put("nap", nap)
         put("outdoor", outdoor)
@@ -74,6 +75,7 @@ fun profileFrom(json: JSONObject) =
             breakfast = number("breakfast") ?: defaultBreakfast(wake, lunch),
             dinner = number("dinner") ?: defaultDinner(wake, resume, bed),
             activeKcalGoal = number("activeKcalGoal"),
+            quickWaterMl = number("quickWaterMl")?.takeIf { it > 0 },
         )
     }
 

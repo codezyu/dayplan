@@ -27,20 +27,29 @@ pub fn open(path: &str) -> Result<Connection> {
 pub fn ingest(db: &mut Connection, batch: Batch) -> Result<Value> {
     let (points, stages) = batch.expand()?;
     let tx = db.transaction()?;
+    let mut changed_points = 0;
+    let mut changed_stages = 0;
     {
-        let mut p = tx.prepare("INSERT OR REPLACE INTO points VALUES(?,?,?)")?;
+        let mut p = tx.prepare(
+            "INSERT INTO points VALUES(?,?,?) ON CONFLICT(t,metric) DO UPDATE
+             SET v=excluded.v WHERE points.v<>excluded.v",
+        )?;
         for Point(t, k, v) in &points {
-            p.execute(params![t, k, v])?;
+            changed_points += p.execute(params![t, k, v])?;
         }
-        let mut s = tx.prepare("INSERT OR REPLACE INTO stages VALUES(?,?,?,?)")?;
+        let mut s = tx.prepare(
+            "INSERT INTO stages VALUES(?,?,?,?) ON CONFLICT(start,source) DO UPDATE
+             SET end=excluded.end,phase=excluded.phase
+             WHERE stages.end<>excluded.end OR stages.phase<>excluded.phase",
+        )?;
         for Stage(a, b, kind, source) in &stages {
             if *a > 0 && a < b {
-                s.execute(params![a, b, kind, source])?;
+                changed_stages += s.execute(params![a, b, kind, source])?;
             }
         }
     }
     tx.commit()?;
-    Ok(json!({"points":points.len(),"stages":stages.len()}))
+    Ok(json!({"points":changed_points,"stages":changed_stages}))
 }
 
 /// Only use committed samples as resume points. Totals, scores and HRV are independently
@@ -53,21 +62,15 @@ pub fn sync_heads(db: &Connection, until: i64) -> Result<Value> {
         activity = activity.max(at.unwrap_or_default());
     }
     let stress: Option<i64> = latest.query_row(params!["stress", until], |r| r.get(0))?;
-    let legacy: Option<i64> = db.query_row(
-        "SELECT MAX(start) FROM stages WHERE source=1 AND start<=?1",
-        [until],
-        |r| r.get(0),
+    // Each completed interval is [start,end). Rebuilding the last session and using its
+    // start here used to download an entire previous night on every daytime refresh.
+    let (legacy, file): (Option<i64>, Option<i64>) = db.query_row(
+        "SELECT MAX(CASE WHEN source=1 THEN end END),
+                MAX(CASE WHEN source IN (0,2) THEN end END)
+         FROM stages WHERE start BETWEEN ?1 AND ?2 AND end<=?2 AND end>start",
+        params![until - 7 * 86400, until],
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let mut query = db.prepare(
-        "SELECT start,end,phase,source FROM stages
-        WHERE source IN (0,2) AND start BETWEEN ?1 AND ?2 ORDER BY start",
-    )?;
-    let rows = query
-        .query_map(params![until - 7 * 86400, until], |r| {
-            Ok(Stage(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let file = sessions(rows).last().map(|session| session.start);
     Ok(json!({"activity":activity,"sleep":legacy,"sleepFile":file,"stress":stress}))
 }
 
@@ -385,7 +388,7 @@ mod tests {
         let heads = sync_heads(&db, 100000).unwrap();
         assert_eq!(
             heads,
-            json!({"activity":97560,"sleep":82000,"sleepFile":73000,"stress":99700})
+            json!({"activity":97560,"sleep":83000,"sleepFile":91000,"stress":99700})
         );
         let empty = Batch::default();
         ingest(&mut db, empty).unwrap();
@@ -393,6 +396,25 @@ mod tests {
         let more = r#"{"points":[[97620,"spo2",98]]}"#;
         ingest(&mut db, serde_json::from_str(more).unwrap()).unwrap();
         assert_eq!(sync_heads(&db, 100000).unwrap()["activity"], 97620);
+    }
+
+    #[test]
+    fn sleep_progress_includes_naps_and_backfill_only_writes_changes() {
+        let mut db = open(":memory:").unwrap();
+        let batch = json!({"stages":[[42000,68000,1,2],[68000,70000,3,2],
+                         [82000,84000,5,2],[83000,85000,1,1],[91000,97000,1,2]]});
+        let saved = ingest(&mut db, serde_json::from_value(batch.clone()).unwrap()).unwrap();
+        assert_eq!(saved["stages"], 5);
+        let heads = sync_heads(&db, 92000).unwrap();
+        assert_eq!(heads["sleepFile"], 84000);
+        assert_eq!(heads["sleep"], 85000);
+        let repeated = ingest(&mut db, serde_json::from_value(batch).unwrap()).unwrap();
+        assert_eq!(repeated["stages"], 0);
+        let patch = json!({"stages":[[82000,84500,5,2],[68000,70000,3,2]]});
+        let diff = ingest(&mut db, serde_json::from_value(patch).unwrap()).unwrap();
+        assert_eq!(diff["stages"], 1);
+        assert_eq!(sync_heads(&db, 92000).unwrap()["sleepFile"], 84500);
+        assert_eq!(dashboard(&db, vec![1, 90000]).unwrap()["days"][0]["nap"], 2500);
     }
 
     #[test]

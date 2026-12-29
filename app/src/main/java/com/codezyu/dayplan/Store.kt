@@ -442,6 +442,7 @@ class Store(ctx: Context, databaseName: String = "dayplan.db") :
     private fun Block.cueKey(date: LocalDate) = "$date/$id/$start/$end"
 
     internal fun applyAdvice(date: LocalDate, cue: Cue): Cue {
+        if (cue.apps.isNotEmpty()) return cue
         val block = cue.item ?: return cue
         val saved = get("next_advice") ?: return cue
         val hint = JSONObject(saved).optString(block.cueKey(date))

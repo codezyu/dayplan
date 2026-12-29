@@ -59,11 +59,7 @@ fun DayScreen(vm: Assistant, activity: MainActivity) {
                     tabs.forEachIndexed { i, pair ->
                         NavigationBarItem(
                             selected = vm.tab == i,
-                            onClick = {
-                                vm.tab = i
-                                vm.preview = false
-                                if (i == 2) vm.refreshSources()
-                            },
+                            onClick = { vm.selectTab(i) },
                             label = { Text(pair.first) },
                             icon = { Icon(pair.second, null) },
                             colors =
@@ -96,6 +92,7 @@ fun DayScreen(vm: Assistant, activity: MainActivity) {
         }
     }
     vm.detail?.let { Detail(it, vm, activity) }
+    if (d != null) vm.drinkPrompt?.let { FirstDrinkDialog(vm, it) }
 }
 
 @Composable
@@ -242,25 +239,33 @@ private fun NowPanel(vm: Assistant, d: Dashboard, block: Block, next: Block, min
                 }
             }
         }
-        if (block.kind == Kind.INBOX)
+        if (block.kind == Kind.INBOX && d.profile.privateApps.isNotEmpty())
             Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 WideButton("打开消息应用") { vm.show(Panel.OPEN) }
             }
+        val action =
+            vm.board
+                ?.takeIf { it.plan == d.today.plan }
+                ?.nextAction
+                ?.takeIf { it.at in (minute + 1) until next.start }
         Row(
             Modifier.fillMaxWidth()
                 .clickable {
-                    vm.tab = 1
-                    vm.preview = next === d.calendarTomorrow.plan.blocks.first()
+                    if (action != null) vm.selectTab(2)
+                    else {
+                        vm.selectTab(1)
+                        vm.preview = next === d.calendarTomorrow.plan.blocks.first()
+                    }
                 }
                 .padding(horizontal = 17.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            KindGlyph(next.kind)
+            if (action == null) KindGlyph(next.kind) else Glyph(DayIcons.Vitality)
             Column(Modifier.weight(1f)) {
-                Label("接下来")
+                Label(if (action == null) "接下来" else "下一条提醒")
                 Text(
-                    next.title,
+                    action?.text ?: next.title,
                     fontSize = 17.sp,
                     lineHeight = 24.sp,
                     fontWeight = FontWeight.Bold,
@@ -269,8 +274,12 @@ private fun NowPanel(vm: Assistant, d: Dashboard, block: Block, next: Block, min
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(next.start.clock(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Label(next.length.duration())
+                Text(
+                    (action?.at ?: next.start).clock(),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (action == null) Label(next.length.duration())
             }
             Icon(
                 DayIcons.ChevronRight,
@@ -288,7 +297,6 @@ fun Home(vm: Assistant, d: Dashboard) {
     val offset = vm.now.offsetFrom(plan.date)
     val block = plan.current(offset) ?: plan.blocks.first()
     val next = plan.next(offset) ?: d.tomorrow.plan.blocks.first()
-    val calendar = d.calendarToday
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(15.dp),
@@ -308,145 +316,51 @@ fun Home(vm: Assistant, d: Dashboard) {
             )
         }
         NowPanel(vm, d, block, next, offset)
-        val measured = vm.board?.takeIf { it.plan == plan }
         EntryTile(vm)
-        ReminderSummary(vm, d)
         if (vm.board?.journal?.urgent == true) UrgentHint()
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionTitle("今日状态") { TextButton(onClick = { vm.tab = 2 }) { Text("查看详情") } }
-            Tile {
-                StateSummary(vm, d)
-                if (d.profile.activeKcalGoal != null && measured != null) {
-                    val advice = vm.ai.review?.takeIf { it.day == calendar.plan.date }?.result
-                    val workout = advice?.afterWork
-                    val message =
-                        if (workout != null)
-                            workout.description?.let { "${workout.start?.clock()} $it" }
-                                ?: advice.finding("EXERCISE")?.suggestion
-                        else null
-                    Item(
-                        "活动消耗",
-                        message
-                            ?: ActivityProgress(d.profile.activeKcalGoal, measured.activeKcal)
-                                .summary,
-                        DayIcons.DirectionsWalk,
-                        "查看",
-                        onClick = { vm.tab = 2 },
-                    )
-                }
-                val day = d.insight.today
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clickable { vm.show(Panel.BAND) }
-                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                ) {
-                    if (day == null) {
-                        Icon(DayIcons.Watch, null, Modifier.size(21.dp), tint = palette.primary)
-                        Text("华为手环", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.weight(1f))
-                        Label("连接或迁移记录")
-                    } else {
-                        Icon(DayIcons.Bedtime, null, Modifier.size(20.dp), tint = palette.primary)
-                        Text(
-                            day.sleepMinutes?.let { it.duration() } ?: "暂无时长",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1.2f),
-                        )
-                        Icon(
-                            DayIcons.DirectionsWalk,
-                            null,
-                            Modifier.size(20.dp),
-                            tint = palette.primary,
-                        )
-                        Text(
-                            day.steps?.let { "$it 步" } ?: "暂无步数",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Icon(
-                        DayIcons.ChevronRight,
-                        null,
-                        Modifier.size(17.dp),
-                        tint = palette.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        (plan.conflicts + plan.observations).forEach { Label(it) }
-        if (d.profile.privateApps.isNotEmpty()) {
-            Tile {
-                Item("管理私人应用", icon = DayIcons.DoNotDisturbOn, onClick = { vm.show(Panel.STOP) })
-            }
-        }
+        TodaySummary(vm, d)
+        plan.conflicts.firstOrNull()?.let { Label(it) }
         Spacer(Modifier.height(2.dp))
     }
 }
 
 @Composable
-private fun StateSummary(vm: Assistant, d: Dashboard) {
-    val record = d.calendarToday
-    val energy = record.changes.energy
-    val auto = energy == Energy.AUTO
-    val analysis = vm.ai.review?.takeIf { it.day == record.plan.date }?.result
-    val mind = analysis?.finding("MIND")
-    val previousMind =
-        vm.ai.latest["MIND"]?.takeIf { it.day == record.plan.date && vm.ai.settings.enabled }
-    val sleep = d.insight.today?.sleepMinutes?.let { "主睡眠 ${it.duration()}" }
-    var adjusting by remember(record.plan.date) { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun TodaySummary(vm: Assistant, d: Dashboard) {
+    val day = d.calendarToday.plan.date
+    val correction = d.calendarToday.changes.energy
+    val mind = vm.ai.review?.takeIf { it.day == day }?.result?.finding("MIND")
+    val recent = vm.ai.latest["MIND"]?.takeIf { it.day == day && vm.ai.settings.enabled }
+    val summary =
+        when {
+            correction != Energy.AUTO -> correction.label
+            mind != null -> mind.label
+            recent != null -> "${recent.minute.clock()} · ${recent.finding.label}"
+            else ->
+                vm.board?.journal?.alertness()?.change?.label
+                    ?: vm.board?.steps?.let { "$it 步" }
+                    ?: d.insight.today?.sleepMinutes?.let { "睡眠 ${it.duration()}" }
+                    ?: "查看详情"
+        }
+    Tile {
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable { vm.selectTab(2) }
+                .padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Glyph(DayIcons.Vitality)
+            Text("今日状态", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                when {
-                    vm.board?.journal?.urgent == true -> "请优先留意当前不适"
-                    !auto -> "今日修正 · ${energy.label}"
-                    mind != null -> "精神 · ${mind.label}"
-                    previousMind != null -> "精神 · ${previousMind.finding.label}"
-                    else -> vm.board?.journal?.alertness()?.change?.label ?: "今日记录"
-                },
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.primary,
+                summary,
+                Modifier.weight(1f),
+                color = palette.onSurfaceVariant,
+                fontSize = 14.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Label(
-                if (mind == null && previousMind != null)
-                    listOfNotNull(sleep, "上次判断 ${previousMind.minute.clock()}").joinToString(" · ")
-                else if (analysis != null)
-                    listOfNotNull(
-                            sleep,
-                            mind?.suggestion?.ifBlank { null } ?: analysis.action.label,
-                        )
-                        .joinToString(" · ")
-                else
-                    listOfNotNull(
-                            sleep,
-                            vm.ai.message
-                                ?: if (!vm.ai.settings.enabled) "档案 → OpenCode Go 可开启分析和提醒"
-                                else vm.board?.steps?.let { "今日 $it 步" } ?: "点开状态查看今天的记录",
-                        )
-                        .joinToString(" · ")
-            )
-        }
-        TextButton(onClick = { adjusting = !adjusting }) { Text(if (adjusting) "收起" else "修正") }
-    }
-    if (adjusting) {
-        Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            Segments(Energy.entries.map { it.label }, energy.ordinal) {
-                val selected = Energy.entries[it]
-                vm.run(onSaved = { adjusting = false }) {
-                    vm.app.engine.change(
-                        Edit(record.plan.date, record.changes.copy(energy = selected), "今日节奏已更新")
-                    )
-                }
-            }
+            Icon(DayIcons.ChevronRight, null, Modifier.size(18.dp), tint = palette.onSurfaceVariant)
         }
     }
-    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = palette.outlineVariant)
 }

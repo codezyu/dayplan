@@ -5,7 +5,6 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -36,10 +35,11 @@ class MainActivity : ComponentActivity() {
             if (result.resultCode == Activity.RESULT_OK) finishMigration()
             else vm.say("已取消迁移，原记录保持不变")
         }
+    private var syncOnGrant = false
     private val bluetooth =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             vm.refreshSources()
-            if (permitted(false)) connectWrist(true) else vm.say("记录已保留。连接手环需要允许附近设备。")
+            if (permitted(false)) connectWrist(syncOnGrant) else vm.say("记录已保留。连接手环需要允许附近设备。")
         }
     private val permission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
@@ -106,7 +106,6 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 vm.load()
-                connectWrist(false)
                 while (isActive) {
                     vm.tick()
                     refreshOutdoor(false)
@@ -130,14 +129,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enter(intent: Intent) {
+        if (intent.action == WATER_ENTRY) {
+            val day =
+                runCatching { LocalDate.parse(intent.getStringExtra("date")) }.getOrNull() ?: return
+            val id =
+                intent.getStringExtra("id")?.takeIf { it.startsWith("care-") && "WATER" in it }
+                    ?: return
+            vm.drinkPrompt = DrinkPrompt(day, id)
+            intent.action = null
+            return
+        }
         intent.getStringExtra("apps")?.let {
-            vm.tab = 0
-            vm.panel =
-                when (it) {
-                    "stop" -> Panel.STOP
-                    "open" -> Panel.OPEN
-                    else -> null
-                }
+            vm.selectTab(0)
+            vm.show(null)
+            vm.show(privatePanel(it))
         }
     }
 
@@ -164,15 +169,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun connectWrist(explicit: Boolean) {
+    fun connectWrist(sync: Boolean) {
         val band = vm.app.wrist
         if (band.state.value.address == null) return
         if (!permitted(false)) {
-            if (explicit) bluetooth.launch(requiredPermissions(false))
+            syncOnGrant = sync
+            bluetooth.launch(requiredPermissions(false))
             return
         }
         band.connection.refresh()
-        if (explicit || (band.state.value.onOpen && band.needsRefresh())) {
+        if (sync) {
             vm.app.scope.launch { if (!band.state.value.occupied) band.sync(background = true) }
         }
     }
@@ -202,9 +208,7 @@ class MainActivity : ComponentActivity() {
 
     fun openApp(pkg: String, stop: Boolean) {
         if (pkg !in (vm.data?.profile?.privateApps ?: emptySet())) return
-        if (stop)
-            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
-        else packageManager.getLaunchIntentForPackage(pkg)?.let { open(it) } ?: vm.say("未找到应用")
+        privateIntent(pkg, stop)?.let { open(it) } ?: vm.say("未找到应用")
     }
 }
 
@@ -246,6 +250,20 @@ class Assistant(application: Application) : AndroidViewModel(application) {
     var toast by mutableStateOf<String?>(null)
     internal var ai by mutableStateOf(app.engine.analysis.state.value)
     internal var board by mutableStateOf<DailyBoard?>(null)
+    internal var drinkPrompt by mutableStateOf<DrinkPrompt?>(null)
+
+    internal fun quickWater(ml: Int, prompt: DrinkPrompt? = null) {
+        run(
+            close = false,
+            onSaved = {
+                drinkPrompt = null
+                refreshSources()
+            },
+        ) {
+            app.engine.quickWater(ml, prompt)
+        }
+    }
+
     internal var outdoorRevision by mutableIntStateOf(0)
     internal var sourceRevision by mutableIntStateOf(0)
         private set
@@ -260,6 +278,12 @@ class Assistant(application: Application) : AndroidViewModel(application) {
 
     fun refreshSources() {
         sourceRevision++
+    }
+
+    fun selectTab(index: Int) {
+        tab = index
+        preview = false
+        if (index == 2) refreshSources()
     }
 
     private suspend fun sense(stamp: LocalDateTime, previous: PlatformTotals?): BodySources {
@@ -379,14 +403,19 @@ class Assistant(application: Application) : AndroidViewModel(application) {
         toast = message
     }
 
-    private var fromReminders = false
+    private val backStack = ArrayDeque<Panel>()
 
     fun closePanel() {
-        show(if (fromReminders) Panel.REMINDERS else null)
+        panel = backStack.removeLastOrNull()
+        error = null
+        followUp = null
     }
 
     fun show(target: Panel?, question: String? = null) {
-        fromReminders = panel == Panel.REMINDERS && target != null && target != Panel.REMINDERS
+        if (target == null) backStack.clear()
+        else if (target in backStack) {
+            while (backStack.removeLast() != target) {}
+        } else panel?.takeIf { it != target }?.let(backStack::addLast)
         followUp = question
         error = null
         panel = target

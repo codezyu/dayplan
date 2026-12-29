@@ -66,7 +66,9 @@ internal fun BodyOverview(vm: Assistant, d: Dashboard, board: DailyBoard) {
         } ?: cards.values.firstOrNull { it.judged != null && it.judged == last }
     val title =
         review?.result?.action?.label
-            ?: if (focus != null) "${focus.domain.shortName()} · ${focus.headline}" else "今日身体记录"
+            ?: if (focus == null) "今日身体记录"
+            else if (focus.headline.startsWith(focus.domain.shortName())) focus.headline
+            else "${focus.domain.shortName()} · ${focus.headline}"
     val caption =
         when {
             review != null -> "AI 身体分析 · ${review.minute.clock()}"
@@ -249,6 +251,24 @@ private fun BodySheet(vm: Assistant, display: BodyDisplay, board: DailyBoard, cl
                         color = palette.onPrimaryContainer,
                         lineHeight = 22.sp,
                     )
+                }
+            }
+            if (part.id == "MIND") {
+                val today = vm.data?.calendarToday
+                if (today != null) {
+                    SectionTitle("修正今日精神状态")
+                    Segments(Energy.entries.map { it.label }, today.changes.energy.ordinal) { index
+                        ->
+                        vm.run(close = false, onSaved = close) {
+                            vm.app.engine.change(
+                                Edit(
+                                    today.plan.date,
+                                    today.changes.copy(energy = Energy.entries[index]),
+                                    "今日节奏已更新",
+                                )
+                            )
+                        }
+                    }
                 }
             }
             val settingsDisabled = !vm.ai.settings.enabled || !vm.ai.settings.inScope(part.id)

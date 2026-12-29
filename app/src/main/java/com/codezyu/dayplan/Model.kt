@@ -79,6 +79,7 @@ data class Profile(
     val breakfast: Int = defaultBreakfast(wake, lunch),
     val dinner: Int = defaultDinner(wake, resume, bed),
     val activeKcalGoal: Int? = null,
+    val quickWaterMl: Int? = null,
 ) {
     val night
         get() = if (bed <= wake) bed + DAY else bed

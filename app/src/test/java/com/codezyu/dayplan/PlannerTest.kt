@@ -189,6 +189,42 @@ class PlannerTest {
     }
 
     @Test
+    fun privateApplicationsShareOneStartAndEndCueWithTheTimeline() {
+        val messages = Block("inbox", Kind.INBOX, 740, 750, notify = true)
+        val next = Block("lunch", Kind.LUNCH, 750, 780, notify = true)
+        val current = Plan(date, listOf(messages, next), Pace.USUAL)
+        val selected = p.copy(managed = setOf("one", "office"), officeApps = setOf("office"))
+        assertEquals(setOf("one"), selected.privateApps)
+        val list = current.cues(selected, emptyMap())
+        assertEquals(listOf(740, 750), list.map { it.at })
+        assertEquals(listOf("open", "stop"), list.map { it.apps })
+        assertTrue(list.first().title.contains("打开"))
+        assertTrue(list.last().title.contains("关闭"))
+        assertTrue(list.last().body.contains("午餐"))
+        assertEquals(Panel.STOP, privatePanel(list.last().apps))
+        assertEquals(Panel.OPEN, privatePanel(list.first().apps))
+        assertEquals(1, current.cues(selected, mapOf("inbox" to Response.SKIP)).size)
+        assertTrue(
+            current.cues(selected.copy(officeApps = selected.managed), emptyMap()).none {
+                it.apps.isNotEmpty()
+            }
+        )
+    }
+
+    @Test
+    fun oldPreferencesAskOnceAndDoNotSupplyAnInventedDrink() {
+        val original = p.json().apply { remove("quickWaterMl") }
+        assertNull(profileFrom(original).quickWaterMl)
+        val next = profileFrom(p.copy(quickWaterMl = 175).json())
+        assertEquals(175, next.quickWaterMl)
+        assertEquals("已喝 175 ml", drinkButton(next.quickWaterMl))
+        assertEquals(
+            "已喝水",
+            drinkButton(profileFrom(next.copy(quickWaterMl = null).json()).quickWaterMl),
+        )
+    }
+
+    @Test
     fun notificationRules() {
         assertNull(plan.due(p, emptyMap(), 601, pause.id))
         assertNotNull(plan.due(p, emptyMap(), 595, pause.id))

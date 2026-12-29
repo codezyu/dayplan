@@ -62,7 +62,8 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
         scanJob=scope.launch{band.scan()}
     }
     fun runSync(){
-        job=scope.launch {band.sync()}
+        val reason=if(page==Page.SLEEP) HealthRefresh.SLEEP else HealthRefresh.MANUAL
+        job=scope.launch {band.sync(reason=reason)}
     }
     var scanIntent by rememberSaveable {mutableStateOf(false)}
     val grant=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){
@@ -82,11 +83,9 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
         val observer=LifecycleEventObserver { _,event->
             if(event==Lifecycle.Event.ON_RESUME) band.connection.refresh()
             if(event==Lifecycle.Event.ON_START){
-                band.connection.refresh()
                 val today=LocalDate.now().toEpochDay()
                 if(dayNumber==previousToday) dayNumber=today
                 previousToday=today
-                if(band.state.value.onOpen && ctx.permitted(false) && band.needsRefresh() && page in sections)runSync()
             }
         }
         lifecycle.lifecycle.addObserver(observer)
@@ -115,7 +114,7 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
                             if(s.power!=null)Caption("${s.power}%  ")
                             IconButton({connect(false)},Modifier.size(42.dp).background(scheme.surface,CircleShape),enabled=!s.occupied){
                                 if(s.occupied) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
-                                else Icon(Icons.Rounded.Sync,"立即同步",tint=accent)
+                                else Icon(Icons.Rounded.Sync,if(page==Page.SLEEP)"补读睡眠" else "立即同步",tint=accent)
                             }
                         }else IconButton({go(Page.PAIR)},Modifier.size(42.dp).background(scheme.surface,CircleShape)){
                             Icon(Icons.Rounded.Add,"添加手环",tint=accent)

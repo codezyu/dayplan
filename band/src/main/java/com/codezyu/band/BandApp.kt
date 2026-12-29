@@ -43,7 +43,7 @@ class SyncWorker(ctx:Context,params:WorkerParameters):CoroutineWorker(ctx,params
     override suspend fun doWork():Result {
         val band=(applicationContext as BandHost).wrist
         if(band.state.value.period==0 || !applicationContext.permitted(false)) return Result.success()
-        if(band.needsRefresh()) band.sync(background=true)
+        band.sync(background=true, reason=HealthRefresh.SCHEDULED)
         return Result.success()
     }
 }
@@ -66,6 +66,7 @@ data class BandState(
     val needsControlAccess get()=controlError!=null || edits.failures.values.any { it.isControlDenial() }
     fun has(service:Int,cmd:Int)=features.contains(service*256+cmd)
     fun has(key:Setting)=has(key.service,key.command)
+    val acceptsOwner get()=features.isEmpty() || (has(0x1a,5) && has(0x1a,6))
 }
 
 class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWorker.schedule(app)}){
@@ -75,9 +76,10 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     internal val faceLibrary by lazy { FaceLibrary(app) }
     internal val weather by lazy { WeatherSync(app) }
     private val ble=AndroidBle(app)
+    private val refreshes=HealthSyncCoordinator()
     val connection by lazy { BandConnection(app,this) }
     private val current=MutableStateFlow(readState())
-    private val sessions=SessionGate<Session> { session->
+    private val sessions=SessionGate<Session>(reusable={ it.reusable() }) { session->
         current.update { it.copy(connected=false) }
         session.link.disconnect()
     }
@@ -116,12 +118,10 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
             PeriodicWorkRequestBuilder<SyncWorker>(s.period.toLong(),TimeUnit.HOURS)
                 .setInitialDelay(s.period.toLong(),TimeUnit.HOURS).build())
     }
-    fun needsRefresh()=state.value.let {
-        it.address!=null && !it.occupied && System.currentTimeMillis()-store.lastActivityCheck>15*60_000L
-    }
 
     /** The imported device is now local. Refresh the previously created UI and link objects. */
     fun afterImport() {
+        store.resetChecks()
         current.value=readState().copy(revision=current.value.revision+1)
         connection.reload()
         weather.enable(prefs.getBoolean("weather",false))
@@ -178,7 +178,9 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
                 withContext(Dispatchers.Main.immediate) { connection.refresh() }
             }
             val owner=requestedOwner ?: storedOwner(address)
-            session.identify(owner,chosen?.name ?: state.value.name)
+            val prior=state.value
+            session.identify(owner,chosen?.name ?: prior.name,
+                expandFirst=first || prior.features.isEmpty() || prior.has(1,0x37))
             val features=session.commands.flatMap { (s,commands)->commands.map { s*256+it } }.toSet()
             synchronized(this@Band) {
                 if(state.value.address!=address) throw CancellationException("配对已移除")
@@ -202,7 +204,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
             current.update { it.copy(busy=true,verifying=true,message="正在检查手环控制权限…",
                 failed=false,verification=null) }
             try {
-                if(owner!=null || live?.ownerError!=null) discard()
+                if(owner!=null || live?.ownerError!=null || state.value.needsControlAccess) discard()
                 val session=acquire { openSession(null,true,owner) }
                 session.ownerError?.let { throw BandError(it) }
                 val check=session.checkControls()
@@ -210,18 +212,15 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
                     (app.applicationContext as BandHost).protectBandOwner(owner.number) else null
                 synchronized(this@Band) {
                     if(state.value.address!=address) return@synchronized
-                    val next=state.value.edits.checked(check.alarms!=null,check.faces!=null)
+                    // The new per-command result supersedes the old rejection, even on timeout.
+                    val next=state.value.edits.checked(alarms=true,faces=true)
                     pair.edit().putString("edits",next.encode()).apply {
                         if(protected!=null && owner!=null) putString("ownerDevice",address)
                             .putString("ownerNumber",protected).putBoolean("ownerAgreements",owner.agreements)
                     }.apply()
                     current.update { it.copy(edits=next,alarms=check.alarms ?: it.alarms,
                         faces=check.faces ?: it.faces,ownerSaved=protected!=null || it.ownerSaved,
-                        controlError=when {
-                            check.denied -> CONTROL_DENIED
-                            check.verified -> null
-                            else -> it.controlError
-                        },
+                        controlError=if(check.denied) CONTROL_DENIED else null,
                         verification=check.description + if(protected!=null)"，已在本机保存原账号 ID" else "",
                         message="",failed=false) }
                 }
@@ -262,21 +261,22 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     internal suspend fun <T> onSession(session:Session,action:suspend Session.()->T):T? =
         sessions.onSession(session,action)
 
-    private suspend fun perform(chosen:Peripheral?=null, editing:Boolean=false, health:Boolean=false,
-                                action:suspend Session.(List<String>)->String) =
+    private suspend fun perform(chosen:Peripheral?=null, editing:Boolean=false, refresh:HealthRefresh?=null,
+                                action:suspend Session.(SyncReport?)->String) =
         withContext(Dispatchers.IO) { sessions.access(keep={connection.keepLink}) {
+        val health=refresh!=null
         if(chosen==null && state.value.address==null) return@access
         current.update {it.copy(busy=true,failed=false,message=if(live!=null)"正在处理…" else "正在连接手环…",found=emptyList())}
         try {
             val session=acquire { openSession(chosen,editing || connection.keepLink) }
-            val missing=if(health) session.fetchHealth(store) {
+            val result=if(health) session.fetchHealth(store,refresh==HealthRefresh.SLEEP) {
                 discard()
                 acquire { openSession(null,true) }
-            } else emptyList()
-            if(health) current.update { it.copy(healthIncomplete="睡眠" in missing || "科学睡眠" in missing) }
+            } else null
+            if(result!=null && result.checkedSleep) current.update { it.copy(healthIncomplete=result.sleepIncomplete) }
             val active=live
-            if(active==null) feedback("部分完成，未读取${missing.joinToString("、")}。重新连接未成功。",true)
-            else feedback(active.action(missing))
+            if(active==null) feedback("${result?.description.orEmpty()}。重新连接未成功。",true)
+            else feedback(active.action(result))
         } catch(e:CancellationException) {
             if(health) discard()
             if(editing) resetActive()
@@ -300,12 +300,21 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         }
     } }
 
-    suspend fun sync(chosen:Peripheral?=null,background:Boolean=false)=coroutineScope {
+    suspend fun sync(chosen:Peripheral?=null,background:Boolean=false,
+                     reason:HealthRefresh=HealthRefresh.MANUAL) {
+        val request=if(chosen!=null) HealthRefresh.PAIR else reason
+        refreshes.run(request,{state.value},{store.lastActivityCheck}) {
+            if(chosen!=null && chosen.address!=state.value.address) store.resetChecks()
+            syncHealth(chosen,background,request)
+        }
+    }
+
+    private suspend fun syncHealth(chosen:Peripheral?,background:Boolean,request:HealthRefresh)=coroutineScope {
         val forecast=if(weather.enabled) async { weather.load(background) } else null
         var retained:Session?=null
         try {
-            perform(chosen,health=true) { missing->
-                val health=if(missing.isEmpty()) "同步完成" else "部分完成，未读取${missing.joinToString("、")}"
+            perform(chosen,refresh=request) { result->
+                val health=requireNotNull(result).description
                 if(forecast!=null){
                     // Do not hold the shared BLE session while waiting for a slow location/network fix.
                     if(connection.keepLink && !forecast.isCompleted) retained=this
@@ -466,6 +475,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     @Synchronized fun forget(){
         if(current.value.occupied) return
         connection.clearReminders()
+        store.resetChecks()
         pair.edit().clear().apply()
         store.calibration=null
         current.value=readState()

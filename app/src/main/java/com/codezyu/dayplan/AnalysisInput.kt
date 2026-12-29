@@ -265,7 +265,7 @@ internal object AnalysisInput {
                 )
             markers.addAll(
                 listOf(
-                    today,
+                    today?.copy(lastSync = null),
                     i.metrics,
                     pulseTime,
                     frame.band.hours.hashCode(),

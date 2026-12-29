@@ -50,7 +50,7 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
         }
         val wrist by vm.app.wrist.state.collectAsStateWithLifecycle()
         val relay by vm.app.wrist.connection.state.collectAsStateWithLifecycle()
-        SectionTitle("助手与提醒")
+        SectionTitle("管理与配置")
         Tile {
             Item(
                 "提醒设置",
@@ -76,6 +76,13 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
                 onClick = { vm.show(Panel.AI) },
             )
             Item("数据来源", "管理用屏、聆听和环境权限", DayIcons.Tune, onClick = { vm.show(Panel.SOURCES) })
+            Item(
+                "应用管理",
+                if (p.privateApps.isEmpty()) "集中看消息、关闭私人应用和办公名单"
+                else "${p.privateApps.size} 个私人应用 · ${p.officeApps.size} 个办公应用",
+                DayIcons.GridView,
+                onClick = { vm.show(Panel.APPS) },
+            )
         }
         SectionTitle("我的日常")
         Tile {
@@ -97,18 +104,12 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
         Tile {
             Item(
                 "更多设置",
-                "应用管理、近期记录与本机数据",
+                "近期记录与本机数据",
                 DayIcons.GridView,
                 end = if (more) "收起" else "展开",
                 onClick = { more = !more },
             )
             if (more) {
-                Item(
-                    "应用管理",
-                    "${p.privateApps.size} 个私人应用 · ${p.officeApps.size} 个办公应用",
-                    DayIcons.GridView,
-                    onClick = { vm.show(Panel.APPS) },
-                )
                 Item("近期记录", "最近两周的休息与调整", DayIcons.History, onClick = { vm.show(Panel.HISTORY) })
                 TextButton(onClick = { vm.show(Panel.CLEAR) }) {
                     Text("清除本机档案和记录", color = palette.error)

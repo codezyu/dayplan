@@ -262,19 +262,32 @@ fun Preferences(vm: Assistant, d: Dashboard) {
     var target by rememberSaveable {
         mutableStateOf(d.profile.activeKcalGoal?.toString().orEmpty())
     }
-    val valid = target.isBlank() || (target.toIntOrNull() ?: 0) > 0
+    var water by rememberSaveable { mutableStateOf(p.quickWaterMl?.toString().orEmpty()) }
+    val valid =
+        (target.isBlank() || (target.toIntOrNull() ?: 0) > 0) &&
+            (water.isBlank() || (water.toIntOrNull() ?: 0) > 0)
     PanelPage(
         "生活偏好",
         vm,
         {
             WideButton("保存偏好", !vm.busy && valid) {
-                vm.run { vm.app.engine.setProfile(p.copy(activeKcalGoal = target.toIntOrNull())) }
+                vm.run {
+                    vm.app.engine.setProfile(
+                        p.copy(
+                            activeKcalGoal = target.toIntOrNull(),
+                            quickWaterMl = water.toIntOrNull(),
+                        )
+                    )
+                }
             }
         },
     ) {
         Label("只选择与你有关的项目。未知的信息保留为空，具体安排可随时调整。")
         SectionTitle("健康建议")
         Tile {
+            WaterAmountField(water, false, Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                water = it
+            }
             var menu by remember { mutableStateOf(false) }
             Box {
                 Item("年龄范围", end = p.age.label, onClick = { menu = true })

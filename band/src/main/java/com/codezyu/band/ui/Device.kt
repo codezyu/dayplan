@@ -196,7 +196,7 @@ internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
             Switch(mode.keepConnected,band.connection::keepConnected)
         })
         DividerLine()
-        LineItem("打开时同步","上次活动同步超过 15 分钟后增量读取",tail={
+        LineItem("打开时同步","回到日序时按需增量读取，15 分钟内不重复自动同步",tail={
             Switch(s.onOpen,{band.options(onOpen=it)})
         })
     }

@@ -74,19 +74,14 @@ internal fun WristControls(vm: Assistant, activity: MainActivity) {
             end = "设备",
             onClick = { activity.wristPage("DEVICE") },
         )
-        if (paired) {
-            RowSwitch("日序提醒发到手环", relay.localReminders, "经蓝牙直发，不读取其他应用的通知") {
-                band.connection.setLocalReminders(it)
-                if (it && !permitted) activity.connectWrist(true)
-            }
-            if (relay.localReminders)
-                Item(
-                    "提醒设置",
-                    reminderRoute(vm.data?.profile?.reminders == true, vm.notifications, relay),
-                    end = "测试",
-                    onClick = { vm.show(Panel.REMINDERS) },
-                )
-        }
+        if (paired)
+            Item(
+                "提醒设置",
+                reminderRoute(vm.data?.profile?.reminders == true, vm.notifications, relay),
+                DayIcons.Forum,
+                end = "设置与测试",
+                onClick = { vm.show(Panel.REMINDERS) },
+            )
         Item("睡眠详情", "睡眠区间、分期及趋势", DayIcons.Bedtime, onClick = { activity.wristPage("SLEEP") })
         Item(
             "手环健康记录",

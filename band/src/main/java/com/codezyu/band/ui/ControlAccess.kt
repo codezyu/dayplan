@@ -46,23 +46,31 @@ import kotlinx.coroutines.launch
                     Caption(s.message)
                 } else {
                     if(result!=null) Caption(result,color=ink)
-                    val firstCheck=denied && result==null && !s.ownerSaved
                     if(denied) Caption(when {
-                        firstCheck -> "已配对，手环拒绝了部分操作。先试读闹钟与表盘，不改变手环设置。"
+                        result==null -> "将使用现有配对重连，分别读取闹钟和表盘，不改动手环上的数据。"
+                        !s.acceptsOwner -> "手环未报告账号核对功能。请保留配对，已同步的记录仍可查看。"
                         s.ownerSaved -> "请核对原账号和手环上的提示。若提示账号不一致，请取消，保留手环数据。"
-                        else -> "用原华为账号的数字 ID 核对后再检查。暂时找不到时请保留配对，已有数据仍可查看。"
+                        else -> "健康同步和设备控制分别授权。可保留现有配对。仅在确认原账号时核对 ID。"
                     })
-                    if(firstCheck) Primary("检查控制权限",!s.occupied) { scope.launch { band.verifyControls() } }
-                    else if(denied) Primary("核对原账号",!s.occupied) { dialog=true }
+                    Primary(when {
+                        result==null -> "检查控制权限"
+                        denied -> "重连并检查"
+                        else -> "重新检查"
+                    },!s.occupied) { scope.launch { band.verifyControls() } }
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                        if(firstCheck) TextButton({dialog=true},enabled=!s.occupied){Text("核对原账号")}
-                        else TextButton({scope.launch { band.verifyControls() }},enabled=!s.occupied){ Text("重新检查") }
+                        if(denied && s.acceptsOwner) TextButton({dialog=true},enabled=!s.occupied){Text("核对原账号")}
                         if(reason!=null || s.ownerSaved)
                             TextButton({details=!details}){Text(if(details)"收起" else "详情")}
                         if(!denied) TextButton({band.dismissVerification()}){Text("完成")}
                     }
                     if(details) {
-                        if(reason!=null) Caption(if(reason.isControlDenial()) "手环返回无权限（100004）" else reason)
+                        if(reason!=null && (result==null || !reason.isControlDenial()))
+                            Caption(if(reason.isControlDenial()) "手环返回无权限（100004）" else reason)
+                        Caption("原账号核对 · "+when {
+                            s.features.isEmpty() -> "设备能力未读取"
+                            s.acceptsOwner -> "手环支持"
+                            else -> "手环未报告支持"
+                        })
                         if(s.ownerSaved) OwnerCommands(band,s){dialog=true}
                     }
                 }

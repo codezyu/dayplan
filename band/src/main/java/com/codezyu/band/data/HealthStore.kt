@@ -2,6 +2,8 @@ package com.codezyu.band.data
 
 import android.content.Context
 import android.net.Uri
+import com.codezyu.band.ble.HealthChecks
+import com.codezyu.band.ble.HealthRead
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -66,6 +68,12 @@ class HealthStore(private val app: Context) {
     // The old activityCheck could describe a database with partially published pages.
     val lastActivityCheck: Long
         get() = history.getLong("activityBatchCheck",0)
+    internal val checks get()=HealthChecks(history.getLong("sleepChecked",0),
+        history.getLong("fileChecked",0),history.getLong("stressChecked",0))
+
+    internal fun resetChecks() {
+        history.edit().remove("sleepChecked").remove("fileChecked").remove("stressChecked").apply()
+    }
     val lastChange:Long
         get()=history.getLong("lastChange",lastSync)
 
@@ -82,16 +90,22 @@ class HealthStore(private val app: Context) {
         BandCore.run(file, "ingest", batch.toString())
     }
 
-    internal fun publish(batch:JSONObject,checkedThrough:Long?,complete:Boolean) {
-        synchronized(BandCore) {
-            ingest(batch)
+    internal fun publish(read:HealthRead):Int {
+        val changes=synchronized(BandCore) {
+            val saved=JSONObject(BandCore.run(file,"ingest",read.batch.toString()))
             history.edit().apply {
                 putLong("lastChange",System.currentTimeMillis())
-                if(checkedThrough!=null) putLong("activityBatchCheck",checkedThrough)
-                if(complete) putLong("lastSync",System.currentTimeMillis())
+                read.activityAt?.let { putLong("activityBatchCheck",it) }
+                read.calibration?.let { putString("stress-calibration",it) }
+                putLong("sleepChecked",read.checks.sleep)
+                putLong("fileChecked",read.checks.sleepFile)
+                putLong("stressChecked",read.checks.stress)
+                if(read.complete) putLong("lastSync",System.currentTimeMillis())
             }.apply()
+            saved.getInt("stages")
         }
         (app.applicationContext as? com.codezyu.band.BandHost)?.onBandHealthChanged()
+        return changes
     }
 
     fun load(day: LocalDate, count: Int = 30): Snapshot {
@@ -119,6 +133,7 @@ class HealthStore(private val app: Context) {
             }
             synchronized(BandCore) {
                 BandCore.run(file,"restore",tmp.path)
+                resetChecks()
                 history.edit().remove("lastSync").remove("activityBatchCheck").putLong("lastChange",System.currentTimeMillis()).apply()
             }
             (app.applicationContext as? com.codezyu.band.BandHost)?.onBandHealthChanged()

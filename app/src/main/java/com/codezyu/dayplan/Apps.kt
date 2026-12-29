@@ -1,6 +1,9 @@
 package com.codezyu.dayplan
 
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -21,6 +24,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private data class AppEntry(val id: String, val title: String)
+
+internal fun privatePanel(action: String) =
+    when (action) {
+        "open" -> Panel.OPEN
+        "stop" -> Panel.STOP
+        else -> null
+    }
+
+internal fun Context.privateIntent(pkg: String, stop: Boolean): Intent? =
+    if (stop) Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+    else packageManager.getLaunchIntentForPackage(pkg)
+
+/** Only an explicit tap opens an application or its system settings. */
+internal fun Context.reminderIntent(action: String, profile: Profile?): Intent {
+    val target = privatePanel(action)
+    val only = profile?.privateApps?.singleOrNull()
+    if (only != null && target != null)
+        privateIntent(only, target == Panel.STOP)?.let {
+            return it
+        }
+    return Intent(this, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        .putExtra("apps", action)
+}
 
 @Composable
 fun Apps(vm: Assistant, activity: MainActivity, d: Dashboard) {
@@ -48,21 +75,18 @@ fun Apps(vm: Assistant, activity: MainActivity, d: Dashboard) {
     var filter by remember { mutableIntStateOf(0) }
     if (!editing) {
         val stop = vm.panel == Panel.STOP
-        PanelPage(if (stop) "停止私人应用" else "集中看消息", vm) {
-            Label("点“打开”主动查看。点“去停止”进入系统应用详情，再由你确认结束运行。办公应用不会出现在这里。")
-            apps
-                ?.filter { it.id in d.profile.privateApps }
-                ?.forEach { item ->
-                    Tile {
-                        Item(item.title) {
-                            TextButton(onClick = { activity.openApp(item.id, false) }) {
-                                Text("打开")
-                            }
-                            TextButton(onClick = { activity.openApp(item.id, true) }) {
-                                Text("去停止")
-                            }
-                        }
-                    }
+        PanelPage(if (stop) "关闭私人应用" else "集中看消息", vm) {
+            Label(if (stop) "选择应用，在系统详情中确认停止。办公应用不会列在这里。" else "选择要查看的应用，结束时日序会提醒关闭。")
+            val privateItems = apps?.filter { it.id in d.profile.privateApps }
+            if (privateItems == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else if (privateItems.isEmpty()) Label("目前没有可以操作的私人应用。")
+            else
+                Tile {
+                    for (item in privateItems) Item(
+                        item.title,
+                        end = if (stop) "去停止" else "打开",
+                        onClick = { activity.openApp(item.id, stop) },
+                    )
                 }
             TextButton(onClick = { vm.show(Panel.APPS) }) { Text("编辑应用名单") }
         }
@@ -73,10 +97,24 @@ fun Apps(vm: Assistant, activity: MainActivity, d: Dashboard) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.show(null) }) { Icon(Icons.Rounded.Close, "关闭") }
+            IconButton(onClick = vm::closePanel) { Icon(Icons.Rounded.Close, "关闭") }
             Text("应用管理", fontWeight = FontWeight.Bold, fontSize = 21.sp)
         }
-        Label("选中私人应用后，日序会安排集中查看和停止提醒。办公应用始终保留。未选择的应用不受影响。")
+        Label("集中看消息时提醒打开，结束时提醒关闭。办公应用始终保留。")
+        if (d.profile.privateApps.isNotEmpty() && p == d.profile) {
+            val now = vm.now.offsetFrom(d.today.plan.date)
+            val cue =
+                d.today.plan.cues(p, d.responses).firstOrNull {
+                    it.at > now && it.apps.isNotEmpty()
+                }
+            if (!p.reminders || !vm.notifications)
+                TextButton({ vm.show(Panel.REMINDERS) }) { Text("开启手机提醒") }
+            else cue?.let { Label("下一条 · ${it.at.clock()}  ${it.title}", color = palette.primary) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton({ vm.show(Panel.OPEN) }, Modifier.weight(1f)) { Text("打开查看") }
+                OutlinedButton({ vm.show(Panel.STOP) }, Modifier.weight(1f)) { Text("去关闭") }
+            }
+        }
         Segments(listOf("私人 · ${p.privateApps.size}", "办公 · ${p.officeApps.size}"), filter) {
             filter = it
         }

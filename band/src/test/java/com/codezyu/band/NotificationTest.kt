@@ -8,6 +8,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NotificationTest {
+    @Test fun anExpiredLinkIsReplacedBeforeAnyUserOperation()=runBlocking {
+        val events=mutableListOf<String>()
+        val gate=SessionGate<String>(reusable={ it!="old" }) { events+="close $it" }
+        gate.access({true}) { acquire { "old" } }
+        gate.access({true}) {
+            val fresh=acquire { events+="connect"; "new" }
+            events+="use $fresh"
+        }
+        assertNull(gate.onSession("old") { events+="sent twice"; true })
+        assertEquals(listOf("close old","connect","use new"),events)
+    }
     private val messages="demo.messages"
     private val allowed=ForwardingOptions(enabled=true,packages=setOf(messages))
     private val details=allowed.copy(showContent=true)

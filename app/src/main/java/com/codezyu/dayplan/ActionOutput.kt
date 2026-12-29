@@ -384,7 +384,7 @@ internal class ActionOutput(private val app: DayApp) {
         state.next = listOfNotNull(next?.at, state.reviewAt?.takeIf { it < p.night }).minOrNull()
         db.saveNotificationState(state)
         if (message != null) {
-            app.alarms.post(day, message)
+            app.alarms.post(day, message, p)
             if (due != null && !urgent) state.lastId?.let { db.offered(day, it, due.kinds.first()) }
         }
         return next

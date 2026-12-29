@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 private const val CHANNEL = "schedule"
 private const val REMIND = "com.codezyu.dayplan.REMIND"
 private const val FEEDBACK = "com.codezyu.dayplan.FEEDBACK"
+internal const val WATER_ENTRY = "com.codezyu.dayplan.WATER_ENTRY"
 private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
 class Reminders(private val context: Context) {
@@ -100,7 +101,7 @@ class Reminders(private val context: Context) {
         )
     }
 
-    fun post(date: LocalDate, cue: Cue): Boolean {
+    fun post(date: LocalDate, cue: Cue, profile: Profile? = null): Boolean {
         if (
             Build.VERSION.SDK_INT >= 33 &&
                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -109,6 +110,7 @@ class Reminders(private val context: Context) {
             return false
         if (!available()) return false
         val test = cue.id == "test"
+        val quickWaterMl = profile?.quickWaterMl
         val slot = if (test) 2 else 1
         val posted = System.currentTimeMillis()
         val lifetime = if (test) 120_000L else 600_000L
@@ -119,9 +121,7 @@ class Reminders(private val context: Context) {
             PendingIntent.getActivity(
                 context,
                 if (test) 2 else 0,
-                Intent(context, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    .putExtra("apps", cue.apps),
+                context.reminderIntent(cue.apps, profile),
                 FLAGS,
             )
         val builder =
@@ -138,16 +138,37 @@ class Reminders(private val context: Context) {
         val care = cue.id.startsWith("care-")
         if (cue.item?.fixed == false || care || cue.waterFeedbackId != null) {
             fun button(response: Response, text: String, id: String = cue.id) {
+                val drinking = response == Response.DONE && id.startsWith("care-") && "WATER" in id
+                if (drinking && quickWaterMl == null) {
+                    val first =
+                        Intent(context, MainActivity::class.java)
+                            .setAction(WATER_ENTRY)
+                            .addFlags(
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            )
+                            .putExtra("date", date.toString())
+                            .putExtra("id", id)
+                    builder.addAction(
+                        Notification.Action.Builder(
+                                null,
+                                drinkButton(null),
+                                PendingIntent.getActivity(context, 20, first, FLAGS),
+                            )
+                            .build()
+                    )
+                    return
+                }
                 val cmd =
                     Intent(context, PlannerReceiver::class.java)
                         .setAction(FEEDBACK)
                         .putExtra("date", date.toString())
                         .putExtra("id", id)
                         .putExtra("response", response.name)
+                if (drinking) cmd.putExtra("waterMl", quickWaterMl ?: 0)
                 builder.addAction(
                     Notification.Action.Builder(
                             null,
-                            text,
+                            if (drinking) drinkButton(quickWaterMl) else text,
                             PendingIntent.getBroadcast(
                                 context,
                                 if (id != cue.id) 19 else 10 + response.ordinal,
@@ -193,7 +214,14 @@ class PlannerReceiver : BroadcastReceiver() {
                         val action =
                             intent.getStringExtra("response")?.let { Response.valueOf(it) }
                                 ?: return@launch
-                        val outcome = app.engine.respond(LocalDate.parse(date), slot, action, now)
+                        val outcome =
+                            app.engine.respond(
+                                LocalDate.parse(date),
+                                slot,
+                                action,
+                                now,
+                                intent.getIntExtra("waterMl", 0).takeIf { it > 0 },
+                            )
                         if (outcome.error != null)
                             app.alarms.post(
                                 day,

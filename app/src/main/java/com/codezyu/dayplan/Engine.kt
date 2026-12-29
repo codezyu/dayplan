@@ -464,11 +464,34 @@ internal constructor(
     }
 
     @Synchronized
+    internal fun quickWater(
+        ml: Int,
+        prompt: DrinkPrompt? = null,
+        now: LocalDateTime = LocalDateTime.now(),
+    ): Outcome {
+        if (ml <= 0) return Outcome("请输入这次喝水的毫升数")
+        if (prompt?.day != null && prompt.reminder != null) {
+            return respond(prompt.day, prompt.reminder, Response.DONE, now, ml, true)
+        }
+        val p = db.profile() ?: return Outcome("请先设置作息")
+        changeFacts {
+            if (prompt != null) save(p.copy(quickWaterMl = ml))
+            recordCheckIn(
+                CheckIn(waterMl = ml),
+                now.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+            )
+        }
+        return Outcome(summary = "已记饮水 $ml 毫升")
+    }
+
+    @Synchronized
     fun respond(
         date: LocalDate,
         id: String,
         response: Response,
         now: LocalDateTime = LocalDateTime.now(),
+        waterMl: Int? = null,
+        rememberWater: Boolean = false,
     ): Outcome {
         val p = db.profile() ?: return Outcome("尚未设置作息")
         if (planDate(now, p) != date) return Outcome("这条提醒已过期")
@@ -477,17 +500,25 @@ internal constructor(
         if (id.startsWith("care-")) {
             val state = db.notificationState(date)
             if (!state.answer(id, response, offset)) return Outcome("这条提醒已过期")
-            if (response == Response.DONE && "WATER" in id) {
-                db.recordCheckIn(
-                    CheckIn(drinkUnknown = true, fromReminder = true),
-                    now.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
-                )
-                // The journal now owns this event so that editing or undoing it also moves the
-                // check.
-                state.confirmedDrink = null
+            db.updateRange {
+                if (response == Response.DONE && "WATER" in id) {
+                    val amount = waterMl?.takeIf { it > 0 } ?: p.quickWaterMl
+                    if (rememberWater && amount != null) db.save(p.copy(quickWaterMl = amount))
+                    db.recordCheckIn(
+                        CheckIn(
+                            waterMl = amount,
+                            drinkUnknown = amount == null,
+                            fromReminder = true,
+                        ),
+                        now.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    )
+                    // The journal owns the event, so undoing it also moves the next check.
+                    state.confirmedDrink = null
+                }
+                db.saveNotificationState(state)
+                db.react(date, id, response)
+                Outcome()
             }
-            db.saveNotificationState(state)
-            db.react(date, id, response)
             app.alarms.dismiss()
             refresh(now, readBand = false)
             return Outcome(
@@ -515,6 +546,12 @@ internal constructor(
         db.react(date, id, response)
         analysis.invalidate()
         app.alarms.dismiss()
+        if (response == Response.DONE && p.reminders && p.privateApps.isNotEmpty()) {
+            saved.plan
+                .current(offset)
+                ?.takeIf { it.id == id && it.kind == Kind.INBOX }
+                ?.let { app.alarms.post(date, it.closeMessages(offset), p) }
+        }
         reschedule(now)
         versions.update { it + 1 }
         return Outcome(
