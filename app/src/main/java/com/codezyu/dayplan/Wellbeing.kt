@@ -72,6 +72,8 @@ internal data class DailyBoard(
     val stepReference: String? = null,
     val computerPeriods: List<Pair<Int, Int>> = emptyList(),
     val outside: Outside? = null,
+    val afterWork: AfterWork? = null,
+    val allowActivity: Boolean = true,
 ) {
     fun actions(block: Block) =
         advice.filter { it.id == block.id && it.at in block.start until block.end }
@@ -364,6 +366,8 @@ internal class Wellbeing(private val run: (String) -> String = NativePlan::gener
                 },
             awaySeconds = use.numberOrNull("awaySeconds"),
             outside = outside,
+            afterWork = day.plan.afterWork(d.profile, day.changes),
+            allowActivity = d.profile.movement && !day.changes.noExercise,
         )
     }
 }

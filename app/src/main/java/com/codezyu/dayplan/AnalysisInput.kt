@@ -12,6 +12,7 @@ internal data class AnalysisContext(
     val movable: Map<String, String>,
     val token: String,
     val time: LocalDateTime,
+    val afterWork: AfterWork? = null,
 )
 
 internal fun fingerprint(value: String): String =
@@ -38,6 +39,8 @@ internal object AnalysisInput {
         val c = frame.record.changes
         val now = sources.now
         val minute = now.offsetFrom(board.plan.date)
+        val evening = if (settings.health) board.plan.afterWork(p, c) else null
+        val workout = evening?.request(minute)
         val stamp = now.atZone(sources.zone).toInstant().toEpochMilli()
         fun age(ms: Long) = ((stamp - ms) / 60_000).coerceAtLeast(0)
         val labels = linkedMapOf<String, String>()
@@ -98,10 +101,45 @@ internal object AnalysisInput {
                 p.json(),
                 knowledge.version,
                 settings.encode(),
-                "complete-domains-3",
+                "complete-domains-4",
+                workout != null,
             )
         if (settings.health) {
             val today = i.today
+            p.activeKcalGoal?.let { goalKcal ->
+                val source =
+                    when {
+                        today?.energyKcal != null -> "手环"
+                        board.platform.activeKcal != null -> "健康平台"
+                        else -> "未取得"
+                    }
+                val progress = ActivityProgress(goalKcal, board.activeKcal)
+                fact(
+                    "ACTIVE_GOAL",
+                    "本人每日活动消耗目标",
+                    progress.summary + "。活动消耗来源 $source。只比较活动千卡，不含静息消耗。",
+                )
+                if (evening != null) {
+                    val timing =
+                        when {
+                            workout != null -> "现已下班，通勤已结束，按 afterWork 的空档评估。"
+                            evening.reviewAt == null || minute >= evening.reviewAt ->
+                                "今天已没有完整可用的下班后空档。"
+                            else -> "下班和通勤结束后，距首个可用空档还有 ${evening.reviewAt-minute} 分钟。"
+                        }
+                    fact(
+                        "OFF_WORK",
+                        "工作与通勤后的时间",
+                        timing + "本人预留活动 ${p.activityMinutes} 分钟，优先户外散步 ${p.outdoor}。",
+                    )
+                } else
+                    fact(
+                        "OFF_WORK",
+                        "运动安排",
+                        if (!p.movement || c.noExercise || p.activityMinutes == 0) "本人已关闭今天的运动安排。"
+                        else "今天没有排定工作，不触发下班提醒。",
+                    )
+            }
             for (metric in i.metrics) fact(metric.key, "同源手环摘要", metric.description())
             today
                 ?.sleepEnd
@@ -322,6 +360,7 @@ internal object AnalysisInput {
         // Preserve the due times of existing suggestions when the facts still support them.
         fun disclose(kind: String) =
             when (kind) {
+                "WORKOUT" -> settings.health
                 "WATER",
                 "MEAL" -> settings.journal
                 "SCREEN",
@@ -451,6 +490,7 @@ internal object AnalysisInput {
                     ),
                 )
                 .put("mealIds", mealIds)
+                .put("afterWork", workout)
                 .put("facts", facts)
                 .put("schedule", schedule)
                 .put("rechecks", JSONArray(pending))
@@ -460,6 +500,7 @@ internal object AnalysisInput {
             movable,
             fingerprint(markers.joinToString("|")),
             now,
+            evening?.takeIf { workout != null },
         )
     }
 }

@@ -49,6 +49,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
         }
         val showAnalysisFirst = board.journal.urgent || vm.ai.settings.enabled
         if (showAnalysisFirst) AnalysisStatus(vm, board)
+        if (d.profile.activeKcalGoal != null) ActivityGoalCard(vm, d, board)
         if (board.journal.today.isNotEmpty()) JournalRows(vm, board.journal)
         if (!showAnalysisFirst) AnalysisStatus(vm, board)
         if (d.profile.reminders && (board.pendingActions.isNotEmpty() || board.reviewAt != null)) {
@@ -228,6 +229,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
             }
         }
         SectionTitle("身体与活动") { TextButton(onClick = { vm.show(Panel.BAND) }) { Text("查看手环") } }
+        if (d.profile.activeKcalGoal == null) ActivityGoalCard(vm, d, board)
         val band = d.insight.today
         Tile {
             Item("步数", end = board.steps?.let { "$it 步" } ?: "未记录")

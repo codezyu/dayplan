@@ -58,7 +58,7 @@ class AndroidContractTest {
                         }
                     }
                 )
-                BandReader.decode(cursor, date)!!
+                SummaryFixture.decode(cursor, date)!!
             }
         }
         assertTrue(row(false).timedAccess)
@@ -138,7 +138,7 @@ class AndroidContractTest {
                     210L,
                 )
             )
-            val result = BandReader.decode(cursor, date)!!
+            val result = SummaryFixture.decode(cursor, date)!!
             assertFalse(result.timedAccess)
             assertNull(result.sleepMinutes)
             assertNull(result.activeMinutes)
@@ -146,11 +146,11 @@ class AndroidContractTest {
             assertEquals(1234L, result.lastSync)
             assertEquals(0, result.awakeMinutes)
             assertEquals(48, result.hrv)
-            assertNull(BandReader.decode(cursor, date.plusDays(1)))
+            assertNull(SummaryFixture.decode(cursor, date.plusDays(1)))
         }
         MatrixCursor(readerColumns).use { cursor ->
             cursor.addRow(arrayOfNulls<Any>(readerColumns.size).apply { this[0] = date.toString() })
-            assertEquals(BandDay(date), BandReader.decode(cursor, date))
+            assertEquals(BandDay(date), SummaryFixture.decode(cursor, date))
         }
         MatrixCursor(readerColumns).use { cursor ->
             cursor.addRow(
@@ -196,7 +196,7 @@ class AndroidContractTest {
                     15,
                     210,
                 ),
-                BandReader.decode(cursor, date),
+                SummaryFixture.decode(cursor, date),
             )
         }
     }

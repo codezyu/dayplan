@@ -1,6 +1,6 @@
 [workspace]
-members = ["scheduler"]
-default-members = [".", "scheduler"]
+members = ["scheduler", "band"]
+default-members = [".", "scheduler", "band"]
 resolver = "2"
 
 [package]

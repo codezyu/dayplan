@@ -11,8 +11,8 @@ android {
         applicationId = "com.codezyu.dayplan"
         minSdk = 26
         targetSdk = 35
-        versionCode = 701
-        versionName = "0.7.1"
+        versionCode = 800
+        versionName = "0.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }
@@ -29,6 +29,8 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    implementation(project(":band"))
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation(platform("androidx.compose:compose-bom:2025.02.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")
@@ -50,6 +52,8 @@ val buildNative by
         inputs.files(
             fileTree("../core/src"),
             fileTree("../core/scheduler/src"),
+            fileTree("../core/band/src"),
+            file("../core/band/Cargo.toml"),
             file("../core/scheduler/Cargo.toml"),
             file("../core/Cargo.toml"),
             file("../core/Cargo.lock"),

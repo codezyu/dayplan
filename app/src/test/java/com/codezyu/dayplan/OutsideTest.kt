@@ -49,6 +49,25 @@ class OutsideTest {
     }
 
     @Test
+    fun bandUsesOnlyCurrentForecastValuesAndDoesNotReadLocationInTheBackground() {
+        val weather =
+            JSONObject(
+                """{"latitude":29.4321,"longitude":81.65,"daily":{"time":[0,86400],"weather_code":[2,61],"temperature_2m_min":[17.5,16],"temperature_2m_max":[26,25]},"hourly":{"time":[3600,7200],"temperature_2m":[21,23],"apparent_temperature":[22,24],"relative_humidity_2m":[60,55],"wind_speed_10m":[5,4],"wind_direction_10m":[90,270],"weather_code":[2,3]}}"""
+            )
+        val source = Forecast.parse(now, weather, null)!!
+        val cached = Forecast.decode(source.encode())!!
+        val outgoing = cached.forBand(now)!!
+        assertFalse(outgoing.contains("29.4321"))
+        assertEquals(
+            18.0,
+            JSONObject(outgoing).getJSONObject("current").getDouble("wind_speed_10m"),
+            0.001,
+        )
+        assertEquals(2, JSONObject(outgoing).getJSONObject("daily").getJSONArray("time").length())
+        assertNull(cached.forBand(now.plusSeconds(86400)))
+    }
+
+    @Test
     fun roundedQueriesOnlyAskForWeatherOrAir() {
         val url = Forecast.url(false, 11.27583, -23.41234)
         assertTrue(url.contains("latitude=11.3&longitude=-23.4"))

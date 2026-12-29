@@ -31,7 +31,7 @@ class Engine
 internal constructor(
     private val app: DayApp,
     client: GoClient = GoClient(),
-    clock: () -> LocalDateTime = { LocalDateTime.now() },
+    private val clock: () -> LocalDateTime = { LocalDateTime.now() },
 ) {
     internal val analysis = DailyAnalysis(app, this, client, clock)
     private val output = ActionOutput(app)
@@ -116,6 +116,7 @@ internal constructor(
         userRequestedAnalysis = settings.enabled
         db.clearModelNotice()
         analysis.invalidate()
+        reschedule(clock())
         versions.update { it + 1 }
         return Outcome(summary = "AI 设置已保存")
     }
@@ -135,12 +136,18 @@ internal constructor(
         val profile = db.profile() ?: return app.alarms.cancel()
         val day = planDate(now, profile)
         val record = db.read(day) ?: return
+        val ai = db.aiSettings()
+        val afterWork =
+            if (ai.enabled && ai.health && db.hasKey())
+                record.plan.afterWork(profile, record.changes)?.reviewAt
+            else null
         app.alarms.schedule(
             profile,
             record.plan,
             db.responses(day),
             now,
             db.notificationState(day).next,
+            afterWork,
         )
     }
 
@@ -151,6 +158,7 @@ internal constructor(
         forceAI: Boolean = false,
         observations: BodySources? = null,
         alarmId: String? = null,
+        waitForWrist: Boolean = false,
     ): DailyBoard? {
         val p = db.profile() ?: return null
         val day = planDate(now, p)
@@ -276,11 +284,15 @@ internal constructor(
         if (observations == null || changed || readBand || memory.next != noticeState.next)
             reschedule(now)
         if (observations == null || changed || readBand) versions.update { it + 1 }
-        analysis.update(
-            AnalysisFrame(frame.copy(record = selected), data, live),
-            forceAI || userRequestedAnalysis || noticeState.reviewAt?.let { it <= minute } == true,
-        )
-        userRequestedAnalysis = false
+        if (!waitForWrist) {
+            analysis.update(
+                AnalysisFrame(frame.copy(record = selected), data, live),
+                forceAI ||
+                    userRequestedAnalysis ||
+                    noticeState.reviewAt?.let { it <= minute } == true,
+            )
+            userRequestedAnalysis = false
+        }
         return app.body.keep(
             live.reviewed(analysis.state.value.review?.takeIf { it.day == today }?.result),
             now,
@@ -479,7 +491,7 @@ internal constructor(
     fun clear() {
         app.alarms.cancel()
         app.outside.enable(false)
-        app.band.disconnect()
+        app.band.invalidate()
         app.music.reset()
         db.clear()
         analysis.invalidate()

@@ -197,7 +197,12 @@ internal class DailyAnalysis(
                 val revised =
                     input.copy(
                         frame = input.frame.copy(record = updated),
-                        board = input.board.copy(plan = updated.plan),
+                        board =
+                            input.board.copy(
+                                plan = updated.plan,
+                                afterWork =
+                                    updated.plan.afterWork(input.frame.profile, updated.changes),
+                            ),
                     )
                 val key = context(revised, options).token
                 var saved: Review? = null

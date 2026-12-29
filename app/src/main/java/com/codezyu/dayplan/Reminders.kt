@@ -27,13 +27,14 @@ class Reminders(private val context: Context) {
 
     fun precise() = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
 
-    private fun pending(date: String = "", id: String = "") =
+    private fun pending(date: String = "", id: String = "", exerciseAt: Int? = null) =
         PendingIntent.getBroadcast(
             context,
             0,
             Intent(context, PlannerReceiver::class.java)
                 .setAction(REMIND)
                 .putExtra("date", date)
+                .putExtra("exerciseAt", exerciseAt ?: -1)
                 .putExtra("id", id),
             FLAGS,
         )
@@ -44,18 +45,26 @@ class Reminders(private val context: Context) {
         responses: Map<String, Response>,
         now: LocalDateTime,
         checkAt: Int? = null,
+        exerciseAt: Int? = null,
     ) {
         if (!profile.reminders) return cancel()
         val cue = plan.cues(profile, responses).firstOrNull { plan.date.atMinute(it.at) > now }
-        val bodyFirst =
-            checkAt != null &&
-                checkAt > now.offsetFrom(plan.date) &&
-                checkAt < (cue?.at ?: profile.wake + DAY)
-        val target =
-            plan.date.atMinute(if (bodyFirst) checkAt!! else cue?.at ?: (profile.wake + DAY))
+        val deadline =
+            nextAlarmMinute(
+                now.offsetFrom(plan.date),
+                cue?.at ?: profile.wake + DAY,
+                checkAt,
+                exerciseAt,
+            )
+        val target = plan.date.atMinute(deadline)
         val time = target.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val intent =
-            pending(plan.date.toString(), if (bodyFirst) "body-check" else cue?.id ?: "morning")
+            pending(
+                plan.date.toString(),
+                if (deadline == cue?.at) cue.id
+                else if (deadline == profile.wake + DAY) "morning" else "body-check",
+                exerciseAt?.takeIf { it == deadline },
+            )
         if (precise()) {
             try {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
@@ -153,6 +162,10 @@ class Reminders(private val context: Context) {
             }
         }
         notifications.notify(if (test) 2 else 1, builder.build())
+        (context.applicationContext as? DayApp)
+            ?.wrist
+            ?.connection
+            ?.offerReminder(cue.at.clock() + "  " + cue.title, cue.body)
         return true
     }
 }
@@ -183,7 +196,10 @@ class PlannerReceiver : BroadcastReceiver() {
                     REMIND -> {
                         if (!p.reminders) return@launch
                         if (date == day.toString() && slot != "morning") {
-                            app.engine.refresh(now, alarmId = slot)
+                            val review = intent.getIntExtra("exerciseAt", -1)
+                            val afterWork = review >= 0 && now.offsetFrom(day) >= review
+                            app.engine.refresh(now, alarmId = slot, waitForWrist = afterWork)
+                            if (afterWork) WorkoutWorker.start(app, day, review)
                             return@launch
                         }
                         app.engine.refresh(now)

@@ -76,11 +76,24 @@ internal class Coverage(private val context: AnalysisContext) {
     private val observations = linkedMapOf<String, JSONObject>()
     private val estimates = linkedMapOf<String, JSONObject>()
 
+    private fun parseExercise(row: JSONObject) =
+        context.afterWork?.let {
+            WorkoutAdvice.parse(row, it, context.time.toLocalTime().minuteOfDay())
+        }
+
+    fun workout(json: JSONObject): WorkoutAdvice? =
+        json
+            .optJSONArray("assessments")
+            .validRows()
+            .firstOrNull { it.optString("id").uppercase() == "EXERCISE" }
+            ?.let(::parseExercise)
+
     fun add(json: JSONObject) {
         for (o in json.optJSONArray("assessments").validRows()) {
             val id = o.optString("id").uppercase()
             if (
                 id in domains &&
+                    (id != "EXERCISE" || context.afterWork == null || parseExercise(o) != null) &&
                     o.textOrNull("state") != null &&
                     o.textOrNull("reason") != null &&
                     o.textOrNull("suggestion") != null &&
@@ -107,6 +120,7 @@ internal class Coverage(private val context: AnalysisContext) {
         val unpriced = missingMeals()
         if (absent.isEmpty() && unpriced.isEmpty()) return null
         return JSONObject(context.payload.toString())
+            .apply { if ("EXERCISE" !in absent) remove("afterWork") }
             .put("requiredDomains", JSONObject(AI_DOMAINS.filterKeys { it in absent }))
             .put("mealIds", JSONArray(unpriced))
             .put("repair", true)

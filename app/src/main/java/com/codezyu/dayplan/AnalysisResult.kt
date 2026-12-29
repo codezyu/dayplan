@@ -18,6 +18,7 @@ internal enum class ActionKind(val title: String) {
     SCREEN("离开屏幕，看看远处"),
     MEAL("看看用餐安排"),
     MOVEMENT("起身走走，放松双肩"),
+    WORKOUT("查看下班后的运动建议"),
     ROUTINE("按计划继续"),
     REVIEW("查看新的安排"),
     HELP("请留意当前情况，及时寻求帮助"),
@@ -93,6 +94,7 @@ internal data class AnalysisResult(
     val mealIds: List<String> = emptyList(),
     val canSchedule: Boolean = true,
     val replacesReminders: Boolean = true,
+    val afterWork: WorkoutAdvice? = null,
 ) {
     fun finding(id: String) = findings.firstOrNull { it.domain == id }
 
@@ -108,6 +110,7 @@ internal data class AnalysisResult(
             .put("mealIds", JSONArray(mealIds))
             .put("canSchedule", canSchedule)
             .put("replacesReminders", replacesReminders)
+            .put("afterWork", afterWork?.encode())
             .put("findings", JSONArray(findings.map { it.json() }))
             .put("action", action.json())
             .put("kind", kind.name)
@@ -153,6 +156,7 @@ internal data class AnalysisResult(
                     val advice = json.getJSONObject("action")
                     val action = finding(advice, "text", "reason")
                     val kind = ActionKind.valueOf(advice.getString("kind").uppercase())
+                    require(kind != ActionKind.WORKOUT)
                     val holds =
                         json.optJSONArray("hold").objects().map {
                             finding(it, "what", "release")
@@ -191,7 +195,7 @@ internal data class AnalysisResult(
                     val raw = json.optJSONArray("reminders")
                     val reminders =
                         raw.validRows().mapNotNull(PlannedNotice::parse).filter {
-                            coverage.valid(it.refs)
+                            it.kind != ActionKind.WORKOUT && coverage.valid(it.refs)
                         }
                     AnalysisResult(
                         findings,
@@ -208,6 +212,7 @@ internal data class AnalysisResult(
                         // A missing or truncated list cannot cancel pending actions.
                         replacesReminders = raw != null && raw.length() == reminders.size,
                         requested = coverage.domains,
+                        afterWork = coverage.workout(json),
                         mealIds = coverage.meals,
                         nextReview = json.whole("nextReviewInMinutes")?.takeIf { it in 1..DAY },
                         mealEstimates =
@@ -251,6 +256,7 @@ internal data class AnalysisResult(
                 context.evidence.filterKeys { key -> findings.any { key in it.ids } },
                 mealEstimates = estimates,
                 requested = ids.domains,
+                afterWork = ids.workout(fields),
                 mealIds = ids.meals,
                 canSchedule = false,
             )
@@ -277,6 +283,7 @@ internal data class AnalysisResult(
                 mealIds = o.optJSONArray("mealIds").strings(),
                 canSchedule = o.optBoolean("canSchedule", true),
                 replacesReminders = o.optBoolean("replacesReminders", true),
+                afterWork = o.optJSONObject("afterWork")?.let(WorkoutAdvice::decode),
                 nextReview = o.whole("nextReview"),
                 mealEstimates = o.optJSONArray("meals").objects().mapNotNull(EstimateMeal::parse),
             )

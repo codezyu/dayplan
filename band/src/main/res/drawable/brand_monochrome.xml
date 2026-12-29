@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="72" android:viewportHeight="72">
+    <group android:rotation="14" android:pivotX="36" android:pivotY="36">
+        <!-- Keep the four bars separate when Android tints the whole silhouette. -->
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="8.6"
+            android:strokeLineCap="round"
+            android:pathData="M17.7 33V45.1 M29.9 20.1V50.5 M42.1 13.1V57.5 M54.1 27.3V44.7"/>
+    </group>
+</vector>

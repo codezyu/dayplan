@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Dayplan"
 
-include(":app")
+include(":app", ":band")

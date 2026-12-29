@@ -369,6 +369,24 @@ fun Home(vm: Assistant, d: Dashboard) {
             SectionTitle("今日状态") { Label(calendar.plan.pace.label + "节奏 · " + calendar.decision) }
             Tile {
                 StateSummary(vm, d)
+                if (d.profile.activeKcalGoal != null && measured != null) {
+                    val advice = vm.ai.review?.takeIf { it.day == calendar.plan.date }?.result
+                    val workout = advice?.afterWork
+                    val message =
+                        if (workout != null)
+                            workout.description?.let { "${workout.start?.clock()} $it" }
+                                ?: advice.finding("EXERCISE")?.suggestion
+                        else null
+                    Item(
+                        "活动消耗",
+                        message
+                            ?: ActivityProgress(d.profile.activeKcalGoal, measured.activeKcal)
+                                .summary,
+                        DayIcons.DirectionsWalk,
+                        "查看",
+                        onClick = { vm.tab = 2 },
+                    )
+                }
                 val day = d.insight.today
                 Row(
                     Modifier.fillMaxWidth()
@@ -379,9 +397,9 @@ fun Home(vm: Assistant, d: Dashboard) {
                 ) {
                     if (day == null) {
                         Icon(DayIcons.Watch, null, Modifier.size(21.dp), tint = palette.primary)
-                        Text("连接 Band", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("华为手环", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
-                        Label("授权同步分时记录")
+                        Label("连接或迁移记录")
                     } else {
                         Icon(DayIcons.Bedtime, null, Modifier.size(20.dp), tint = palette.primary)
                         Text(

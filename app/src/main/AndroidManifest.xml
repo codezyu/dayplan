@@ -60,8 +60,10 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
         </provider>
-        <provider android:name=".BandChangeProvider" android:authorities="${applicationId}.band"
-            android:exported="true" />
+        <provider android:name=".BandImportFiles" android:authorities="${applicationId}.band.import"
+            android:grantUriPermissions="true" android:exported="false">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/band_transfer" />
+        </provider>
         <receiver android:name=".PlannerReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>

@@ -1,0 +1,9 @@
+<resources>
+    <style name="BandTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#485BD6</item>
+    </style>
+    <color name="app_bg">#F3F5F9</color>
+</resources>

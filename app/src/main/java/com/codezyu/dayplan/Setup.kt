@@ -6,6 +6,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -258,10 +259,18 @@ fun Setup(vm: Assistant, activity: MainActivity, original: Profile?) {
 @Composable
 fun Preferences(vm: Assistant, d: Dashboard) {
     var p by remember { mutableStateOf(d.profile) }
+    var target by rememberSaveable {
+        mutableStateOf(d.profile.activeKcalGoal?.toString().orEmpty())
+    }
+    val valid = target.isBlank() || (target.toIntOrNull() ?: 0) > 0
     PanelPage(
         "生活偏好",
         vm,
-        { WideButton("保存偏好", !vm.busy) { vm.run { vm.app.engine.setProfile(p) } } },
+        {
+            WideButton("保存偏好", !vm.busy && valid) {
+                vm.run { vm.app.engine.setProfile(p.copy(activeKcalGoal = target.toIntOrNull())) }
+            }
+        },
     ) {
         Label("只选择与你有关的项目。未知的信息保留为空，具体安排可随时调整。")
         SectionTitle("健康建议")
@@ -291,6 +300,19 @@ fun Preferences(vm: Assistant, d: Dashboard) {
         if (!p.reminders) Label("日程与状态提醒已关闭，可在档案中开启。")
         SectionTitle("身体活动")
         Tile {
+            OutlinedTextField(
+                target,
+                { value -> target = value.filter(Char::isDigit) },
+                label = { Text("每日活动消耗目标") },
+                suffix = { Text("千卡") },
+                placeholder = { Text("选填") },
+                isError = !valid,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                supportingText = { Text(if (valid) "只比较活动消耗，不含静息消耗。留空可取消。" else "请输入正整数或留空。") },
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                shape = RoundedCornerShape(14.dp),
+            )
             RowSwitch("可以起身活动", p.movement) { p = p.copy(movement = it) }
             if (p.movement) {
                 RowSwitch("优先户外散步", p.outdoor) { p = p.copy(outdoor = it) }
@@ -299,6 +321,7 @@ fun Preferences(vm: Assistant, d: Dashboard) {
                 }
             }
         }
+        Label("设置目标后，AI 会在下班和通勤结束后的空档结合已记录的活动、恢复情况和天气给建议。活动时间设为 0 时不安排运动。")
         SectionTitle("个人计划")
         Tile {
             NumberChoice(

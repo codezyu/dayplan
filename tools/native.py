@@ -16,8 +16,12 @@ for abi, triple in (("arm64-v8a", "aarch64-linux-android"), ("x86_64", "x86_64-l
     env = os.environ.copy()
     prefix = "CARGO_TARGET_" + triple.upper().replace("-", "_")
     env[prefix + "_LINKER"] = str(linker)
+    cfg = triple.replace("-", "_")
+    env["CC_" + cfg] = str(linker)
+    env["AR_" + cfg] = str(bin_dir / ("llvm-ar.exe" if host == "windows" else "llvm-ar"))
     env[prefix + "_RUSTFLAGS"] = "-C link-arg=-Wl,-z,max-page-size=16384"
-    subprocess.run(["cargo", "build", "--locked", "--package", "dayplan", "--target", triple, "--release"],
+    subprocess.run(["cargo", "build", "--locked", "--package", "dayplan", "--package", "bandcore", "--target", triple, "--release"],
                    cwd=ROOT / "core", env=env, check=True)
     (output / abi).mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(targets / triple / "release/libdayplan.so", output / abi / "libdayplan.so")
+    for lib in ("libdayplan.so", "libbandcore.so"):
+        shutil.copyfile(targets / triple / "release" / lib, output / abi / lib)

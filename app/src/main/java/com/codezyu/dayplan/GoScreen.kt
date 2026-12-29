@@ -85,7 +85,7 @@ internal fun GoScreen(vm: Assistant, d: Dashboard) {
         SectionTitle("自动分析范围")
         Label("开启综合分析后，会发送相对时间、时段类型、工作与休息偏好、执行次数、提示词和适用知识。以下摘要可以单独关闭。")
         Tile {
-            RowSwitch("手环与运动", settings.health, "睡眠、心率、压力、活动和消耗") {
+            RowSwitch("手环与运动", settings.health, "睡眠、心率、压力、活动、消耗和个人活动目标") {
                 settings = settings.copy(health = it)
             }
             RowSwitch("用屏与播放", settings.exposure, "手机、推算的电脑使用和音乐时长") {

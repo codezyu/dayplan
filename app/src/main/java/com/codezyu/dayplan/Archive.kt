@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.*
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +72,7 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
                 DayIcons.EditCalendar,
                 onClick = { vm.show(Panel.CALENDAR) },
             )
-            Item("生活偏好", "短休、饮水、活动与个人计划", DayIcons.Tune, onClick = { vm.show(Panel.RULES) })
+            Item("生活偏好", "饮水、活动消耗目标与个人计划", DayIcons.Tune, onClick = { vm.show(Panel.RULES) })
             Item(
                 "应用管理",
                 "${p.privateApps.size} 个私人应用 · ${p.officeApps.size} 个办公应用",
@@ -81,7 +82,7 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
         }
         SectionTitle("数据与排程")
         Tile {
-            Item("Band", d.band.label, DayIcons.Watch, onClick = { vm.show(Panel.BAND) })
+            Item("华为手环", d.band.label, DayIcons.Watch, onClick = { vm.show(Panel.BAND) })
             Item(
                 "OpenCode Go",
                 if (vm.ai.settings.enabled && d.hasKey) "综合分析 · 系统提示词" else "系统提示词、密钥与分析范围",
@@ -118,11 +119,14 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
                         },
                     )
                 }
+                val wrist by vm.app.wrist.state.collectAsStateWithLifecycle()
+                val forwarding by vm.app.wrist.connection.state.collectAsStateWithLifecycle()
                 Item(
                     "手环转发",
-                    if (vm.bandForwardingAccess) "Band 已获通知使用权。请在 Band 勾选日序并开启显示通知正文。"
-                    else "在 Band → 设备 → 通知转发中授权并选择日序，保持手环连接。",
+                    if (wrist.address == null) "连接手环或从旧 Band 迁移"
+                    else "日序提醒 · " + forwarding.localStatus,
                     DayIcons.Watch,
+                    onClick = { vm.show(Panel.BAND) },
                 )
                 Item(
                     "发送测试提醒",
@@ -130,14 +134,19 @@ fun Archive(vm: Assistant, d: Dashboard, activity: MainActivity) {
                     end = "测试",
                     onClick = {
                         vm.notifications = vm.app.alarms.available()
-                        if (vm.app.alarms.test()) vm.say("手机已发送，请看手环是否收到")
+                        if (vm.app.alarms.test())
+                            vm.say(
+                                if (forwarding.localReminders && forwarding.forwarding)
+                                    "已发出测试提醒，请查看手环"
+                                else "已发送手机通知，手环提醒未连接"
+                            )
                         else vm.say("日序或日程提醒的系统通知未开启")
                     },
                 )
             }
         }
         if (p.reminders && android.os.Build.MANUFACTURER.equals("xiaomi", true))
-            Label("小米手机请为日序和 Band 开启自启动、将省电策略设为无限制，并在手机管家锁定任务。强行停止会取消提醒。")
+            Label("小米手机请为日序开启自启动、将省电策略设为无限制，并在手机管家锁定任务。强行停止会取消提醒。")
         Label("本地排程会结合你的设置和明确反馈。健康建议只用于生活安排，具体时刻可调整。")
         TextButton(onClick = { vm.show(Panel.CLEAR) }) { Text("清除本机档案和记录", color = palette.error) }
     }
@@ -161,9 +170,7 @@ fun Panels(vm: Assistant, activity: MainActivity, d: Dashboard) {
         Panel.SOURCES -> SourcesScreen(vm, d, activity)
         Panel.CLEAR ->
             PanelPage("清除本机数据", vm) {
-                Text(
-                    "会删除本机作息、偏好、日程、反馈、体感、饮食记录、分析、音乐时长、提示词及已保存的密钥，并解除 Band 授权。Band 和系统健康平台的原始记录不受影响。"
-                )
+                Text("会删除本机作息、偏好、日程、反馈、体感、饮食记录、分析、音乐时长、提示词及已保存的密钥。保留手环配对、健康记录、本地表盘和系统健康平台数据。")
                 WideButton("保留数据") { vm.show(null) }
                 TextButton(
                     onClick = {
@@ -194,7 +201,8 @@ internal fun Long.asClock() =
 fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
     val day = d.insight.today
     val local = d.band.local
-    PanelPage("Band 健康记录", vm) {
+    PanelPage("华为手环", vm) {
+        WristControls(vm, activity)
         Tile {
             Item(
                 d.band.label,
@@ -206,17 +214,12 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
             Tile {
                 Item(
                     "本机分时记录",
-                    local.readAtMs?.let { "最近导入 " + it.asClock() } ?: "尚未完成导入",
+                    local.readAtMs?.let { "更新于 " + it.asClock() } ?: "等待同步",
                     end = "${local.count} 条",
                 )
                 Item("上次活动检查", end = local.activityCheckMs?.asClock() ?: "暂无时间")
             }
-            if (local.failed)
-                Label(
-                    if (local.readAtMs == null) "未能导入分时记录，请重新读取。" else "本次导入中断，仍在使用上次保存的记录。",
-                    color = palette.error,
-                )
-            Label("Band 同步后自动更新。日常分析读取本机明细，不唤醒 Band。重新读取会从 Band 导入已有记录，不会连接手环。")
+            Label("手环同步后直接使用日序本机记录。实际采样时刻和同步时刻分别显示。")
         }
         if (day != null) {
             SectionTitle("按起床日期归档 · ${day.date}")
@@ -282,34 +285,6 @@ fun BandScreen(vm: Assistant, d: Dashboard, activity: MainActivity) {
             Label(
                 "分项对比前 28 天，满 7 个有效日后建立个人参照。资料不足时，近 7 天满 3 个有效日可初步比较。样本不足仍可使用本次睡眠记录。近期比较由本机计算，作息调整以 AI 综合分析为准。"
             )
-        }
-        if (local == null) Label("Band 1.0.11 起可授权同步分时数据。日序在本机保存活动、心率、血氧、压力和睡眠等记录，供后续分析。")
-        if (d.band.access == BandAccess.CONNECTED || d.band.access == BandAccess.UNAVAILABLE) {
-            if (local == null) WideButton("授权分时记录") { activity.askBand() }
-            WideButton("重新读取", !vm.busy) {
-                if (local == null) vm.load()
-                else
-                    vm.run(close = false, onSaved = { vm.load() }) {
-                        val ok = vm.app.band.sync(full = true)
-                        Outcome(summary = if (ok) "已更新本机分时记录" else "未能导入，请检查 Band 授权")
-                    }
-            }
-            if (local != null) Label("解除授权会移除日序保存的手环明细，保留已生成的状态和日程历史。")
-            TextButton(
-                onClick = {
-                    vm.run {
-                        vm.app.band.disconnect()
-                        vm.app.engine.refresh(forceAI = true)
-                        Outcome()
-                    }
-                }
-            ) {
-                Text(if (local != null) "解除授权并删除本机明细" else "解除授权")
-            }
-        } else {
-            WideButton(if (d.band.access == BandAccess.MISSING) "重新检测 Band" else "前往 Band 授权") {
-                if (d.band.access == BandAccess.MISSING) vm.load() else activity.askBand()
-            }
         }
     }
 }

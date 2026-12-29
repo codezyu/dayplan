@@ -94,7 +94,11 @@ internal data class Outside(
 private fun JSONObject.numeric(name: String) =
     (opt(name) as? Number)?.toDouble()?.takeIf { it.isFinite() }
 
-internal data class Forecast(val checked: Long, val slots: List<Outside>) {
+internal data class Forecast(
+    val checked: Long,
+    val slots: List<Outside>,
+    val days: List<OutdoorDay> = emptyList(),
+) {
     fun at(now: Instant): Outside? {
         val time = now.epochSecond
         if (time - checked !in 0 until 24 * 3600L) return null
@@ -111,6 +115,7 @@ internal data class Forecast(val checked: Long, val slots: List<Outside>) {
         JSONObject()
             .put("checked", checked)
             .put("hours", JSONArray(slots.map { it.json() }))
+            .put("days", JSONArray(days.map { it.json() }))
             .toString()
 
     companion object {
@@ -122,6 +127,14 @@ internal data class Forecast(val checked: Long, val slots: List<Outside>) {
                         Forecast(
                             o.getLong("checked"),
                             o.getJSONArray("hours").objects().map(Outside::decode),
+                            o.optJSONArray("days").objects().map {
+                                OutdoorDay(
+                                    it.getLong("t"),
+                                    it.getDouble("min"),
+                                    it.getDouble("max"),
+                                    it.getInt("code"),
+                                )
+                            },
                         )
                     }
                     .getOrNull()
@@ -168,7 +181,21 @@ internal data class Forecast(val checked: Long, val slots: List<Outside>) {
                         )
                         .takeIf { it.hasWeather || it.hasAir }
                 }
-            return Forecast(now.epochSecond, hours).takeIf { it.at(now) != null }
+            val daily = weather?.optJSONObject("daily")
+            val days =
+                if (daily == null) emptyList()
+                else {
+                    (0 until (daily.optJSONArray("time")?.length() ?: 0)).mapNotNull { index ->
+                        fun value(name: String) = daily.optJSONArray(name)?.opt(index) as? Number
+                        OutdoorDay(
+                            value("time")?.toLong() ?: return@mapNotNull null,
+                            value("temperature_2m_min")?.toDouble() ?: return@mapNotNull null,
+                            value("temperature_2m_max")?.toDouble() ?: return@mapNotNull null,
+                            value("weather_code")?.toInt() ?: return@mapNotNull null,
+                        )
+                    }
+                }
+            return Forecast(now.epochSecond, hours, days).takeIf { it.at(now) != null }
         }
 
         fun url(air: Boolean, lat: Double, lon: Double): String {
@@ -180,7 +207,51 @@ internal data class Forecast(val checked: Long, val slots: List<Outside>) {
                 else
                     "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,weather_code&wind_speed_unit=ms"
             val grid = String.format(Locale.ROOT, "latitude=%.1f&longitude=%.1f", lat, lon)
-            return "https://$endpoint?$grid&hourly=$fields&forecast_hours=24&timeformat=unixtime&timezone=GMT"
+            val daily =
+                if (air) ""
+                else "&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=7"
+            return "https://$endpoint?$grid&hourly=$fields&forecast_hours=24&timeformat=unixtime&timezone=auto$daily"
         }
     }
+}
+
+internal data class OutdoorDay(val start: Long, val low: Double, val high: Double, val code: Int) {
+    fun json() = JSONObject().put("t", start).put("min", low).put("max", high).put("code", code)
+}
+
+/** Reuse only weather values from the local forecast. The watch expects wind in km/h. */
+internal fun Forecast.forBand(now: Instant): String? {
+    val current = at(now) ?: return null
+    val index = days.indexOfLast { it.start <= now.epochSecond }
+    if (index < 0 || now.epochSecond - days[index].start >= 25 * 3600L) return null
+    val daily = days.drop(index)
+    val hours =
+        slots.filter { it.hour >= current.hour && it.temperature != null && it.code != null }
+    val weather =
+        JSONObject()
+            .put("time", current.hour)
+            .put("temperature_2m", current.temperature ?: return null)
+            .put("weather_code", current.code ?: return null)
+            .put("wind_speed_10m", (current.wind ?: return null) * 3.6)
+            .put("wind_direction_10m", current.direction ?: return null)
+            .put("relative_humidity_2m", current.humidity ?: return null)
+            .put("apparent_temperature", current.apparent ?: return null)
+    return JSONObject()
+        .put("current", weather)
+        .put(
+            "daily",
+            JSONObject()
+                .put("time", JSONArray(daily.map { it.start }))
+                .put("temperature_2m_min", JSONArray(daily.map { it.low }))
+                .put("temperature_2m_max", JSONArray(daily.map { it.high }))
+                .put("weather_code", JSONArray(daily.map { it.code })),
+        )
+        .put(
+            "hourly",
+            JSONObject()
+                .put("time", JSONArray(hours.map { it.hour }))
+                .put("temperature_2m", JSONArray(hours.map { it.temperature }))
+                .put("weather_code", JSONArray(hours.map { it.code })),
+        )
+        .toString()
 }

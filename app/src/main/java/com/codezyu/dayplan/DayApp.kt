@@ -1,11 +1,15 @@
 package com.codezyu.dayplan
 
 import android.app.Application
+import com.codezyu.band.Band
+import com.codezyu.band.BandHost
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
-class DayApp : Application() {
+class DayApp : Application(), BandHost {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val knowledge by lazy {
         Knowledge(assets.open("knowledge.json").bufferedReader().use { it.readText() })
@@ -16,7 +20,23 @@ class DayApp : Application() {
     internal val outside by lazy { OutdoorMonitor(this) }
     internal val music by lazy { MusicClock(store) }
     internal val body by lazy { BodyMonitor(this) }
-    val band by lazy { BandReader(this, store) }
+    override val wrist by lazy { Band(this) }
+    internal val migration by lazy { BandMigration(this) }
+    internal val band by lazy {
+        BandReader(store, wrist.store) { wrist.state.value.address != null }
+    }
+
+    override fun onBandHealthChanged() {
+        band.invalidate()
+        scope.launch { engine.refresh() }
+    }
+
+    override fun watchWeather(): String? {
+        val now = Instant.now()
+        outside.at(now) ?: return null
+        return outside.state.value.report?.forBand(now)
+    }
+
     val alarms by lazy { Reminders(this) }
     val engine by lazy { Engine(this) }
 }

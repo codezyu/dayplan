@@ -78,6 +78,7 @@ data class Profile(
     val restStart: Int = defaultRestStart(lunch, resume),
     val breakfast: Int = defaultBreakfast(wake, lunch),
     val dinner: Int = defaultDinner(wake, resume, bed),
+    val activeKcalGoal: Int? = null,
 ) {
     val night
         get() = if (bed <= wake) bed + DAY else bed
@@ -112,6 +113,7 @@ data class Profile(
             netMinutes != null && netMinutes !in 1..totalWindow ->
                 "扣除用餐和午休后，最多可安排 ${totalWindow.duration()} 工作"
             personalMinutes > 0 && personalGoal.isBlank() -> "请为个人计划填写名称"
+            activeKcalGoal != null && activeKcalGoal <= 0 -> "活动目标请输入正整数，留空可取消"
             else -> null
         }
 }

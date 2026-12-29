@@ -32,6 +32,7 @@ fun Profile.json() =
         put("outdoor", outdoor)
         put("coffee", caffeine)
         put("minutes", activityMinutes)
+        put("activeKcalGoal", activeKcalGoal)
         put("personal", personalMinutes)
         put("goal", personalGoal)
         put("managed", JSONArray(privateApps))
@@ -72,6 +73,7 @@ fun profileFrom(json: JSONObject) =
             restStart = number("restStart") ?: defaultRestStart(lunch, resume),
             breakfast = number("breakfast") ?: defaultBreakfast(wake, lunch),
             dinner = number("dinner") ?: defaultDinner(wake, resume, bed),
+            activeKcalGoal = number("activeKcalGoal"),
         )
     }
 

@@ -20,6 +20,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
+import com.codezyu.band.ble.permitted
+import com.codezyu.band.ble.requiredPermissions
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.*
@@ -27,18 +29,17 @@ import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
     private val vm by viewModels<Assistant>()
-    private val grant =
+    private val transfer =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == Activity.RESULT_OK) {
-                vm.run(close = false, onSaved = { vm.load() }) {
-                    if (!vm.app.band.accept(result.data)) Outcome("未能保存 Band 授权")
-                    else if (!result.data!!.getBooleanExtra(TIMELINE, false))
-                        Outcome(summary = "已授权每日摘要，分时记录需 Band 1.0.11 或更新版")
-                    else if (vm.app.store.bandStamp() == null)
-                        Outcome(summary = "分时记录尚未导入，请在 Band 页面重新读取")
-                    else Outcome(summary = "已导入 Band 分时记录")
-                }
-            } else vm.say("已取消授权")
+            vm.app.migration.releaseFile()
+            vm.refreshSources()
+            if (result.resultCode == Activity.RESULT_OK) finishMigration()
+            else vm.say("已取消迁移，原记录保持不变")
+        }
+    private val bluetooth =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            vm.refreshSources()
+            if (permitted(false)) connectWrist(true) else vm.say("记录已保留。连接手环需要允许附近设备。")
         }
     private val permission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
@@ -105,6 +106,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 vm.load()
+                connectWrist(false)
                 while (isActive) {
                     vm.tick()
                     refreshOutdoor(false)
@@ -116,14 +118,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (vm.panel == Panel.BAND) vm.refreshSources()
         vm.notifications = vm.app.alarms.available()
-        vm.bandForwardingAccess =
-            Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
-                ?.split(':')
-                ?.any {
-                    android.content.ComponentName.unflattenFromString(it)?.packageName ==
-                        "com.codezyu.band"
-                } == true
         vm.precise = vm.app.alarms.precise()
         vm.tick()
     }
@@ -145,8 +141,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun askBand() {
-        runCatching { grant.launch(BandReader.request()) }.onFailure { vm.say("请先安装带有授权功能的 Band") }
+    fun migrateBand() {
+        runCatching { transfer.launch(vm.app.migration.request()) }
+            .onFailure { vm.say("请先将原 Band 覆盖升级到 1.0.13 或更新版") }
+    }
+
+    fun finishMigration() {
+        vm.run(
+            close = false,
+            onSaved = {
+                vm.app.wrist.afterImport()
+                vm.load()
+                vm.refreshSources()
+                connectWrist(true)
+            },
+        ) {
+            runCatching {
+                    vm.app.migration.importInto(vm.app.wrist.store, vm.app.band)
+                    Outcome(summary = "迁移完成，手环记录已保存在日序")
+                }
+                .getOrElse { Outcome("迁移未完成，请点「继续迁移」或重新交接。原 Band 中的数据已保留。") }
+        }
+    }
+
+    fun connectWrist(explicit: Boolean) {
+        val band = vm.app.wrist
+        if (band.state.value.address == null) return
+        if (!permitted(false)) {
+            if (explicit) bluetooth.launch(requiredPermissions(false))
+            return
+        }
+        band.connection.refresh()
+        if (explicit || (band.state.value.onOpen && band.needsRefresh())) {
+            vm.app.scope.launch { if (!band.state.value.occupied) band.sync(background = true) }
+        }
+    }
+
+    fun wristPage(page: String) {
+        open(Intent(this, com.codezyu.band.MainActivity::class.java).putExtra("page", page))
     }
 
     fun askNotices(initial: Boolean = false) {
@@ -207,7 +239,6 @@ class Assistant(application: Application) : AndroidViewModel(application) {
     var preview by mutableStateOf(false)
     var now by mutableStateOf(LocalDateTime.now())
     var notifications by mutableStateOf(false)
-    var bandForwardingAccess by mutableStateOf(false)
     var precise by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)

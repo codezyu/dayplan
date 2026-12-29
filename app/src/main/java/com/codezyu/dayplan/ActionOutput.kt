@@ -5,7 +5,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Times and text are chosen by the model. The device only applies delivery constraints. */
-internal data class ActionCheck(val kind: ActionKind, val at: Int, val text: String)
+internal data class ActionCheck(
+    val kind: ActionKind,
+    val at: Int,
+    val text: String,
+    val workoutMinutes: Int? = null,
+)
 
 internal data class TimedAction(val at: Int, val kinds: Set<ActionKind>, val text: String)
 
@@ -16,6 +21,8 @@ internal data class ModelNotice(
     val text: String,
     // null denotes an older record without an anchor. -1 means no drink was recorded.
     val drinkAtDecision: Int? = null,
+    val workoutMinutes: Int? = null,
+    val workoutTarget: Int? = null,
 ) {
     fun satisfiedByWater(last: Int?): Boolean {
         if (kind != ActionKind.WATER || last == null) return false
@@ -69,10 +76,12 @@ internal class NoticeState(val date: LocalDate) {
         minute: Int,
         lastDrink: Int? = null,
         requestedAt: Int = minute,
+        evening: AfterWork? = null,
     ) {
         paused =
             decision.hold.mapNotNull { it.kind }.toSet() +
-                if (decision.intent.holdActivity) setOf(ActionKind.MOVEMENT) else emptySet()
+                if (decision.intent.holdActivity) setOf(ActionKind.MOVEMENT, ActionKind.WORKOUT)
+                else emptySet()
         val queued =
             decision.reminders
                 .map { ModelNotice(it.kind, requestedAt, requestedAt + it.delay, it.text) }
@@ -87,7 +96,33 @@ internal class NoticeState(val date: LocalDate) {
                     decision.action.label,
                 ),
             )
-        val retained = queue.filter { !decision.replacesReminders || later[it.kind] == it.due }
+        val workout = decision.afterWork
+        if (
+            workout != null &&
+                workout.notify &&
+                workout.start != null &&
+                workout.minutes != null &&
+                evening?.available(maxOf(minute, workout.start), workout.minutes) == true &&
+                ActionKind.WORKOUT !in sent &&
+                ActionKind.MOVEMENT !in paused
+        ) {
+            queued +=
+                ModelNotice(
+                    ActionKind.WORKOUT,
+                    requestedAt,
+                    workout.start,
+                    workout.description!!,
+                    workoutMinutes = workout.minutes,
+                    workoutTarget = evening.target,
+                )
+        }
+        val retained =
+            queue.filter {
+                if (it.kind == ActionKind.WORKOUT)
+                    workout == null ||
+                        (later[it.kind] == it.due && workout.decision == WorkoutDecision.MOVE)
+                else !decision.replacesReminders || later[it.kind] == it.due
+            }
         queue =
             (retained +
                     queued
@@ -112,6 +147,8 @@ internal class NoticeState(val date: LocalDate) {
                     .put("due", it.due)
                     .put("text", it.text)
                     .put("drinkAtDecision", it.drinkAtDecision)
+                    .put("workoutMinutes", it.workoutMinutes)
+                    .put("workoutTarget", it.workoutTarget)
             }
         )
 
@@ -123,6 +160,8 @@ internal class NoticeState(val date: LocalDate) {
                 it.getInt("due"),
                 it.getString("text"),
                 it.whole("drinkAtDecision"),
+                it.whole("workoutMinutes"),
+                it.whole("workoutTarget"),
             )
         }
 
@@ -190,6 +229,16 @@ internal object ActionTiming {
         val upcoming =
             checks.mapNotNull { check ->
                 val due = maxOf(check.at, state.later[check.kind] ?: 0, minute)
+                if (check.kind == ActionKind.WORKOUT) {
+                    val current = plan.current(due) ?: return@mapNotNull null
+                    val length = check.workoutMinutes ?: return@mapNotNull null
+                    return@mapNotNull check.copy(at = due).takeIf {
+                        (current.kind == Kind.MOVE || current.kind == Kind.FREE) &&
+                            !current.work &&
+                            !current.fixed &&
+                            due + length <= current.end
+                    }
+                }
                 val block =
                     plan.blocks.firstOrNull { it.end > due && allowed(it, check.kind) }
                         ?: return@mapNotNull null
@@ -224,13 +273,20 @@ internal object ActionTiming {
                     !notice.satisfiedByWater(board.lastDrinkMinute) &&
                     when (notice.kind) {
                         ActionKind.WATER -> profile.waterAllowed
-                        ActionKind.MOVEMENT -> profile.movement
+                        ActionKind.MOVEMENT -> profile.movement && board.allowActivity
+                        ActionKind.WORKOUT ->
+                            board.afterWork?.let {
+                                notice.workoutTarget == profile.activeKcalGoal &&
+                                    notice.workoutMinutes != null &&
+                                    it.available(notice.due, notice.workoutMinutes) &&
+                                    ActionKind.MOVEMENT !in state.paused
+                            } == true
                         ActionKind.MEAL ->
                             board.plan.current(notice.due)?.mealName !in board.journal.mealNames
                         else -> true
                     }
             }
-            .map { ActionCheck(it.kind, it.due, it.text) }
+            .map { ActionCheck(it.kind, it.due, it.text, it.workoutMinutes) }
     }
 }
 
@@ -250,10 +306,19 @@ internal class ActionOutput(private val app: DayApp) {
         val day = board.plan.date
         val state = db.notificationState(day)
         val urgent = decision?.delivery == Delivery.URGENT
-        state.queue = state.queue.filterNot { it.satisfiedByWater(board.lastDrinkMinute) }
+        state.queue =
+            state.queue.filterNot { notice ->
+                notice.satisfiedByWater(board.lastDrinkMinute) ||
+                    (notice.kind == ActionKind.WORKOUT &&
+                        (notice.workoutTarget != p.activeKcalGoal ||
+                            board.afterWork?.available(
+                                maxOf(minute, notice.due),
+                                notice.workoutMinutes ?: 0,
+                            ) != true))
+            }
         state.later.keys.retainAll(state.queue.map { it.kind }.toSet())
         if (decision != null && decision.canSchedule)
-            state.adopt(decision, minute, board.lastDrinkMinute, requestedAt)
+            state.adopt(decision, minute, board.lastDrinkMinute, requestedAt, board.afterWork)
         if (state.reviewAt?.let { it <= minute } == true) state.reviewAt = null
         if (!p.reminders || minute !in p.wake until p.night) {
             state.queue = emptyList()

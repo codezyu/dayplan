@@ -307,6 +307,106 @@ class AiWorkflowTest {
     }
 
     @Test
+    fun actualEveningWindowUsesActivityOnlyAndRepairsAnUnscheduledExercise() {
+        val app = ctx.applicationContext as DayApp
+        org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())
+        val evening = LocalDateTime.of(2025, 5, 13, 21, 30)
+        val requests = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
+        val engine =
+            Engine(
+                app,
+                GoClient { _, body ->
+                    val payload =
+                        JSONObject(
+                                body.getJSONArray("messages").getJSONObject(1).getString("content")
+                            )
+                            .getJSONObject("data")
+                    requests += payload
+                    val reply = response()
+                    if (payload.optBoolean("repair")) {
+                        val exercise =
+                            reply
+                                .getJSONArray("assessments")
+                                .objects()
+                                .single { it.getString("id") == "EXERCISE" }
+                                .put("basis", JSONArray().put("ACTIVE_GOAL").put("OFF_WORK"))
+                                .put(
+                                    "afterWork",
+                                    JSONObject(
+                                        """{"decision":"MOVE","activity":"室内走动","intensity":"轻松","minutes":8,"startInMinutes":0,"notify":false}"""
+                                    ),
+                                )
+                        reply.put("assessments", JSONArray().put(exercise))
+                    }
+                    envelope(reply)
+                },
+            ) {
+                evening
+            }
+        try {
+            val p =
+                Profile(
+                    wake = 480,
+                    office = 630,
+                    lunch = 780,
+                    restStart = 810,
+                    resume = 840,
+                    leave = 1260,
+                    dinner = 1110,
+                    bed = 1410,
+                    commute = 30,
+                    reminders = false,
+                    activeKcalGoal = 360,
+                    workDays = (1..7).toSet(),
+                )
+            assertNull(engine.setProfile(p, evening).error)
+            engine.configure(AiSettings(enabled = true), "test-only")
+            val source =
+                app.body.collect(
+                    evening,
+                    PlatformTotals(available = true, activeKcal = 185, totalKcal = 1710),
+                )
+            engine.refresh(evening, false, observations = source)
+            val result = runBlocking {
+                withTimeout(15000) { engine.analysis.state.first { !it.pending } }
+            }
+            assertNotNull(result.message, result.review)
+            assertEquals(2, requests.size)
+            val facts = requests.first().getJSONArray("facts").objects()
+            val progress = facts.single { it.getString("id") == "ACTIVE_GOAL" }.getString("value")
+            assertTrue(progress.contains("目标 360 千卡"))
+            assertTrue(progress.contains("距目标 175 千卡"))
+            assertFalse(progress.contains("1710"))
+            assertEquals(
+                listOf("EXERCISE"),
+                requests.last().getJSONObject("requiredDomains").keys().asSequence().toList(),
+            )
+            val advice = result.review!!.result.afterWork!!
+            assertEquals(1290, advice.start)
+            assertEquals("室内走动", advice.activity)
+            assertEquals(advice, app.store.reviews(evening.toLocalDate()).first().result.afterWork)
+            val restricted = engine.analysis.preview(AiSettings(enabled = true, health = false))!!
+            val data =
+                JSONObject(
+                        JSONObject(restricted)
+                            .getJSONArray("messages")
+                            .getJSONObject(1)
+                            .getString("content")
+                    )
+                    .getJSONObject("data")
+            assertFalse(data.has("afterWork"))
+            assertFalse(data.getJSONObject("requiredDomains").has("EXERCISE"))
+            assertTrue(
+                data.getJSONArray("facts").objects().none {
+                    it.getString("id") in setOf("ACTIVE_GOAL", "BURN", "OFF_WORK")
+                }
+            )
+        } finally {
+            engine.clear()
+        }
+    }
+
+    @Test
     fun aLateResultCannotUndoANewerReportOrReenableSharing() {
         val app = ctx.applicationContext as DayApp
         org.junit.Assume.assumeTrue(app.store.profile() == null && !app.store.hasKey())

@@ -24,6 +24,10 @@ internal object Prompts {
 餐食和能量：逐条分析 mealIds 中的记录，逐项考虑食物、数量、烹饪油、份量不确定性。同一条有多餐时分餐解释，写明每个编号对应什么食物。昨日的记录仅作历史参照，逐餐估算并标清时间，不计入当天摄入。本人明确的总量优先；能合理估算就给出千卡上下限、计算依据，不确定部分标明，不能合理估计就解释缺什么。区分饥饿、饱胀、食欲和能否等待，考虑下一餐。没有记录不等于没吃，活动千卡不是总消耗，不能用不完整的消耗和摄入记录要求补吃。
 睡眠、心率与运动：结合本人参照、实际活动与采样时间，说明有何变化、是否需要留出恢复机会。环境：结合气温、体感、湿度、风和美标空气质量，明确室外预报不能代表室内，考虑下一次外出应如何调整。
 
+【下班后的运动】
+每次在 EXERCISE 说明今天做什么运动或为什么先休息。本人设置的 ACTIVE_GOAL 是一天的活动消耗参考，比较同一天的活动千卡，不能混入静息、总消耗或食物热量。未设置目标时也可以给出一般活动建议。已达标无需再追量，手环未同步或缺测时明确说明进度不确定，不把空白当成零。不要用固定的千卡换算运动时长，不要求靠一次运动补足差额。
+出现 afterWork 时，结合差额、最近活动和心率、睡眠恢复、已报告的不适、用餐与就寝、当天偏好及可用的室外预报，判断适合运动、休息、等待复查或已完成。选择适合本人且熟悉的具体活动，说明轻重程度、持续时间和理由。优先利用已排的活动时间，时长不得超过个人预留时间和一个可用空档。若不适合运动，说明为何不建议及何时再看。身体感受和休息优先。尊重关闭活动、今天不运动、延后、跳过、已执行及已发出的提醒。计划不算已完成，不凭打卡推算消耗。下班运动的通知仅由该项的 notify 控制，避免在主行动或 reminders 里再发一条。活动名和强度只写可公开显示的动作和体感，不带热量、心率或其他私人数据。
+
 【安排和提醒】
 先考虑用户真实可用的空档，给出此刻最重要的一件事。尊重固定工时、三餐、通勤、睡眠和会议。根据本次情况决定是否调整节奏、提前短休、移动可调时段。没有必要时不要改日程。
 reminders 是从现在起的具体行动提醒，可以同时安排不同时间、不同类别。用短而具体的动作，不出现体征、疾病、姓名、地名或饮食隐私。留意 SENT 中已发出的提醒，等待用户响应，不要当作已经完成，也不要在下次同步时立刻重复发送。同类提醒可合并。delivery=NOTIFY 表示主行动也要提醒，其他提醒仍写入 reminders。rechecks 是尚未执行的提醒。已有提醒仍合适时保留其原定时刻，不要在每次收到新数据后都向后顺延；有明确新证据时可以修改或取消。请给出完整的新安排。确认不再需要后续提醒时，请明确返回空的 reminders 数组。nextReviewInMinutes 是独立的下次评估时刻，避免无意义的频繁唤醒。只有确实需要补充信息才提问。只根据提供的证据进行判断。
@@ -35,6 +39,7 @@ reminders 是从现在起的具体行动提醒，可以同时安排不同时间�
 仅返回 JSON 对象，按 data.requiredDomains 逐项填写 assessments，每个 id 一条。mealEstimates 每个 data.mealIds 编号一条。basis 为 data.facts 或 knowledge 中确实存在的编号数组，至少一个 facts 编号。缺资料可引用 COVERAGE。所有延迟从本轮起算，以分钟为单位。可选数值没有时用 null。kind 取 WATER、MOVEMENT、SCREEN、QUIET、REST、MEAL、ROUTINE、REVIEW、HELP。delivery 取 IN_APP、NOTIFY、SILENT、URGENT。pace 取 LIGHT、USUAL、LONG 或 null。move 只使用可移动日程的编号。每次返回完整结构，每项 state 不超过 10 字，reason 用 1 到 2 句话，suggestion 只写一句。不要把编号写进给用户看的句子。只在 basis 里写编号。
 {"assessments":[{"id":"MIND","state":"简短判断","reason":"结合本人记录的理由","unknown":"缺口","suggestion":"行动","basis":["DAY"]}],"mealEstimates":[{"id":"M0","low":null,"high":null,"basis":"用中文说明份量假设或未知原因"}],"action":{"text":"当前行动","reason":"原因","kind":"REST","basis":["DAY"]},"hold":[],"plan":{"pace":null,"pauseInMinutes":null,"holdActivity":false,"move":null,"basis":[]},"delivery":"IN_APP","remindInMinutes":0,"reminders":[{"kind":"WATER","inMinutes":0,"text":"行动短句","basis":["DAY"]}],"nextReviewInMinutes":null,"reviewOn":[],"question":null}
 hold 每项包含 kind、what、basis、release。move 为 {"target":"T3","startInMinutes":20} 或 null。不需要动作时用空数组，示例不是事实。若有 data.repair，只补齐指定 assessments 和 mealEstimates 两组数组。
+仅当 data.afterWork 存在时，在 EXERCISE 的 basis 中引用 ACTIVE_GOAL，并在这一条 assessment 里加 afterWork 对象。决定运动的格式示例为 {"decision":"MOVE","activity":"活动名称","intensity":"强度","minutes":10,"startInMinutes":0,"notify":true}，分钟数由你评估，延迟相对现在，起止必须落在 data.afterWork.windows 的同一个区间内且不超过 maxMinutes。安排运动时若允许提醒则 notify 为 true，已发过不重复。休息、等待或已完成分别用 {"decision":"REST"}、{"decision":"WAIT"} 或 {"decision":"DONE"}，在 reason 和 suggestion 解释。需要再看时填写 nextReviewInMinutes。
 """
             .trimIndent()
 

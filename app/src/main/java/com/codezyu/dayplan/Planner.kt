@@ -26,6 +26,7 @@ internal fun Profile.forScheduler() =
     json().apply {
         remove("officeApps")
         remove("managed")
+        remove("activeKcalGoal")
         put("hasMessages", privateApps.isNotEmpty())
     }
 
