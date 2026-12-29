@@ -23,6 +23,34 @@ class BodyDisplayTest {
         )
 
     @Test
+    fun expiredActionsAndCachedSuggestionsAreNotCurrentAtAnotherMealOrDuringRefresh() {
+        val plan =
+            Plan(
+                day,
+                listOf(Block("meal", Kind.DINNER, 1110, 1145), Block("off", Kind.FREE, 1145, 1360)),
+                Pace.USUAL,
+            )
+        val report =
+            AnalysisResult(
+                listOf(eye("用眼时间偏长")),
+                Finding("先吃晚饭", "", listOf("DAY")),
+                ActionKind.MEAL,
+                emptyList(),
+                Delivery.IN_APP,
+                null,
+                emptyList(),
+                emptyMap(),
+            )
+        val view = AnalysisView(options, Review(1, day, 1143, "fixture", report))
+        assertNotNull(view.activeReview(plan, 1144))
+        assertNull(view.activeReview(plan, 1145))
+        assertNull(view.activeReview(plan, 1255))
+        assertNull(view.copy(pending = true).activeReview(plan, 1144))
+        assertNull(view.copy(message = "网络中断").activeReview(plan, 1144))
+        assertNull(view.activeReview(plan.copy(date = day.plusDays(1)), 1144))
+    }
+
+    @Test
     fun loadingRowsDisappearWithoutRemovingMeasurements() {
         val rows =
             listOf(

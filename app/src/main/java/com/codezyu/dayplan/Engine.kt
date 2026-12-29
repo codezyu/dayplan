@@ -501,6 +501,15 @@ internal constructor(
             return respond(prompt.day, prompt.reminder, Response.DONE, now, ml, true)
         }
         val p = db.profile() ?: return Outcome("请先设置作息")
+        val day = planDate(now, p)
+        val minute = now.offsetFrom(day)
+        val review = db.read(day)?.let { analysis.state.value.activeReview(it.plan, minute) }
+        if (review != null) {
+            val drink =
+                review.steps().firstOrNull { it.kind == ActionKind.WATER && it.at <= minute }
+            if (drink != null && db.responses(day)[drink.key] != Response.DONE)
+                return respond(day, drink.key, Response.DONE, now, ml, prompt != null)
+        }
         changeFacts {
             if (prompt != null) save(p.copy(quickWaterMl = ml))
             recordCheckIn(

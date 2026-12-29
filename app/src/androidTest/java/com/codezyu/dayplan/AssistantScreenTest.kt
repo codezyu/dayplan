@@ -103,7 +103,7 @@ class AssistantScreenTest {
                     activity.setContent {
                         DayTheme {
                             androidx.compose.foundation.layout.Column {
-                                BodyOverview(vm, view, board)
+                                BodyOverview(vm, view, board, minute = 620)
                             }
                         }
                     }
@@ -201,15 +201,12 @@ class AssistantScreenTest {
                     activity.setContent {
                         DayTheme {
                             androidx.compose.foundation.layout.Column {
-                                BodyOverview(vm, view, board)
+                                BodyOverview(vm, view, board, minute = 620)
                             }
                         }
                     }
                 }
                 visible(By.text("精神"))
-                scenario.onActivity { activity ->
-                    ViewModelProvider(activity)[Assistant::class.java].now = day.atMinute(620)
-                }
                 app.engine.analysis.state.value =
                     AnalysisView(
                         AiSettings(enabled = true),

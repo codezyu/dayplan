@@ -116,6 +116,36 @@ class StateReminderTest {
     }
 
     @Test
+    fun quickDrinkAcknowledgesOnlyTheCurrentDueActionWithTheActualCupSize() {
+        assumeTrue(app.store.profile() == null)
+        val now = sunday.atMinute(600)
+        val engine = app.engine
+        try {
+            assertNull(
+                engine.setProfile(profile.copy(reminders = false, quickWaterMl = 50), now).error
+            )
+            val report =
+                AnalysisResult(
+                    emptyList(),
+                    Finding("建议饮水约 150 毫升", "", listOf("DRINK")),
+                    ActionKind.WATER,
+                    emptyList(),
+                    Delivery.IN_APP,
+                    null,
+                    emptyList(),
+                    emptyMap(),
+                )
+            val review = app.store.saveReview(sunday, 600, "one", report)
+            engine.analysis.state.value = AnalysisView(AiSettings(enabled = true), review)
+            assertNull(engine.quickWater(50, now = now).error)
+            assertEquals(Response.DONE, app.store.responses(sunday)[review.steps().single().key])
+            assertEquals(50, app.store.checkIns(0, Long.MAX_VALUE).single().data.waterMl)
+        } finally {
+            engine.clear()
+        }
+    }
+
+    @Test
     fun firstReminderDrinkSavesTheUsersAmountOnceAndKeepsTheOriginalTime() {
         assumeTrue(app.store.profile() == null)
         try {

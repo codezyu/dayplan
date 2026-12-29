@@ -25,10 +25,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun EntryTile(vm: Assistant) {
+internal fun EntryTile(vm: Assistant, showDrink: Boolean = true) {
     val amount = vm.data?.profile?.quickWaterMl
     Tile {
         Item("记一下", "饮食、感受或日程变化", DayIcons.EditCalendar, onClick = { vm.show(Panel.CHECKIN) }) {
+            if (!showDrink) return@Item
             FilledTonalButton(
                 onClick = {
                     if (amount == null) vm.drinkPrompt = DrinkPrompt() else vm.quickWater(amount)

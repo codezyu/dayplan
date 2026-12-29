@@ -83,11 +83,11 @@ internal fun BodyOverview(
     vm: Assistant,
     d: Dashboard,
     board: DailyBoard,
-    entry: @Composable () -> Unit = {},
+    minute: Int = vm.now.offsetFrom(board.plan.date),
+    entry: @Composable (hasDrinkAction: Boolean) -> Unit = {},
 ) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var showAnalysis by rememberSaveable { mutableStateOf(false) }
-    val minute = vm.now.offsetFrom(board.plan.date)
     val current = vm.ai.activeReview(board, minute)
     val review = current?.takeIf { it.result.canSchedule }
     val domains =
@@ -112,7 +112,10 @@ internal fun BodyOverview(
                 else -> 3
             }
         }
-    entry()
+    entry(
+        steps["MAIN"]?.kind == ActionKind.WATER ||
+            lines.any { steps[it.source.finding.domain]?.kind == ActionKind.WATER }
+    )
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = if (maxWidth >= 510.dp) 3 else 2
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

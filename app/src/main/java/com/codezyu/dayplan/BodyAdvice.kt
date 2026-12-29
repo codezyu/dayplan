@@ -10,17 +10,19 @@ internal data class AdviceLine(
     val whenText: String? = null,
 )
 
-internal fun AnalysisView.activeReview(board: DailyBoard, minute: Int) =
+internal fun AnalysisView.activeReview(plan: Plan, minute: Int) =
     review?.takeIf {
         settings.enabled &&
-            !board.journal.urgent &&
-            it.day == board.plan.date &&
+            it.day == plan.date &&
             !pending &&
             message == null &&
             minute >= it.minute &&
             minute < it.minute + (it.result.nextReview ?: 60) &&
-            board.plan.current(it.minute)?.id == board.plan.current(minute)?.id
+            plan.current(it.minute)?.id == plan.current(minute)?.id
     }
+
+internal fun AnalysisView.activeReview(board: DailyBoard, minute: Int) =
+    if (board.journal.urgent) null else activeReview(board.plan, minute)
 
 internal fun AnalysisView.adviceLines(
     board: DailyBoard,

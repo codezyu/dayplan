@@ -216,7 +216,7 @@ private fun NowPanel(
                 }
             }
         }
-        if (primaryStep != null)
+        if (primaryStep != null && primaryStep.kind != ActionKind.WATER)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,

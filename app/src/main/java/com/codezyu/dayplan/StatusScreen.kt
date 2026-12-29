@@ -49,7 +49,7 @@ fun StatusScreen(vm: Assistant, d: Dashboard) {
             return@Column
         }
         AnalysisStatus(vm, board)
-        BodyOverview(vm, d, board) { EntryTile(vm) }
+        BodyOverview(vm, d, board) { hasDrinkAction -> EntryTile(vm, showDrink = !hasDrinkAction) }
         if (d.profile.reminders && vm.ai.settings.enabled) ReminderSummary(vm, d)
         if (
             board.advice.isNotEmpty() &&
