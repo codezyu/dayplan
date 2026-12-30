@@ -1,9 +1,8 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/mark_background" />
     <foreground>
-        <!-- The ears need space at the top. The paws meet the bottom of the mask. -->
-        <inset android:drawable="@drawable/mark" android:insetLeft="19.4444%"
-            android:insetRight="19.4444%" android:insetTop="22.2222%" android:insetBottom="16.6666%" />
+        <!-- Keep both flippers and the held star inside the adaptive mask. -->
+        <inset android:drawable="@drawable/mark" android:inset="21.25%" />
     </foreground>
     <monochrome>
         <inset android:drawable="@drawable/ic_notice" android:inset="22%" />

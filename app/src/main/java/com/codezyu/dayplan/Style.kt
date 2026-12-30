@@ -87,12 +87,7 @@ fun Logo() {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(32.dp).clip(RoundedCornerShape(25))) {
             Image(painterResource(R.drawable.mark_background), null, Modifier.fillMaxSize())
-            Image(
-                painterResource(R.drawable.mark),
-                null,
-                Modifier.fillMaxSize().padding(top = 2.67.dp),
-                alignment = Alignment.BottomCenter,
-            )
+            Image(painterResource(R.drawable.mark), null, Modifier.fillMaxSize())
         }
         Spacer(Modifier.width(9.dp))
         Text("日序", fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)

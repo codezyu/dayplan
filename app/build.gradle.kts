@@ -11,8 +11,8 @@ android {
         applicationId = "com.codezyu.dayplan"
         minSdk = 26
         targetSdk = 35
-        versionCode = 808
-        versionName = "0.8.8"
+        versionCode = 809
+        versionName = "0.8.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }
