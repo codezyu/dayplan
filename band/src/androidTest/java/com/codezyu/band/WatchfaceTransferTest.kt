@@ -359,6 +359,19 @@ class WatchfaceTransferTest {
         }
     }
 
+    @Test fun personalizedFrostworksIsSentByteForByteAndConfirmed()=runBlocking {
+        val app=InstrumentationRegistry.getInstrumentation().targetContext
+        val library=testLibrary(app)
+        val face=fixtureThemes().single { it.supportsGoal }
+        val data=library.read(face.uri,675).data
+        val band=Receiver(data,encrypted=false)
+        for(offset in data.indices step 60000) band.ranges.addLast(offset to minOf(60000,data.size-offset))
+        band.install(data)
+        assertTrue(band.confirmed)
+        assertArrayEquals(data,band.received)
+        assertEquals(1,band.registrations)
+    }
+
     @Test fun registrationRefusalIsDistinctFromAStalledTransfer()=runBlocking {
         val band=Receiver(spectrum())
         band.reject=true

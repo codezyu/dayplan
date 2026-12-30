@@ -39,27 +39,42 @@ class FacePhotosTest {
         }
     }
 
-    @Test fun aTargetChangesOnlyTheLabelAndTheTwoPreviews(){
+    @Test fun targetRebuildsTheLiveLightsAndBothPreviewsWithoutChangingTheDownloadedFace(){
         val library=testLibrary(context)
         val face=fixtureThemes().single { it.supportsGoal }
         val original=library.read(face.uri)
         val customized=library.read(face.uri,375)
+        val higher=library.read(face.uri,650)
         val before=Bin(original.data)
         val after=Bin(customized.data)
-        assertArrayEquals(original.data.copyOfRange(16,before.table),customized.data.copyOfRange(16,after.table))
+        assertFalse(original.data.contentEquals(customized.data))
+        assertTrue(customized.data.size in 1..819200)
+        val other=Bin(higher.data)
+        assertFalse(customized.data.copyOfRange(after.data,customized.data.size)
+            .contentEquals(higher.data.copyOfRange(other.data,higher.data.size)))
+        for (i in 2..11) assertArrayEquals(before.resource(i),after.resource(i))
+        assertTrue((12 until minOf(after.count,other.count)).any { !after.resource(it).contentEquals(other.resource(it)) })
         assertFalse(original.cover!!.contentEquals(customized.cover!!))
         assertFalse(before.resource(0).contentEquals(after.resource(0)))
-        val a=faceResource(original.data,1,194,368)!!
-        val b=faceResource(customized.data,1,194,368)!!
+        val a=faceResource(customized.data,1,194,368)!!
+        val b=faceResource(higher.data,1,194,368)!!
         assertFalse(a.sameAs(b))
         for(y in 0 until a.height)for(x in 0 until a.width)
             if(x !in 10..91 || y !in 307..323) assertEquals(a.getPixel(x,y),b.getPixel(x,y))
-        for (i in 2 until before.count) assertArrayEquals(before.resource(i),after.resource(i))
+        val dynamic=library.openPreview(face.uri,face.title).lighting!!
+        val low=dynamic.sample(375,90)
+        val high=dynamic.sample(375,374)
+        val hit=dynamic.sample(375,375)
+        assertEquals(low.getPixel(150,81),high.getPixel(150,81))
+        assertNotEquals(high.getPixel(150,81),hit.getPixel(150,81))
+        assertEquals(high.getPixel(150,81),dynamic.sample(650,375).getPixel(150,81))
+        assertNotNull(embeddedThumbnail(customized.data))
         assertArrayEquals(original.data,library.read(face.uri).data)
         try {
-            library.goals.save(face,375)
-            assertEquals(375,FaceLibrary(context).goals.customGoal(face))
-        } finally { library.goals.save(face,null) }
+            library.goals.save(375)
+            assertEquals(375,FaceLibrary(context).goals.customGoal())
+        } finally { library.goals.save(null) }
+        assertNull(FaceLibrary(context).goals.customGoal())
     }
 
     @Test fun photoChangesOnlyTheSelectedCoverThumbnailAndBackground(){

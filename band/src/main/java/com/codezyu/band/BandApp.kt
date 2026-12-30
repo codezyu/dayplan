@@ -479,7 +479,8 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     private suspend fun Session.install(uri:Uri,goalKcal:Int?):String {
         report("正在检查本地表盘")
         val pack=faceLibrary.read(uri,goalKcal)
-        val preview=pack.preview(uri.lastPathSegment?.substringAfterLast('/')?.removeSuffix(".hwt") ?: "本地表盘")
+        val cover=pack.preview(uri.lastPathSegment?.substringAfterLast('/')?.removeSuffix(".hwt") ?: "本地表盘")
+        val preview=if(goalKcal==null) cover else cover.copy(title="${cover.title} · $goalKcal 千卡")
         val result=installFace(pack.data){ progress->
             current.update { it.copy(installation=FaceInstallation(preview.title,progress)) }
         }

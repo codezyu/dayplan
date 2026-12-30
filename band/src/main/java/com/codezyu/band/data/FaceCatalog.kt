@@ -32,7 +32,6 @@ internal class FaceTheme(private val item:JSONObject) {
     val id=item.getString("id").also { require(it.matches(keyPattern)) }
     val title=item.getString("title")
     val version=item.getString("version")
-    val about=item.optString("about")
     val digest=item.getString("sha256").also { require(it.matches(digestPattern)) }
     val bytes=item.getLong("bytes")
     val cover=item.optString("cover").takeIf { it.matches(digestPattern) }
@@ -40,7 +39,13 @@ internal class FaceTheme(private val item:JSONObject) {
     val url=item.optString("url").ifBlank { "$ROOT/$base.hwt" }
     val uri:Uri get()=Uri.parse("face:$id")
     val editable=item.optString("feature")=="photo"
-    val supportsGoal=item.optString("feature")=="goal"
+    val fixedEdition=id=="Frost500" || digest=="bc2ee57b7b24ef5d75f7ba2140358279df2198f8f5a591d67ff665c3720add59"
+    val supportsGoal=item.optString("feature")=="goal" || digest=="7a901e734200da03e8d8f02214881a59407c2dee4b4013e1cb26ca6979b63fad"
+    val about=when {
+        fixedEdition -> "旧版固定目标。下载「雪雾工厂」后可以跟随日序目标。"
+        supportsGoal -> "桥灯、厂房、塔窗逐级点亮，达标亮塔顶。"
+        else -> item.optString("about")
+    }
     private fun labels(key:String)=item.optJSONArray(key)?.let { list-> List(list.length()){list.getString(it)} }.orEmpty()
     val stages=labels("stages")
     val hints=labels("hints")
@@ -53,7 +58,7 @@ internal class FaceTheme(private val item:JSONObject) {
 
 internal fun parseCatalog(text:String):List<FaceTheme> {
     val array=JSONArray(text)
-    return List(array.length()){FaceTheme(array.getJSONObject(it))}.also { faces->
+    return List(array.length()){FaceTheme(array.getJSONObject(it))}.filterNot { it.fixedEdition }.also { faces->
         require(faces.isNotEmpty() && faces.map { it.id }.distinct().size==faces.size)
     }
 }

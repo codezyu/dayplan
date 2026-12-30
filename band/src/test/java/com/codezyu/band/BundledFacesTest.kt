@@ -3,6 +3,7 @@ package com.codezyu.band
 import com.codezyu.band.ble.watchfaceBytes
 import com.codezyu.band.data.parseCatalog
 import com.codezyu.band.data.faceDigest
+import com.codezyu.band.data.Frostworks
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -18,7 +19,11 @@ class BundledFacesTest {
         assertFalse(File("src/main/assets").walk().any { it.extension=="hwt" })
         val themes=parseCatalog(File(folder,"catalog.json").readText())
         val entries=themes.filter { it.url.contains("/codezyu/dayplan/") }
-        assertEquals(folder.listFiles()!!.count { it.extension=="hwt" },entries.size)
+        val legacy=File(folder,"Band-Frost500.hwt")
+        assertFalse(themes.any { it.fixedEdition })
+        assertEquals(Frostworks.OLD_FIXED,legacy.inputStream().use(::watchfaceBytes).faceDigest())
+        assertEquals(folder.listFiles()!!.filter { it.extension=="hwt" }.toSet(),
+            entries.map { File(folder,"${it.base}.hwt") }.toSet()+legacy)
         for (face in entries) {
             val file = File(folder, "${face.base}.hwt")
             assertEquals(face.digest,file.readBytes().faceDigest())

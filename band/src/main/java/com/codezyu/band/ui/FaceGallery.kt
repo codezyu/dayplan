@@ -40,7 +40,7 @@ import kotlin.math.roundToInt
 
 private data class PhotoEdit(val photo:Bitmap,val layers:PhotoLayers)
 
-@Composable internal fun FaceGallery(library:FaceLibrary,enabled:Boolean,chooseFile:()->Unit,
+@Composable internal fun FaceGallery(library:FaceLibrary,goal:Int?,enabled:Boolean,chooseFile:()->Unit,
                                     preview:(FaceTheme,FaceCover)->Unit){
     val catalog=library.catalog
     val photos=library.photos
@@ -53,6 +53,10 @@ private data class PhotoEdit(val photo:Bitmap,val layers:PhotoLayers)
     var progress by remember { mutableStateOf("正在读取表盘…") }
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    fun localFaces():List<FaceTheme>{
+        val faces=catalog.local()
+        return if(faces.any{it.supportsGoal}) faces.filterNot{it.fixedEdition} else faces
+    }
     var link by remember { mutableStateOf<String?>(null) }
     var edit by remember { mutableStateOf<PhotoEdit?>(null) }
     val busy=progress.isNotEmpty()
@@ -86,7 +90,7 @@ private data class PhotoEdit(val photo:Bitmap,val layers:PhotoLayers)
         }
     }
     LaunchedEffect(library){
-        saved=withContext(Dispatchers.IO){catalog.local()}
+        saved=withContext(Dispatchers.IO){localFaces()}
         online=withContext(Dispatchers.IO){catalog.cached()}
         if(browse==null) browse=saved.isEmpty()
         progress=""
@@ -97,16 +101,22 @@ private data class PhotoEdit(val photo:Bitmap,val layers:PhotoLayers)
         if(index>=0 && list.layoutInfo.visibleItemsInfo.none { it.index==index })list.scrollToItem(index)
     }
     suspend fun show(face:FaceTheme){
-        val cover=withContext(Dispatchers.IO){ library.read(face.uri).preview(face.title) }
+        val cover=withContext(Dispatchers.IO){ library.openPreview(face.uri,face.title) }
         preview(face,cover)
     }
-    fun download(source:FaceTheme?=null,address:String=""){
-        task(if(source==null)"正在下载链接中的表盘…" else "正在下载「${source.title}」…",
-             if(source==null)"下载失败，请确认链接能直接下载完整的 .hwt 文件。" else "表盘未下载完成，请重试。"){
+    fun download(source:FaceTheme?=null,address:String="",replaceFixed:Boolean=false){
+        val linkImport=source==null && !replaceFixed
+        task(if(linkImport)"正在下载链接中的表盘…" else "正在下载「${source?.title ?: "雪雾工厂"}」…",
+             if(linkImport)"下载失败，请确认链接能直接下载完整的 .hwt 文件。" else "表盘未下载完成，请重试。"){
             val downloaded=withContext(Dispatchers.IO) {
-                if(source==null)catalog.importLink(address) else source.also(catalog::download)
+                when{
+                    replaceFixed -> catalog.refresh().first { it.id=="Frostworks" }.also(catalog::download)
+                    source!=null -> source.also(catalog::download)
+                    else -> catalog.importLink(address)
+                }
             }
-            saved=withContext(Dispatchers.IO){catalog.local()}
+            saved=withContext(Dispatchers.IO){localFaces()}
+            if(replaceFixed)online=withContext(Dispatchers.IO){catalog.cached()}
             selected=downloaded.id
             browse=false
             status="已保存到手机，可离线安装。"
@@ -145,9 +155,13 @@ private data class PhotoEdit(val photo:Bitmap,val layers:PhotoLayers)
                 horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 items(all,key={it.id}){face->
                     val cached=saved.firstOrNull { it.id==face.id }
-                    val image by produceState<Bitmap?>(null,face,cached,revision){
+                    val lights=goal.takeIf { cached?.supportsGoal==true }
+                    val image by produceState<Bitmap?>(null,face,cached,revision,lights){
                         value=withContext(Dispatchers.IO){runCatching {
-                            if(cached!=null && !face.differsFrom(cached)) library.read(cached.uri).preview(cached.title).image
+                            if(cached!=null && !face.differsFrom(cached)) {
+                                val cover=library.openPreview(cached.uri,cached.title)
+                                if(lights!=null)cover.lighting?.sample(lights,lights*4/5) ?: cover.image else cover.image
+                            }
                             else catalog.thumbnail(face)?.let { BitmapFactory.decodeByteArray(it,0,it.size) }
                         }.getOrNull()}
                     }
@@ -175,11 +189,14 @@ private data class PhotoEdit(val photo:Bitmap,val layers:PhotoLayers)
                     }
                 }
             }
-            val info=listOfNotNull(theme.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+            val info=if(theme.supportsGoal && goal!=null) "目标 $goal 千卡 · 预览灯光阶段，安装后生效"
+            else listOfNotNull(theme.version.takeIf { it.isNotBlank() }?.let { "v$it" },
                 "${(theme.bytes+1023)/1024} KB",theme.about.takeIf { it.isNotBlank() }).joinToString(" · ")
             Caption(info,Modifier.padding(vertical=10.dp))
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                if(local!=null){
+                if(local?.fixedEdition==true){
+                    Button({download(replaceFixed=true)},Modifier.weight(1f),enabled=available){Text("下载可调目标版")}
+                }else if(local!=null){
                     if(local.editable && update==null) OutlinedButton({picker.launch(arrayOf("image/*"))},
                         Modifier.weight(1f),enabled=available){Text("更换背景")}
                     val open={task("正在打开表盘…","请重新下载这款表盘。"){show(local)}}

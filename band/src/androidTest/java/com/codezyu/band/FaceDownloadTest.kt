@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.codezyu.band.ble.watchfaceBytes
 import com.codezyu.band.data.*
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,6 +16,30 @@ import java.io.IOException
 class FaceDownloadTest {
     private val context=InstrumentationRegistry.getInstrumentation().targetContext
     private val folder=File(context.cacheDir,"catalog-test-"+System.nanoTime())
+
+    @Test fun retiredEditionStaysReadableWhileNewDownloadsUseTheGoalEditor(){
+        val bytes=fixtureFile("Band-Frost500.hwt")
+        val index=JSONArray(fixtureFile("catalog.json").decodeToString()).put(JSONObject()
+            .put("id","Frost500").put("title","雪雾工厂 500").put("version","2.1.1")
+            .put("sha256",bytes.faceDigest()).put("bytes",bytes.size))
+        val catalog=FaceCatalog(folder){ url ->
+            when {
+                url.endsWith("catalog.json") -> index.toString().encodeToByteArray()
+                url=="https://example.org/old.hwt" -> bytes
+                else -> fixtureFile(url.substringAfter("/watchfaces/"))
+            }
+        }
+        val before=catalog.importLink("https://example.org/old.hwt")
+        assertTrue(before.fixedEdition)
+        val current=catalog.refresh()
+        assertFalse(current.any { it.fixedEdition })
+        val replacement=current.single { it.supportsGoal }
+        catalog.download(replacement)
+        val library=FaceLibrary(context,catalog)
+        assertNotNull(library.openPreview(replacement.uri,replacement.title).lighting)
+        assertTrue(library.openPreview(before.uri,before.title).fixedEdition)
+        assertEquals(2,catalog.local().size)
+    }
 
     @Test fun oneSelectedFileSurvivesRestartAndAnInterruptedUpdate(){
         val urls=mutableListOf<String>()

@@ -16,8 +16,6 @@ import android.util.AtomicFile
 import com.codezyu.band.ble.FacePackage
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
 /** Coordinates are relative to the source photo, shared by the crop editor and the final bitmap. */
@@ -111,44 +109,20 @@ internal class FacePhotos(private val context:Context,private val catalog:FaceCa
     }
 }
 
-// HWHD07 v2 stores little-endian pairs of RGB565 pixels. Escape a literal RLE marker too.
-private fun Bitmap.resource565():ByteArray {
+internal fun Bitmap.resource565():ByteArray {
     val pixels=IntArray(width*height)
     getPixels(pixels,0,width,0,0,width,height)
-    fun rgb(c:Int)=((c ushr 8) and 0xf800) or ((c ushr 5) and 0x07e0) or ((c ushr 3) and 31)
-    fun pair(i:Int)=rgb(pixels[i]) or (rgb(pixels[i+1]) shl 16)
-    val out=ByteBuffer.allocate(8+pixels.size*6).order(ByteOrder.LITTLE_ENDIAN)
-    out.putShort(0x2345).putShort(0xf565.toShort()).putShort(width.toShort()).putShort(height.toShort())
-    var i=0
-    while(i<pixels.size){
-        val value=pair(i)
-        var end=i+2
-        while(end<pixels.size && pair(end)==value)end+=2
-        val count=(end-i)/2
-        if(count>=4 || value==0x23456789) out.putInt(0x23456789).putInt(value).putInt(count)
-        else repeat(count){out.putInt(value)}
-        i=end
-    }
-    return out.array().copyOf(out.position())
+    return facePicture(width,height,pixels,opaque=true)
 }
 
 /** Only for Band's own templates, whose first two image resources are the selector and background. */
 internal fun replaceFaceImages(template:ByteArray,thumbnail:Bitmap,background:Bitmap):ByteArray {
-    val src=ByteBuffer.wrap(template).order(ByteOrder.LITTLE_ENDIAN)
-    val table=16+(src.getShort(2).toInt() and 0xffff)
-    val data=table+src.getInt(4)
-    val first=src.getInt(table)
-    val tail=src.getInt(table+16)
-    val small=thumbnail.resource565()
-    val large=background.resource565()
-    val delta=first+small.size+large.size-tail
-    val output=ByteBuffer.allocate(template.size+delta).order(ByteOrder.LITTLE_ENDIAN)
-    output.put(template,0,data+first).put(small).put(large)
-    output.put(template,data+tail,template.size-data-tail)
-    output.putInt(8,src.getInt(8)+delta)
-    output.putInt(table+4,small.size)
-    output.putInt(table+8,first+small.size)
-    output.putInt(table+12,large.size)
-    for(entry in table+16 until data step 8)output.putInt(entry,src.getInt(entry)+delta)
-    return output.array()
+    val binary=FaceBinary(template)
+    return binary.build(binary.layout,List(binary.count){
+        when(it) {
+            0 -> thumbnail.resource565()
+            1 -> background.resource565()
+            else -> binary.resource(it)
+        }
+    })
 }

@@ -56,7 +56,9 @@ if len(known) != len(entries):
     raise ValueError("Duplicate face ID")
 for hwt in sorted(folder.glob("Band-*.hwt")):
     name = hwt.stem[len("Band-"):]
-    if name not in known:
+    # Retain the public file for phones with the old index. Offer only the
+    # configurable Frostworks template when a user refreshes the catalogue.
+    if name not in known and name != "Frost500":
         entries.append({"id": name})
 for entry in entries:
     publish(entry)

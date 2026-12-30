@@ -6,8 +6,7 @@
 
 | 下载完整 HWT | 特点 |
 | --- | --- |
-| [雪雾工厂 500](https://raw.githubusercontent.com/codezyu/dayplan/main/watchfaces/Band-Frost500.hwt) | 按手环显示的实际千卡点亮塔身。381 千卡亮 76.2%，500 千卡才亮塔顶。 |
-| [雪雾工厂](https://raw.githubusercontent.com/codezyu/dayplan/main/watchfaces/Band-Frostworks.hwt) | 原款跟随手环自带进度。在日序里修改的目标仅作用于文字。 |
+| [雪雾工厂](https://raw.githubusercontent.com/codezyu/dayplan/main/watchfaces/Band-Frostworks.hwt) | 在日序 0.8.8 及以上安装时，按活动目标生成桥灯、厂房、塔窗及塔顶灯效。 |
 | [辉光池](https://raw.githubusercontent.com/codezyu/dayplan/main/watchfaces/Band-GlowPool.hwt) | 07:00 正常，12:00 预警，18:30 过载，21:00 失控。 |
 | [终末地](https://raw.githubusercontent.com/codezyu/dayplan/main/watchfaces/Band-Frontier.hwt) | 数字时钟与活动数据 |
 | [雪豹](https://raw.githubusercontent.com/codezyu/dayplan/main/watchfaces/Band-SnowLeopard.hwt) | 在日序中可更换照片 |
@@ -16,15 +15,13 @@
 
 社区款「神奈川冲浪里」从作者的 [Kanagawa Band 8 v12](https://github.com/menezesx2k26-byte/lab-band8-kanagawa-watchface/releases/tag/v12) 下载。日序目录只引用公开地址和校验值。也可以在「从链接下载」中粘贴其他 HWHD07 的 HTTPS 文件地址或 GitHub 文件页。
 
-## 雪雾工厂 500
+## 雪雾工厂
 
-用过原款的用户先点「检查更新」，切到「在线表盘」，选择带 **500** 的新款，点「下载表盘 → 安装到手环」。两款可以分别保留。新款固定按 500 千卡计算，修改日序目标不会改变已安装的表盘，也不会改动手环的步数目标或达标提醒。
+1. 在「档案 → 生活偏好」设置每日活动消耗目标。打开「我的表盘 → 雪雾工厂 → 预览表盘」，也可以单独设定表盘目标。点「跟随日序」可恢复跟随活动目标。
+2. 切换低、中、高、达标查看不同阶段。表盘以手环显示的实际消耗控制灯光。传送桥先亮，随后是厂房和塔窗，达到目标才亮塔顶。手机不需要保持连接。
+3. 点「安装到手环」。修改目标后要重新安装才会改变手环上的灯光。安装不会调整步数目标或达标提醒。
 
-原款使用华为的[卡路里比例](https://developer.huawei.com/consumer/cn/doc/content/value-type-0000001529974532/)，该比例按步数目标折算，达到 100% 后封顶。新款的灯光和热量数字都读取手环原始千卡值。塔身有 500 个灯点，每 50 千卡一段。桥灯、厂门和机翼分阶段点亮，塔顶单独表示达标。
-
-| 起点 | 381 千卡 | 499 千卡 | 500 千卡 |
-| --- | --- | --- | --- |
-| ![起点](Band-Frost500-0.webp) | ![亮起 76.2%](Band-Frost500-1.webp) | ![塔顶未亮](Band-Frost500-2.webp) | ![塔顶亮起](Band-Frost500-3.webp) |
+之前下载的原款可以直接使用。只有「雪雾工厂 500」时点「下载可调目标版」。已下载的文件和已安装的表盘都会保留。其他应用直接发送 HWT，或在日序中不设目标时，沿用华为的[设备热量比例](https://developer.huawei.com/consumer/cn/doc/content/value-type-0000001529974532/)。
 
 ## 独立更新
 
@@ -36,4 +33,4 @@
 
 辉光池可用 `node tools/glow-pool.cjs ../huawei-watchface-editor ../band` 重新排定。它读取 [Band 的制表工具](https://github.com/codezyu/band/blob/9f4e591bac31284900c16c366a24cd5de2d4aa1c/tools/endfield.cjs)与原始场景，依赖 [Huawei Watchface Editor](https://github.com/404foundOwO/huawei-watchface-editor/tree/b7de0c6dea454f281a6b92c78bb94d77ed912b4c) 和 `@napi-rs/canvas`。脚本回读二进制，分别按两种时制检查 1,440 个分钟。生成后重新运行目录工具。
 
-使用同一组依赖运行 `node watchfaces/tools/frost500.cjs ../huawei-watchface-editor ../band` 可从原款重新生成 500 千卡版。追加 `--check` 可直接验证已打包的 HWT。脚本读取组合图的数字图片、定位和叠放顺序，按 0–9999 千卡逐点验证。真机验收时还需核对手环字体对齐和灯光位置。
+自定义灯效在手机上读取原始模板并按目标生成。更换原始画面、图层或图片表时，同步更新 [Frostworks](../band/src/main/java/com/codezyu/band/data/Frostworks.kt) 中的模板标识、坐标和分层测试。
